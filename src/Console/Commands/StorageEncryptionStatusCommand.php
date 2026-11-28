@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Illuminate\Database\DatabaseManager;
 use Larena\Storage\Encryption\StorageDataKeys;
 use Larena\Storage\Encryption\StorageFieldEncryptionRuns;
@@ -30,7 +31,7 @@ final class StorageEncryptionStatusCommand extends Command
 
     protected $description = 'Show the encryption of Larena Storage structures: data keys, KEK health and encryption runs.';
 
-    public function handle(StorageDataKeys $keys, DatabaseManager $database): int
+    public function handle(StorageDataKeys $keys, DatabaseManager $database, StorageScopeRefs $scopes): int
     {
         $health = $keys->health();
         if ($this->laravel->bound(StorageMetrics::class)) {
@@ -41,7 +42,7 @@ final class StorageEncryptionStatusCommand extends Command
         $structures = [];
         try {
             $query = $connection->table('larena_storage_workbench_structures')->orderBy('scope_ref')->orderBy('structure_id');
-            $scope = $this->option('scope');
+            $scope = is_string($this->option('scope')) ? $scopes->dataRef($this->option('scope')) : null;
             if (is_string($scope) && $scope !== '') {
                 $query->where('scope_ref', $scope);
             }

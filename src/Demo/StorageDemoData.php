@@ -11,6 +11,7 @@ use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Licensing\StorageDataWrites;
 
 /**
  * The storage demo: «Каталог решений (демо)» with every Storage field type, choice lists with colors
@@ -89,6 +90,8 @@ final readonly class StorageDemoData
     public function __construct(
         private StorageWorkbench $storage,
         private ?AccessSubjectDirectory $people = null,
+        // The site's data rules (larena/licensing): the demo is refused whole when its records do not fit the plan.
+        private ?StorageDataWrites $writes = null,
     ) {
     }
 
@@ -102,6 +105,7 @@ final readonly class StorageDemoData
         if ($records < 1 || $records > self::MAX_RECORDS) {
             throw new StorageRejected('storage_demo_records_invalid');
         }
+        $this->assertFits($actor, $scopeRef, $records);
         $people = $this->people($actor);
         $sections = $this->sections($actor, $scopeRef);
         $catalog = $this->structure($actor, $scopeRef, self::STRUCTURE_ID);
@@ -135,6 +139,28 @@ final readonly class StorageDemoData
             'created_structure' => $createdStructure, 'created_records' => $created, 'sections' => count($sections),
             'linked_records' => $linked, 'linked_solutions' => $this->linkSolutions($actor, $scopeRef),
             'requested_records' => $records, 'people' => count($people)];
+    }
+
+    /**
+     * The records the demo would add (missing sections and catalog records) must all fit under the plan's
+     * `storage.records` limit now: otherwise nothing is written and the refusal says why (SiteDataReadOnly with
+     * plan_limit_reached or plan_limit_exceeded), instead of a demo cut off at the limit.
+     */
+    private function assertFits(string $actor, string $scopeRef, int $records): void
+    {
+        if ($this->writes === null || !$this->writes->active()) {
+            return;
+        }
+        $sections = $this->structure($actor, $scopeRef, self::SECTIONS_ID);
+        $missing = count(array_diff_key(self::SECTIONS, $sections === null ? [] : $this->existingRecords($actor, $scopeRef, self::SECTIONS_ID)));
+        $catalog = $this->structure($actor, $scopeRef, self::STRUCTURE_ID);
+        $existing = $catalog === null ? [] : $this->existingRecords($actor, $scopeRef, self::STRUCTURE_ID);
+        for ($index = 1; $index <= $records; $index++) {
+            if (!isset($existing[$this->values($index, [$actor], [])['title']])) {
+                $missing++;
+            }
+        }
+        $this->writes->assertCreations($scopeRef, $catalog?->schema->schemaId ?? '', $missing);
     }
 
     /** The structure when the scope has it; an archived one is refused, since its records take no writes. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Larena\Storage\Contracts\StorageWorkbenchEncryption;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -26,9 +27,9 @@ final class StorageEncryptionRotateCommand extends Command
 
     protected $description = 'Rotate the data key of a Larena Storage structure: a new key, and every encrypted value sealed again under it.';
 
-    public function handle(StorageWorkbenchEncryption $encryption): int
+    public function handle(StorageWorkbenchEncryption $encryption, StorageScopeRefs $scopes): int
     {
-        $scope = $this->option('scope');
+        $scope = is_string($this->option('scope')) ? $scopes->dataRef($this->option('scope')) : null;
         $actor = $this->option('actor');
         if (!is_string($scope) || $scope === '' || !is_string($actor) || $actor === '') {
             $this->error('Name the scope (--scope) and the person the rotation runs as (--actor).');

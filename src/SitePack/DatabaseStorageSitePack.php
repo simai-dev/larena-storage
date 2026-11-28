@@ -35,6 +35,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
@@ -148,6 +149,9 @@ final class DatabaseStorageSitePack implements StorageSitePack
         private readonly ?StorageDataKeys $keys = null,
         // A site's domains, for a pack of its page tree (sites plan, step 2.8).
         private readonly ?SiteBindings $siteBindings = null,
+        // The site's data rules (larena/licensing): an import whose records do not all fit under the plan's limit is
+        // refused before it starts; each record is asked again where it is written (VersionedStorage).
+        private readonly ?StorageDataWrites $dataWrites = null,
     ) {
         $this->runs = new StorageSitePackRuns($database);
         $this->files = $files ?? new UnavailableStorageSitePackFiles();
@@ -484,6 +488,9 @@ final class DatabaseStorageSitePack implements StorageSitePack
         }
         $row = $this->runs->row($runRef) ?? throw new StorageRejected(self::REASON_UNKNOWN);
         $stored = self::decode($row->options_json);
+        // The records the import adds must all fit under the plan's limit now: refused whole, nothing written.
+        $this->dataWrites?->assertCreations((string) $row->scope_ref, is_string($stored['import']['schema_id'] ?? null) ? $stored['import']['schema_id'] : '',
+            self::plannedCreations($plan->records));
         $generation = (int) ($stored['generation'] ?? 0) + 1;
         $stored['generation'] = $generation;
         $changes = [
@@ -506,6 +513,19 @@ final class DatabaseStorageSitePack implements StorageSitePack
         }
 
         return $this->mustFind($runRef);
+    }
+
+    /**
+     * How many records an import adds to the site: every record of the pack but the ones the site keeps as it has
+     * them (skip), less the ones it replaces (the starter Home page).
+     *
+     * @param array<string, mixed> $records the plan's records summary
+     */
+    public static function plannedCreations(array $records): int
+    {
+        $count = static fn (string $key): int => is_int($records[$key] ?? null) ? $records[$key] : 0;
+
+        return max(0, $count('total') - $count('skip') - $count('replaced'));
     }
 
     /**

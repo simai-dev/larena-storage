@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use RuntimeException;
+use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Larena\Storage\Contracts\StorageSitePack;
 use Larena\Storage\Contracts\StorageSitePackImportOptions;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -39,10 +42,10 @@ final class StorageSitePackImportCommand extends Command
 
     protected $description = 'Import a Larena Storage structure with its records, translations, relations and files from a SitePack archive.';
 
-    public function handle(StorageSitePack $sitePack): int
+    public function handle(StorageSitePack $sitePack, StorageScopeRefs $scopes): int
     {
         $archive = (string) $this->argument('archive');
-        $scope = $this->option('scope');
+        $scope = is_string($this->option('scope')) ? $scopes->dataRef($this->option('scope')) : null;
         $actor = $this->option('actor');
         $publication = $this->option('publication');
         $target = $this->option('target');
@@ -114,6 +117,15 @@ final class StorageSitePackImportCommand extends Command
             return self::SUCCESS;
         } catch (StorageRejected $exception) {
             $this->error($exception->reasonCode);
+
+            return self::FAILURE;
+        } catch (RuntimeException $exception) {
+            // The site's data rules refused the import before its first record (larena/licensing): nothing was imported.
+            $refusal = StorageDataWrites::refusal($exception);
+            if ($refusal === null) {
+                throw $exception;
+            }
+            $this->error($refusal . '. Nothing was imported.');
 
             return self::FAILURE;
         }

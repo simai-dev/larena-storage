@@ -29,6 +29,7 @@ use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
@@ -70,6 +71,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // Seals the encrypted fields of a write (larena-specs docs/architecture/2026-10-22-storage-field-encryption.md);
         // without it a write to a schema with an encrypted field is refused (storage_field_encryption_unavailable).
         private ?StorageFieldSealer $sealer = null,
+        // The site's data rules (larena/licensing) asked before every record write, whoever writes: the admin, REST,
+        // commands, SitePack, solutions and jobs all come through here. Without it every write goes as before.
+        private ?StorageDataWrites $dataWrites = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -277,6 +281,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
@@ -373,6 +378,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
             }
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        /** @var array<string, mixed> $lastValues */
+        $lastValues = $versions[count($versions) - 1];
+        $this->assertDataWrite($schema, $lastValues, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
@@ -460,6 +468,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
         return $this->writeNextVersion(
             ownerRef: $ownerRef,
@@ -487,6 +496,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
+        // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
+        if ($operation === 'restore') {
+            $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
+        }
 
         return $this->writeNextVersion(
             ownerRef: $ownerRef,
@@ -1480,6 +1493,22 @@ final readonly class VersionedStorage implements VersionedStorageContract
             'operation' => $record->operation,
             'field_count' => count($record->values),
         ]);
+    }
+
+    /**
+     * The site's data rules before a record is written (SiteDataReadOnly, its message the reason code): a removed
+     * addon's storage, a function the licence does not hold, the plan's `storage.records` limit. The workbench scope
+     * is the one the values carry.
+     *
+     * @param array<array-key, mixed> $values
+     */
+    private function assertDataWrite(StorageSchemaVersionRef $schema, #[\SensitiveParameter] array $values, string $operation): void
+    {
+        if ($this->dataWrites === null) {
+            return;
+        }
+        $scope = $values['larena_scope_ref'] ?? null;
+        $this->dataWrites->assertRecord(is_string($scope) ? $scope : null, $schema->schemaId, $operation);
     }
 
     private function assertActor(string $actor): void

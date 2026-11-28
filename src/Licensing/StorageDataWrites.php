@@ -10,6 +10,8 @@ use Illuminate\Contracts\Translation\Translator;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
 use Larena\Storage\Contracts\StructureRoleRegistry;
+use Larena\Storage\Enums\RoleBindingStatus;
+use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
 use Throwable;
 
 /**
@@ -40,6 +42,8 @@ final class StorageDataWrites
 
     public const string CATALOG_CLASS = 'Larena\\Licensing\\Catalog\\CapabilityCatalog';
 
+    public const string LICENSING_CLASS = 'Larena\\Licensing\\Site\\SiteLicensing';
+
     public const string GUARD_CLASS = 'Larena\\Licensing\\Laravel\\LicensingWriteGuard';
 
     /** The route middleware of a write route of Storage's section (export routes never take it). */
@@ -61,12 +65,14 @@ final class StorageDataWrites
      * @param (Closure(): int)|null $count how many records Storage keeps now
      * @param (Closure(string, string): ?string)|null $ownerPackage the package owning a structure's role (scope, schema id)
      * @param (Closure(string): ?string)|null $capabilityOf the licensing capability of a package
+     * @param (Closure(): bool)|null $limited whether the plan limits {@see LIMIT} now; records are counted only then
      */
     public function __construct(
         private readonly ?Closure $access = null,
         private readonly ?Closure $count = null,
         private readonly ?Closure $ownerPackage = null,
         private readonly ?Closure $capabilityOf = null,
+        private readonly ?Closure $limited = null,
     ) {
     }
 
@@ -80,8 +86,17 @@ final class StorageDataWrites
                 if (!$app->bound(StructureRoleRegistry::class)) {
                     return null;
                 }
+                $roles = $app->make(StructureRoleRegistry::class);
+                // A write below the workbench may not say its scope: every scope the structure is bound in is asked.
+                $scopes = $scopeRef !== '' ? [$scopeRef] : self::boundScopes($app->make(DatabaseManager::class)->connection(), $schemaId);
+                foreach ($scopes as $scope) {
+                    $owner = self::roleOwner($roles, $scope, $schemaId);
+                    if ($owner !== null) {
+                        return $owner;
+                    }
+                }
 
-                return self::roleOwner($app->make(StructureRoleRegistry::class), $scopeRef, $schemaId);
+                return null;
             },
             static function (string $package) use ($app): ?string {
                 if (!class_exists(self::CATALOG_CLASS) || !$app->bound(self::CATALOG_CLASS)) {
@@ -90,7 +105,29 @@ final class StorageDataWrites
 
                 return self::capabilityIn($app->make(self::CATALOG_CLASS), $package);
             },
+            // Without a limit in the plan nothing is counted: a write on a large site does not pay for a count.
+            static function () use ($app): bool {
+                if (!class_exists(self::LICENSING_CLASS) || !$app->bound(self::LICENSING_CLASS)) {
+                    return true;
+                }
+                return $app->make(self::LICENSING_CLASS)->limit(self::LIMIT) !== null;
+            },
         );
+    }
+
+    /**
+     * The scopes a structure is bound to a role in (its active bindings).
+     *
+     * @return list<string>
+     */
+    public static function boundScopes(ConnectionInterface $database, string $schemaId): array
+    {
+        return array_values(array_unique(array_map('strval', $database->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)
+            ->where('schema_id', $schemaId)
+            ->where('status', RoleBindingStatus::Active->value)
+            ->orderBy('scope_ref')
+            ->pluck('scope_ref')
+            ->all())));
     }
 
     /** The counter registered under {@see LIMIT}: one indexed count of the record heads. */
@@ -177,6 +214,41 @@ final class StorageDataWrites
     }
 
     /**
+     * The check every record write makes where it is written (VersionedStorage: the admin, REST, commands, SitePack,
+     * solutions and jobs all come through it): a new record ({@see CREATE}) and a change of one ({@see EDIT}) are
+     * counted against {@see LIMIT}. Archiving and purging are not asked here: they bring the site back within it.
+     * $scopeRef is the workbench scope the values carry, null when the write does not say it.
+     */
+    public function assertRecord(?string $scopeRef, string $schemaId, string $operation): void
+    {
+        $this->assert($scopeRef ?? '', $schemaId, $operation);
+    }
+
+    /**
+     * Refuses a write that would create $count records at once (a SitePack import, a demo) when they do not all fit
+     * under the limit now — before the first of them, so nothing is left half written.
+     */
+    public function assertCreations(string $scopeRef, string $schemaId, int $count): void
+    {
+        $access = $this->dataAccess();
+        if ($access === null || $count < 1) {
+            return;
+        }
+        $capability = $this->capability($scopeRef, $schemaId);
+        $used = $this->used();
+        // The first of them is asked as one record (a removed addon, the licence, at or above the limit); the rest
+        // must fit under the limit too. Licensing is never told a count the site does not have: that would read as
+        // a lower plan and start its grace period.
+        $decision = $access->assertWrite($capability, self::CREATE, self::LIMIT, $used);
+        if ($used === null || $decision->allowedCount === null || $decision->mode === \Larena\Licensing\Site\SiteDataDecision::GRACE
+            || $used + $count <= $decision->allowedCount) {
+            return;
+        }
+        throw new \Larena\Licensing\Site\SiteDataReadOnly(new \Larena\Licensing\Site\SiteDataDecision($capability, false, 'plan_limit_reached',
+            \Larena\Licensing\Site\SiteDataDecision::EDIT, self::LIMIT, $decision->allowedCount, $used));
+    }
+
+    /**
      * The check of records created one after another in one write (an import): Storage is counted once, and each
      * call refuses the next record when it would go above the limit.
      *
@@ -253,6 +325,12 @@ final class StorageDataWrites
     {
         if ($this->count === null) {
             return null;
+        }
+        try {
+            if ($this->limited !== null && ($this->limited)() !== true) {
+                return null;
+            }
+        } catch (Throwable) {
         }
         try {
             return ($this->count)();

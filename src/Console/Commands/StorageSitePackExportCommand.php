@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Larena\Storage\Contracts\StorageSitePack;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SitePack\DatabaseStorageSitePack;
@@ -33,10 +34,10 @@ final class StorageSitePackExportCommand extends Command
 
     protected $description = 'Export a Larena Storage structure (structure, records, translations, publication states, relations, files) as a SitePack archive.';
 
-    public function handle(StorageSitePack $sitePack): int
+    public function handle(StorageSitePack $sitePack, StorageScopeRefs $scopes): int
     {
         $structure = (string) $this->argument('structure');
-        $scope = $this->option('scope');
+        $scope = is_string($this->option('scope')) ? $scopes->dataRef($this->option('scope')) : null;
         $actor = $this->option('actor');
         $sync = (bool) $this->option('sync');
         $output = $this->option('output');

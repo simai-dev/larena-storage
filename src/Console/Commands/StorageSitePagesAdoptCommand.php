@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use InvalidArgumentException;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -35,10 +36,10 @@ final class StorageSitePagesAdoptCommand extends Command
 
     protected $description = 'Make the site pages an ordinary storage in place (same pages, ids and addresses); idempotent.';
 
-    public function handle(SitePagesStorage $pages, ExceptionHandler $errors): int
+    public function handle(SitePagesStorage $pages, ExceptionHandler $errors, StorageScopeRefs $scopes): int
     {
         $actor = trim((string) $this->option('actor'));
-        $scope = trim((string) $this->option('scope'));
+        $scope = $scopes->dataRef((string) $this->option('scope'));
         $locale = trim((string) $this->option('locale'));
         if (preg_match('/\Auser:admin_identity:[1-9][0-9]*\z/D', $actor) !== 1
             || ($locale !== '' && preg_match('/\A[a-z]{2}(?:[-_][A-Za-z0-9]{2,8})?\z/D', $locale) !== 1)) {

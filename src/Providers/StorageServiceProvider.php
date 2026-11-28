@@ -177,6 +177,8 @@ final class StorageServiceProvider extends ServiceProvider
         // The data rules of larena/licensing where it is installed (a removed addon's storages read-only, the plan's
         // `storage.records` limit); without it every write goes as before.
         $this->app->singletonIf(StorageDataWrites::class, static fn (Application $app): StorageDataWrites => StorageDataWrites::fromContainer($app));
+        // `site:main` and its `scope:` alias both name a scope wherever a person types one (commands).
+        $this->app->singletonIf(\Larena\Storage\Runtime\StorageScopeRefs::class, static fn (Application $app): \Larena\Storage\Runtime\StorageScopeRefs => \Larena\Storage\Runtime\StorageScopeRefs::fromContainer($app));
         if (!$this->app->bound(StorageSecurityEventSink::class)) {
             $this->app->singleton(StorageSecurityEventSink::class, NullStorageSecurityEventSink::class);
         }
@@ -392,6 +394,7 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->singleton(StorageDemoData::class, static fn (Application $app): StorageDemoData => new StorageDemoData(
             $app->make(StorageWorkbenchContract::class),
             $app->bound(AccessSubjectDirectory::class) ? $app->make(AccessSubjectDirectory::class) : null,
+            $app->make(StorageDataWrites::class),
         ));
         // The site pages as an ordinary storage, «Страницы сайта», in the scope the administrator works in: adopted
         // by the site step once the first run has committed, or by larena:storage:adopt-site-pages.
@@ -597,6 +600,8 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(StorageMetrics::class),
                 // Encrypted fields are sealed on every write.
                 $app->make(StorageFieldSealer::class),
+                // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
+                $app->make(StorageDataWrites::class),
             );
         });
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
@@ -726,6 +731,8 @@ final class StorageServiceProvider extends ServiceProvider
                 publication: $app->make(PublicationLifecycle::class),
                 roles: $app->make(StructureRoleRegistry::class),
                 siteBindings: $app->bound(SiteBindings::class) ? $app->make(SiteBindings::class) : null,
+                // An import that would go above the plan's records limit is refused before its first record.
+                dataWrites: $app->make(StorageDataWrites::class),
                 // A user@1 value keeps its user when Access knows it (larena_admin_identities); without Access every
                 // user counts as missing.
                 userExists: static function (string $userRef) use ($app): bool {

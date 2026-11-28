@@ -223,14 +223,14 @@ function sitePackImportInstall(Connection $connection): void
  * @param list<string> $users
  * @return array{workbench: DatabaseStorageWorkbench, storage: VersionedStorage, views: StorageViewSync, localized: DatabaseLocalizedValues, publication: DatabasePublicationLifecycle, roles: DatabaseStructureRoleRegistry, sitePack: Closure(array<string, mixed>=): DatabaseStorageSitePack, events: SitePackCapturedEvents, files: SitePackImportFiles, directory: string, rebuilds: ArrayObject<int, string>}
  */
-function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false): array
+function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false, ?Larena\Storage\Licensing\StorageDataWrites $dataWrites = null): array
 {
     $properties = PropertyTypeRegistry::builtIns();
     $access = new SitePackImportAccess($denied);
     $events = new SitePackCapturedEvents();
     $views = new StorageViewSync($connection, new StorageViewRegistry($connection, 0.0), $ddl);
     $cursorKey = 'storage-sitepack-import-fixture-cursor-key-32-bytes';
-    $storage = new VersionedStorage($connection, $properties, $access, new NullStorageSecurityEventSink(), $access, $cursorKey, null, $views, new StorageMetrics());
+    $storage = new VersionedStorage($connection, $properties, $access, new NullStorageSecurityEventSink(), $access, $cursorKey, null, $views, new StorageMetrics(), null, $dataWrites);
     $policies = new StorageSchemaEvolutionOwnerPolicyRegistry();
     $policies->protect(
         'larena/storage',
@@ -284,6 +284,7 @@ function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, arra
             $rebuilds->append($schemaId);
         },
         'importChunk' => 2,
+        'dataWrites' => $dataWrites,
     ], $with));
 
     return [

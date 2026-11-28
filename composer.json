@@ -242,6 +242,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageFieldEditorParityTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSectionGatewayTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageDataWritesTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageDataWritesPathsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageWorkbenchGatewayTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageFieldOptionsPropertyViewTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageFieldEditorSchemaTest.php",

@@ -450,7 +450,10 @@
     "scripts/build-scenario-demo-packs.php",
     "src/Licensing/StorageDataWrites.php",
     "tests/Admin/StorageDataWritesTest.php",
-    "phpstan.neon.dist"
+    "phpstan.neon.dist",
+    "src/Runtime/StorageScopeRefs.php",
+    "tests/Integration/StorageDataWritesPathsTest.php",
+    "tests/Support/storage-data-writes-site.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
