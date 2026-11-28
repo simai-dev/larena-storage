@@ -447,7 +447,10 @@
     "src/SitePack/StorageSitePackIdMap.php",
     "tests/Support/storage-scenario-demo-fixture.php",
     "tests/Integration/StorageScenarioDemoContentTest.php",
-    "scripts/build-scenario-demo-packs.php"
+    "scripts/build-scenario-demo-packs.php",
+    "src/Licensing/StorageDataWrites.php",
+    "tests/Admin/StorageDataWritesTest.php",
+    "phpstan.neon.dist"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

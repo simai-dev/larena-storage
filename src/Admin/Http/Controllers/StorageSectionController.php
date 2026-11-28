@@ -1193,6 +1193,11 @@ final readonly class StorageSectionController
             $result = ['status' => 'rejected', 'reason' => 'write_refused'];
         }
         if ($result['status'] !== 'ok') {
+            // The site's data rules refused the import (larena/licensing): said in licensing's words, with the plan's numbers.
+            if (is_array($result['data_refusal'] ?? null)) {
+                return $back->withErrors(['storage' => StorageSectionGateway::dataRefusalWords($this->translator, $result['data_refusal'])]);
+            }
+
             return $back->withErrors(['storage' => $this->copy('import.'.($result['reason'] ?? 'write_refused'))]);
         }
         $files->forgetUpload($this->actor($request), $token);
@@ -1538,6 +1543,10 @@ final readonly class StorageSectionController
         }
 
         $text = (string) $this->translator->get('larena-storage::admin.section.'.$key);
+        // The site's data rules refused it (larena/licensing): a removed addon, the plan's limit, a function not licensed.
+        if (is_array($receipt['data_refusal'] ?? null) && $status !== 'denied') {
+            $text = StorageSectionGateway::dataRefusalWords($this->translator, $receipt['data_refusal']);
+        }
         // A value one field cannot take is said with that field: «Цена: нужно число, например 100,5 или 100.5.»
         if ($recordWrite && $reason === StorageSectionGateway::FIELD_VALUE_INVALID && is_string($receipt['field'] ?? null)) {
             $label = $receipt['field'];

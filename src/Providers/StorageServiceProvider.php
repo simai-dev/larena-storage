@@ -16,6 +16,7 @@ use Larena\Core\Contracts\SiteBindings;
 use Larena\Storage\Contracts\RequestSiteScope;
 use Larena\Storage\Contracts\StructureRoleChoice;
 use Larena\Storage\Contracts\SitePageAddressObserver;
+use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\PublicationGuardChain;
 use Larena\Storage\SitePage\SitePageAddressCache;
 use Larena\Storage\SitePage\SitePageAddressChanges;
@@ -173,6 +174,9 @@ final class StorageServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // The data rules of larena/licensing where it is installed (a removed addon's storages read-only, the plan's
+        // `storage.records` limit); without it every write goes as before.
+        $this->app->singletonIf(StorageDataWrites::class, static fn (Application $app): StorageDataWrites => StorageDataWrites::fromContainer($app));
         if (!$this->app->bound(StorageSecurityEventSink::class)) {
             $this->app->singleton(StorageSecurityEventSink::class, NullStorageSecurityEventSink::class);
         }
@@ -800,6 +804,7 @@ final class StorageServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class)->seal();
+        $this->registerRecordCounter();
         $this->loadMigrationsFrom(__DIR__ . '/../../database/migrations');
         // Platform schema that is not part of the guarded installer bootstrap
         // lives in its own registered path, exactly as larena/core does.
@@ -1039,6 +1044,24 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(SiteLanguages::class) ? $app->make(SiteLanguages::class) : null,
             $app->make(SiteRecordAddresses::class),
         ));
+    }
+
+    /**
+     * How many records the site keeps, for the plan limit `storage.records` (larena/licensing's SiteUsage, matrix 26),
+     * when licensing is installed. Counted only when a write or the admin asks, never at boot.
+     */
+    private function registerRecordCounter(): void
+    {
+        if (!class_exists(StorageDataWrites::USAGE_CLASS)) {
+            return;
+        }
+        $app = $this->app;
+        $this->callAfterResolving(StorageDataWrites::USAGE_CLASS, static function (object $usage) use ($app): void {
+            if ($usage instanceof \Larena\Licensing\Site\SiteUsage) {
+                $usage->register(StorageDataWrites::LIMIT, static fn (): int => StorageDataWrites::countRecords(
+                    $app->make(DatabaseManager::class)->connection()));
+            }
+        });
     }
 
     /** Declares Storage's metrics in larena/monitoring's catalog when monitoring is installed. */

@@ -11,6 +11,8 @@ use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Queue\Contracts\QueueJobHandler;
 use Larena\Queue\Data\QueueExecutionContext;
 use Larena\Queue\Data\QueueJobResult;
+use Larena\Storage\Licensing\StorageDataWrites;
+use RuntimeException;
 
 /**
  * `storage.import.apply`: a planned CSV import written by the queue in chunks.
@@ -26,6 +28,8 @@ final readonly class StorageImportJobHandler implements QueueJobHandler
 {
     public const JOB_TYPE = 'storage.import.apply';
     public const CHUNK = 200;
+    /** The job stopped because the site's data rules refuse its writes now (larena/licensing). */
+    public const DATA_READ_ONLY = 'storage_import_data_read_only';
 
     public function __construct(
         private StorageCsvImport $import,
@@ -79,6 +83,19 @@ final readonly class StorageImportJobHandler implements QueueJobHandler
                     return $this->fail($actor, $ref, 'storage_import_plan_unreadable', false);
                 }
                 $rows[] = $row;
+            }
+            // The site's data rules (larena/licensing) before the chunk is written: new records at the plan's limit, any
+            // write above it after the grace period or into a removed addon's storage end the job, its progress kept;
+            // «Повторить» goes on from here once the plan or the addon allows it again.
+            $creates = array_filter($rows, static fn (array $row): bool => $row['action'] === 'create') !== [];
+            try {
+                $this->import->assertDataWrite($scope, $structureId, $actor, $creates ? StorageDataWrites::CREATE : StorageDataWrites::EDIT);
+            } catch (RuntimeException $exception) {
+                if (StorageDataWrites::refusal($exception) === null) {
+                    throw $exception;
+                }
+
+                return $this->fail($actor, $ref, self::DATA_READ_ONLY, false);
             }
             $progress = $this->database->transaction(function () use ($rows, $chunk, $progress, $scope, $structureId, $actor, $ref): array {
                 $written = $this->import->applyRows($scope, $structureId, $rows, $actor);

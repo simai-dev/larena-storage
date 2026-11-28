@@ -29,6 +29,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Presets\StoragePresets;
 use RuntimeException;
 use Throwable;
@@ -162,6 +163,31 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         'record.decrypt' => 'storage.workbench.record.decrypt',
     ];
 
+    /**
+     * The data rules of larena/licensing for each write to an existing storage ({@see StorageDataWrites}): the
+     * operation asked and whether it counts against the plan's `storage.records` limit. A new record is asked for
+     * in {@see createRecord()}; the checks of a change (configure_check, history_keep_plan) write nothing.
+     */
+    private const DATA_WRITES = [
+        'record.update' => [StorageDataWrites::EDIT, true],
+        'record.revert' => [StorageDataWrites::EDIT, true],
+        'record.restore' => [StorageDataWrites::EDIT, true],
+        'record.archive' => [StorageDataWrites::DELETE, true],
+        'record.bulk_archive' => [StorageDataWrites::DELETE, true],
+        'record.bulk_archive_matching' => [StorageDataWrites::DELETE, true],
+        'record.purge' => [StorageDataWrites::DELETE, true],
+        'structure.unbind_role' => [StorageDataWrites::WRITE, false],
+        'structure.update' => [StorageDataWrites::WRITE, false],
+        'structure.configure' => [StorageDataWrites::WRITE, false],
+        'structure.history_keep' => [StorageDataWrites::WRITE, false],
+        'structure.archive' => [StorageDataWrites::WRITE, false],
+        'structure.restore' => [StorageDataWrites::WRITE, false],
+        'structure.purge' => [StorageDataWrites::DELETE, false],
+        'structure.field_change_cancel' => [StorageDataWrites::WRITE, false],
+        'structure.encryption_rotate' => [StorageDataWrites::WRITE, false],
+        'structure.encryption_retry' => [StorageDataWrites::WRITE, false],
+    ];
+
     public function __construct(
         private ActorOperationAuthorizer $authorizer,
         private StorageSectionScope $scopes,
@@ -169,6 +195,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         private PersistentLogicalFileInspector $fileInspector,
         // The encryption runs of the structures (key change, retry); the workbench itself when it offers them.
         private ?StorageWorkbenchEncryption $encryption = null,
+        // The site's data rules (larena/licensing), when it is installed: a removed addon's storages read-only, the plan's limit.
+        private ?StorageDataWrites $writes = null,
     ) {
     }
 
@@ -354,6 +382,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         try {
             $this->authorizer->assertAllowed($actor, 'admin.frontend.read');
             $scopeRef = $this->scope($actor, $requestedScope);
+            $this->assertDataWrite($actor, $scopeRef, $action, $payload);
             $redirect = match ($action) {
                 'structure.create' => $this->createStructure($actor, $scopeRef, $payload),
                 'structure.create_preset' => $this->createPreset($actor, $scopeRef, $payload),
@@ -433,6 +462,11 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         } catch (RuntimeException $exception) {
             if ($this->isScopeDenial($exception)) {
                 return $this->receipt('denied', 'storage_workbench_scope_denied', null);
+            }
+            // The site's data rules refused the write before it started: the page says why in licensing's words.
+            $refusal = StorageDataWrites::refusalOf($exception);
+            if ($refusal !== null) {
+                return $this->receipt('rejected', $refusal['reason_code'], $requestedScope) + ['data_refusal' => $refusal];
             }
 
             return $this->receipt('rejected', 'storage_workbench_action_rejected', $requestedScope);
@@ -630,9 +664,37 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $structureId = $this->structureId($payload);
         $structure = $this->workbench->readStructure($scopeRef, $structureId, $actor);
         $values = $this->recordValues($payload['values'] ?? null, $structure, $scopeRef);
+        // One more record: refused at the plan's limit, after the grace period above it, and in a removed addon's storage.
+        $this->writes?->assert($scopeRef, $structure->schema->schemaId, StorageDataWrites::CREATE);
         $record = $this->workbench->createRecord($scopeRef, $structureId, $values, $actor);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
+    }
+
+    /**
+     * What the page says for a write the site's data rules refused (a receipt's or an import's `data_refusal`).
+     *
+     * @param array<string, mixed> $refusal
+     */
+    public static function dataRefusalWords(\Illuminate\Contracts\Translation\Translator $translator, array $refusal): string
+    {
+        return StorageDataWrites::words($translator, $refusal);
+    }
+
+    /**
+     * Refuses a write to an existing storage that the site's data rules do not allow now (SiteDataReadOnly), before
+     * anything is read or written for it. Without larena/licensing nothing is asked.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function assertDataWrite(string $actor, string $scopeRef, string $action, array $payload): void
+    {
+        $rule = self::DATA_WRITES[$action] ?? null;
+        if ($rule === null || $this->writes === null || !$this->writes->active()) {
+            return;
+        }
+        $structure = $this->workbench->readStructure($scopeRef, $this->structureId($payload), $actor);
+        $this->writes->assert($scopeRef, $structure->schema->schemaId, $rule[0], $rule[1]);
     }
 
     /** @param array<string, mixed> $payload @return array<string, string> */

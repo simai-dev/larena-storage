@@ -14,8 +14,11 @@ use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Property\Runtime\PropertyTypeRegistry;
+use Closure;
 use InvalidArgumentException;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -74,7 +77,45 @@ final readonly class StorageCsvImport
         private ConnectionInterface $database,
         private ?PropertyTypeRegistry $propertyTypes = null,
         private ?RecordFilterOptionsGateway $references = null,
+        // The site's data rules (larena/licensing), when it is installed: a removed addon's storages read-only, the plan's limit.
+        private ?StorageDataWrites $writes = null,
     ) {
+    }
+
+    /** A row, or a whole import, the site's data rules refused (larena/licensing): the plan's limit, a removed addon. */
+    public const DATA_READ_ONLY = 'data_read_only';
+
+    /**
+     * Refuses a write into the storage that the site's data rules do not allow now (SiteDataReadOnly): `create`
+     * at the plan's limit, `edit` above it after the grace period, either in a removed addon's storage. Nothing is
+     * asked without larena/licensing.
+     */
+    public function assertDataWrite(string $scope, string $structureId, string $actor, string $operation): void
+    {
+        if ($this->writes === null || !$this->writes->active()) {
+            return;
+        }
+        $this->writes->assert($scope, $this->workbench->readStructure($scope, $structureId, $actor)->schema->schemaId, $operation);
+    }
+
+    /**
+     * The check before each new record of one write: Storage is counted once, each call refuses the next record above
+     * the limit. Editing is asked once when the write also changes records.
+     *
+     * @return Closure(): void
+     */
+    private function creationCheck(string $scope, string $structureId, string $actor, bool $updates): Closure
+    {
+        if ($this->writes === null || !$this->writes->active()) {
+            return static function (): void {
+            };
+        }
+        $schemaId = $this->workbench->readStructure($scope, $structureId, $actor)->schema->schemaId;
+        if ($updates) {
+            $this->writes->assert($scope, $schemaId, StorageDataWrites::EDIT);
+        }
+
+        return $this->writes->creations($scope, $schemaId);
     }
 
     /**
@@ -161,7 +202,8 @@ final readonly class StorageCsvImport
      * plan (no record changed meanwhile), with no errors.
      *
      * @param array<string, bool> $permissions
-     * @return array{status: string, counts?: array{create: int, update: int, same: int}, reason?: string}
+     * @return array{status: string, counts?: array{create: int, update: int, same: int}, reason?: string,
+     *     data_refusal?: array{reason_code: string, used: ?int, allowed: ?int, grace_until: ?string}}
      */
     public function apply(string $actor, string $structureId, string $csv, string $digest, array $permissions): array
     {
@@ -174,17 +216,24 @@ final readonly class StorageCsvImport
         }
         $scope = $this->scopes->scopeForActor($actor);
         try {
-            $this->database->transaction(function () use ($plan, $scope, $structureId, $actor): void {
+            // The whole file or nothing: a record the plan's limit does not take refuses the import before anything stays.
+            $create = $this->creationCheck($scope, $structureId, $actor, $plan['counts']['update'] > 0);
+            $this->database->transaction(function () use ($plan, $scope, $structureId, $actor, $create): void {
                 foreach ($plan['rows'] as $row) {
                     if ($row['action'] === 'create') {
+                        $create();
                         $this->workbench->createRecord($scope, $structureId, $row['values'], $actor);
                     } elseif ($row['action'] === 'update' && is_string($row['record_id']) && is_int($row['revision'])) {
                         $this->workbench->updateRecord($scope, $structureId, $row['record_id'], $row['revision'], $row['values'], $actor);
                     }
                 }
             });
-        } catch (Throwable) {
-            return ['status' => 'rejected', 'reason' => 'write_refused'];
+        } catch (Throwable $exception) {
+            $refusal = StorageDataWrites::refusalOf($exception);
+
+            return $refusal !== null
+                ? ['status' => 'rejected', 'reason' => self::DATA_READ_ONLY, 'data_refusal' => $refusal]
+                : ['status' => 'rejected', 'reason' => 'write_refused'];
         }
 
         return ['status' => 'ok', 'counts' => $plan['counts']];
@@ -202,10 +251,13 @@ final readonly class StorageCsvImport
     public function applyRows(string $scope, string $structureId, array $rows, string $actor): array
     {
         $written = ['create' => 0, 'update' => 0, 'errors' => []];
+        // A new record above the plan's limit is refused by its line, like any row Storage refuses.
+        $create = $this->creationCheck($scope, $structureId, $actor, false);
         foreach ($rows as $row) {
             try {
-                $this->database->transaction(function () use ($row, $scope, $structureId, $actor): void {
+                $this->database->transaction(function () use ($row, $scope, $structureId, $actor, $create): void {
                     if ($row['action'] === 'create') {
+                        $create();
                         $this->workbench->createRecord($scope, $structureId, $row['values'], $actor);
                     } elseif (is_string($row['record_id']) && is_int($row['revision'])) {
                         $this->workbench->updateRecord($scope, $structureId, $row['record_id'], $row['revision'], $row['values'], $actor);
@@ -225,6 +277,11 @@ final readonly class StorageCsvImport
                 }
             } catch (StorageRejected|InvalidArgumentException) {
                 $written['errors'][] = ['line' => $row['line'], 'column' => '', 'reason' => 'write_refused'];
+            } catch (RuntimeException $exception) {
+                if (StorageDataWrites::refusal($exception) === null) {
+                    throw $exception;
+                }
+                $written['errors'][] = ['line' => $row['line'], 'column' => '', 'reason' => self::DATA_READ_ONLY];
             }
         }
 

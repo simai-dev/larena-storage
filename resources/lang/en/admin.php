@@ -43,6 +43,7 @@ return [
             'plan_has_errors' => 'The file has errors. Upload a fixed file.',
             'changed_meanwhile' => 'The records changed while you looked. Upload the file again and check the changes.',
             'write_refused' => 'The import was not done; nothing changed. Check the file and your rights.',
+            'data_read_only' => 'The import was not done: by the licence or the plan this data is read-only now. Nothing changed; export is available.',
             'queued' => 'The import of :count rows is queued. Its progress is below; records appear in parts.',
             'queued_note' => 'The file is large: it is written in the background, in parts. Rows that cannot be written are listed by line; the others are kept.',
             'queue_refused' => 'The import could not be queued. Upload the file again.',
@@ -82,6 +83,7 @@ return [
                 'update_denied' => 'You may not change records.',
                 'changed_meanwhile' => 'The record changed after the file was checked — the row was not written.',
                 'write_refused' => 'The storage did not accept this row\'s values.',
+                'data_read_only' => 'Above the plan\'s limit or read-only by the licence: the row was not written.',
             ],
         ],
         // The page editor of a record's page document (document port, block 2).
@@ -147,6 +149,7 @@ return [
                 'lease_expired_attempts_exhausted' => 'The job was interrupted too many times. It can be continued.',
                 'storage_import_plan_has_errors' => 'The file now has errors — upload a fixed file.',
                 'storage_import_changed_meanwhile' => 'The records changed after the file was checked. Upload the file again.',
+                'storage_import_data_read_only' => 'The import stopped: by the licence or the plan no records can be added now. What was written is kept.',
                 'storage_import_denied' => 'You may not import into this storage, or it is archived.',
                 'storage_import_scope_changed' => 'You now work in another site.',
                 'storage_import_unavailable' => 'The storage was unavailable. The job can be continued.',
@@ -803,6 +806,8 @@ return [
         'notice_conflict' => 'The data changed while you were editing. Reload the page and try again.',
         'notice_record_conflict' => 'The record was changed while you were editing it. Your values are kept in the form; save again to write them over the current version.',
         'notice_record_rejected' => 'The record was not saved. Your values are kept in the form; check them and save again.',
+        // The site's data rules refused a write (larena/licensing), when licensing has no words of its own for it.
+        'notice_data_read_only' => 'Read-only: changes are not available now; the data is kept. Export is available.',
         'notice_list_not_ready' => 'The list is being prepared; try again in a few minutes.',
         'notice_related_list_not_ready' => 'The list of a linked storage is still being prepared; try again in a few minutes.',
         'list_not_ready_title' => 'The list is being prepared',

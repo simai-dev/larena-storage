@@ -12,4 +12,6 @@ parameters:
     # workspace's dev path repositories cannot be resolved into the package vendor
     # tree, so the analyser reads them where they live.
     - ../core/src
+    # larena/licensing is optional (its data rules are asked by name when it is installed): read where it lives.
+    - ../licensing/src
     - ../../app/vendor/symfony/yaml
