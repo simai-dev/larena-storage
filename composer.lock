@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ed39095e04ff1ead8d85f680b7c78c57",
+    "content-hash": "1caa1fd6d5b4dcc2bca9bd91da924ce8",
     "packages": [
         {
             "name": "brick/math",
@@ -135,6 +135,81 @@
             "time": "2024-02-09T16:56:22+00:00"
         },
         {
+            "name": "dflydev/dot-access-data",
+            "version": "v3.0.3",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/dflydev/dflydev-dot-access-data.git",
+                "reference": "a23a2bf4f31d3518f3ecb38660c95715dfead60f"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/dflydev/dflydev-dot-access-data/zipball/a23a2bf4f31d3518f3ecb38660c95715dfead60f",
+                "reference": "a23a2bf4f31d3518f3ecb38660c95715dfead60f",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^7.1 || ^8.0"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^0.12.42",
+                "phpunit/phpunit": "^7.5 || ^8.5 || ^9.3",
+                "scrutinizer/ocular": "1.6.0",
+                "squizlabs/php_codesniffer": "^3.5",
+                "vimeo/psalm": "^4.0.0"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-main": "3.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Dflydev\\DotAccessData\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Dragonfly Development Inc.",
+                    "email": "info@dflydev.com",
+                    "homepage": "http://dflydev.com"
+                },
+                {
+                    "name": "Beau Simensen",
+                    "email": "beau@dflydev.com",
+                    "homepage": "http://beausimensen.com"
+                },
+                {
+                    "name": "Carlos Frutos",
+                    "email": "carlos@kiwing.it",
+                    "homepage": "https://github.com/cfrutos"
+                },
+                {
+                    "name": "Colin O'Dell",
+                    "email": "colinodell@gmail.com",
+                    "homepage": "https://www.colinodell.com"
+                }
+            ],
+            "description": "Given a deep data structure, access data by dot notation.",
+            "homepage": "https://github.com/dflydev/dflydev-dot-access-data",
+            "keywords": [
+                "access",
+                "data",
+                "dot",
+                "notation"
+            ],
+            "support": {
+                "issues": "https://github.com/dflydev/dflydev-dot-access-data/issues",
+                "source": "https://github.com/dflydev/dflydev-dot-access-data/tree/v3.0.3"
+            },
+            "time": "2024-07-08T12:26:09+00:00"
+        },
+        {
             "name": "doctrine/inflector",
             "version": "2.1.0",
             "source": {
@@ -223,6 +298,148 @@
                 }
             ],
             "time": "2025-08-10T19:31:58+00:00"
+        },
+        {
+            "name": "doctrine/lexer",
+            "version": "3.0.3",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/doctrine/lexer.git",
+                "reference": "71d305eaa6480d3d3460c7d053d1da7749fa9cca"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/doctrine/lexer/zipball/71d305eaa6480d3d3460c7d053d1da7749fa9cca",
+                "reference": "71d305eaa6480d3d3460c7d053d1da7749fa9cca",
+                "shasum": ""
+            },
+            "require": {
+                "php": "^8.1"
+            },
+            "require-dev": {
+                "doctrine/coding-standard": "^14",
+                "phpstan/phpstan": "^2",
+                "phpunit/phpunit": "^10.5.58 || ^12.5.4"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Doctrine\\Common\\Lexer\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Guilherme Blanco",
+                    "email": "guilhermeblanco@gmail.com"
+                },
+                {
+                    "name": "Roman Borschel",
+                    "email": "roman@code-factory.org"
+                },
+                {
+                    "name": "Johannes Schmitt",
+                    "email": "schmittjoh@gmail.com"
+                }
+            ],
+            "description": "PHP Doctrine Lexer parser library that can be used in Top-Down, Recursive Descent Parsers.",
+            "homepage": "https://www.doctrine-project.org/projects/lexer.html",
+            "keywords": [
+                "annotations",
+                "docblock",
+                "lexer",
+                "parser",
+                "php"
+            ],
+            "support": {
+                "issues": "https://github.com/doctrine/lexer/issues",
+                "source": "https://github.com/doctrine/lexer/tree/3.0.3"
+            },
+            "funding": [
+                {
+                    "url": "https://www.doctrine-project.org/sponsorship.html",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://www.patreon.com/phpdoctrine",
+                    "type": "patreon"
+                },
+                {
+                    "url": "https://tidelift.com/funding/github/packagist/doctrine%2Flexer",
+                    "type": "tidelift"
+                }
+            ],
+            "time": "2026-10-01T06:59:29+00:00"
+        },
+        {
+            "name": "egulias/email-validator",
+            "version": "4.0.4",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/egulias/EmailValidator.git",
+                "reference": "d42c8731f0624ad6bdc8d3e5e9a4524f68801cfa"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/egulias/EmailValidator/zipball/d42c8731f0624ad6bdc8d3e5e9a4524f68801cfa",
+                "reference": "d42c8731f0624ad6bdc8d3e5e9a4524f68801cfa",
+                "shasum": ""
+            },
+            "require": {
+                "doctrine/lexer": "^2.0 || ^3.0",
+                "php": ">=8.1",
+                "symfony/polyfill-intl-idn": "^1.26"
+            },
+            "require-dev": {
+                "phpunit/phpunit": "^10.2",
+                "vimeo/psalm": "^5.12"
+            },
+            "suggest": {
+                "ext-intl": "PHP Internationalization Libraries are required to use the SpoofChecking validation"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "4.0.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Egulias\\EmailValidator\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Eduardo Gulias Davis"
+                }
+            ],
+            "description": "A library for validating emails against several RFCs",
+            "homepage": "https://github.com/egulias/EmailValidator",
+            "keywords": [
+                "email",
+                "emailvalidation",
+                "emailvalidator",
+                "validation",
+                "validator"
+            ],
+            "support": {
+                "issues": "https://github.com/egulias/EmailValidator/issues",
+                "source": "https://github.com/egulias/EmailValidator/tree/4.0.4"
+            },
+            "funding": [
+                {
+                    "url": "https://github.com/egulias",
+                    "type": "github"
+                }
+            ],
+            "time": "2025-03-06T22:45:56+00:00"
         },
         {
             "name": "fruitcake/php-cors",
@@ -1412,6 +1629,70 @@
             "time": "2026-04-29T09:35:06+00:00"
         },
         {
+            "name": "illuminate/mail",
+            "version": "v13.44.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/illuminate/mail.git",
+                "reference": "ae1e992ea75003a02f183d0254d66ed5310d55c1"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/illuminate/mail/zipball/ae1e992ea75003a02f183d0254d66ed5310d55c1",
+                "reference": "ae1e992ea75003a02f183d0254d66ed5310d55c1",
+                "shasum": ""
+            },
+            "require": {
+                "illuminate/collections": "^13.0",
+                "illuminate/conditionable": "^13.0",
+                "illuminate/container": "^13.0",
+                "illuminate/contracts": "^13.0",
+                "illuminate/macroable": "^13.0",
+                "illuminate/support": "^13.0",
+                "league/commonmark": "^2.7",
+                "php": "^8.3",
+                "psr/log": "^1.0 || ^2.0 || ^3.0",
+                "symfony/mailer": "^7.4.0 || ^8.0.0",
+                "tijsverkoyen/css-to-inline-styles": "^2.2.5"
+            },
+            "suggest": {
+                "aws/aws-sdk-php": "Required to use the SES mail driver (^3.322.9).",
+                "illuminate/http": "Required to create an attachment from an UploadedFile instance (^13.0).",
+                "resend/resend-php": "Required to enable support for the Resend mail transport (^1.0).",
+                "symfony/http-client": "Required to use the Symfony API mail transports (^7.4 || ^8.0).",
+                "symfony/mailgun-mailer": "Required to enable support for the Mailgun mail transport (^7.4 || ^8.0).",
+                "symfony/postmark-mailer": "Required to enable support for the Postmark mail transport (^7.4 || ^8.0)."
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "13.0.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Illuminate\\Mail\\": ""
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Taylor Otwell",
+                    "email": "taylor@laravel.com"
+                }
+            ],
+            "description": "The Illuminate Mail package.",
+            "homepage": "https://laravel.com",
+            "support": {
+                "issues": "https://github.com/laravel/framework/issues",
+                "source": "https://github.com/laravel/framework"
+            },
+            "time": "2026-11-12T15:10:11+00:00"
+        },
+        {
             "name": "illuminate/pipeline",
             "version": "v13.19.0",
             "source": {
@@ -1896,7 +2177,7 @@
             "dist": {
                 "type": "path",
                 "url": "../access",
-                "reference": "1704d76f0f0ce53fa9c462f90275aa128e4dcfc9"
+                "reference": "76f8c011c63233fdb2e0555f6a4098485e62cd63"
             },
             "require": {
                 "illuminate/console": "^13.0",
@@ -1942,11 +2223,16 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminUserManagementAccessIntegrationTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdministratorGovernanceServiceTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FirstAdministratorSetupServiceTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdministratorAuditNamesTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SignInAsPolicyTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdministratorApiOperationHandlerTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AccessRolePolicyApiOperationHandlerTest.php",
                     "@php tests/Unit/AccessDecisionContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminApiContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/NodeGrantOperationExecutionTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/NodeGrantEnvRightRefusalTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RoleEventsAndHoldersTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RightSplitGrantTest.php",
                     "@php tests/Unit/AccessFailsClosedTest.php",
                     "@php tests/Unit/AccessGrantDecisionRuntimeTest.php",
                     "@php tests/Unit/AccessGrantDecisionFailsClosedTest.php",
@@ -1964,10 +2250,12 @@
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderTest.php",
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderPersistentTest.php",
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderBindingIsolationTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsOperationMatrixTest.php",
-                    "@php tests/Unit/MinimalCmsAccessBoundaryTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ScopeMembershipQueryScopeProviderTest.php"
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/BaseOperationMatrixTest.php",
+                    "@php tests/Unit/AccessBoundaryTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ScopeMembershipQueryScopeProviderTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/QueryScopeResourceDeclarationTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AnyScopeRightTest.php"
                 ],
                 "test:unit": [
                     "@php tests/Unit/AccessDecisionContractTest.php",
@@ -1990,9 +2278,9 @@
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderTest.php",
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderPersistentTest.php",
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderBindingIsolationTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsOperationMatrixTest.php",
-                    "@php tests/Unit/MinimalCmsAccessBoundaryTest.php"
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/BaseOperationMatrixTest.php",
+                    "@php tests/Unit/AccessBoundaryTest.php"
                 ],
                 "test:global-role-query-scope": [
                     "@php tests/Unit/PersistentGlobalRoleQueryScopeProviderTest.php",
@@ -2008,6 +2296,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -2016,6 +2307,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -2048,8 +2340,8 @@
             "version": "dev-main",
             "dist": {
                 "type": "path",
-                "url": "../auth-login-receipt",
-                "reference": "56964f289db4c8a88704a9918886acab9c90c031"
+                "url": "../auth",
+                "reference": "f0f24b9f0a7916e088007082cf555418ef24b415"
             },
             "require": {
                 "illuminate/cache": "^13.0",
@@ -2057,6 +2349,7 @@
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/http": "^13.0",
+                "illuminate/mail": "^13.0",
                 "illuminate/routing": "^13.0",
                 "illuminate/support": "^13.0",
                 "larena/core": "dev-main",
@@ -2064,6 +2357,7 @@
                 "symfony/yaml": "^7.4|^8.0"
             },
             "require-dev": {
+                "illuminate/encryption": "^13.0",
                 "larena/access": "dev-main",
                 "larena/admin": "dev-main",
                 "larena/audit": "dev-main",
@@ -2073,10 +2367,6 @@
                 "larena/rest": "dev-main",
                 "larena/ui": "dev-main",
                 "phpstan/phpstan": "^2.0"
-            },
-            "suggest": {
-                "larena/notification": "Provides explicit password-reset and invitation delivery adapters.",
-                "larena/secret": "Provides an application-managed protector for TOTP secrets."
             },
             "type": "library",
             "extra": {
@@ -2102,19 +2392,22 @@
                 ],
                 "test": [
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/run-unit-tests.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsAuthBoundaryTest.php"
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/AuthBoundaryTest.php"
                 ],
                 "test:unit": [
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/run-unit-tests.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsAuthBoundaryTest.php"
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/AuthBoundaryTest.php"
                 ],
                 "test:integration": [
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/test-persistent-admin-sessions.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/test-durable-password-recovery.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/test-durable-user-invitation.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/test-durable-mfa-lifecycle.php"
+                ],
+                "test:js": [
+                    "node --test tests/JavaScript/*.test.mjs"
                 ],
                 "lint": [
                     "@php scripts/lint.php"
@@ -2125,6 +2418,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -2134,10 +2430,12 @@
                 "quality:gate": [
                     "@preflight",
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
                     "@test:integration",
+                    "@test:js",
                     "@evidence:check",
                     "@scope:check"
                 ]
@@ -2148,7 +2446,8 @@
             "authors": [
                 {
                     "name": "Rim Zabarov",
-                    "homepage": "https://github.com/zabarov"
+                    "homepage": "https://github.com/zabarov",
+                    "role": "Author"
                 }
             ],
             "description": "Larena Auth package: entry subject resolution, authentication methods, sessions, MFA and token channel boundaries.",
@@ -2163,7 +2462,7 @@
             "dist": {
                 "type": "path",
                 "url": "../core",
-                "reference": "55efce85a7579b582f1e01666d0fd866895b04bd"
+                "reference": "79c791093e1f5b0d2ced46c38c1089937a94c965"
             },
             "require": {
                 "illuminate/console": "^13.0",
@@ -2199,6 +2498,8 @@
             },
             "scripts": {
                 "test": [
+                    "@php tests/Unit/FeatureSetTest.php",
+                    "@php tests/Unit/InstalledReleaseSealTest.php",
                     "@php tests/Unit/OperationRuntimeContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/CatalogOperationExecutionTest.php",
                     "@php tests/Unit/OperationRuntimeFailsClosedTest.php",
@@ -2221,12 +2522,13 @@
                     "@php tests/Unit/StarterEvidencePathTest.php",
                     "@php tests/Unit/CoreAssetActivationContractTest.php",
                     "@php tests/Unit/VerifiedAssetBundlePublisherTest.php",
+                    "@php tests/Unit/GitTreeArchiveProcessTest.php",
                     "@php tests/Unit/FirstRunCoordinatorTest.php",
                     "@php tests/Unit/FirstRunPreflightServiceTest.php",
                     "@php tests/Unit/WebInstallStateStoreTest.php",
                     "@php tests/Unit/WebInstallCoordinatorRecoveryTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsCoreBoundaryTest.php",
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/CoreBoundaryTest.php",
                     "@php tests/Unit/ScopeRefTest.php",
                     "@php tests/Unit/SchemaNameTest.php",
                     "@php tests/Unit/ScopeRegistryTest.php",
@@ -2237,6 +2539,7 @@
                     "@php tests/Unit/PlaneNodeMoveFailsClosedTest.php",
                     "@php tests/Unit/MembershipResolverTest.php",
                     "@php tests/Unit/MembershipResolverDescendantsTest.php",
+                    "@php tests/Unit/NodeMemberRemovedAndBoundedMembersTest.php",
                     "@php tests/Unit/ScopeBaselineInstallerIdempotencyTest.php",
                     "@php tests/Unit/ScopePlaneAuditEventTest.php",
                     "@php tests/Unit/OperationDescriptorRiskClassDefaultTest.php",
@@ -2267,7 +2570,9 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SiteBindingsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SiteCreationAndAddedDomainsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SiteResolverTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ResolveSiteMiddlewareTest.php"
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ResolveSiteMiddlewareTest.php",
+                    "@php tests/Unit/SiteMiddlewareChoiceTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SiteScenarioTest.php"
                 ],
                 "test:unit": [
                     "@php tests/Unit/OperationRuntimeContractTest.php",
@@ -2292,12 +2597,13 @@
                     "@php tests/Unit/StarterEvidencePathTest.php",
                     "@php tests/Unit/CoreAssetActivationContractTest.php",
                     "@php tests/Unit/VerifiedAssetBundlePublisherTest.php",
+                    "@php tests/Unit/GitTreeArchiveProcessTest.php",
                     "@php tests/Unit/FirstRunCoordinatorTest.php",
                     "@php tests/Unit/FirstRunPreflightServiceTest.php",
                     "@php tests/Unit/WebInstallStateStoreTest.php",
                     "@php tests/Unit/WebInstallCoordinatorRecoveryTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
-                    "@php tests/Unit/MinimalCmsCoreBoundaryTest.php"
+                    "@php tests/Unit/DependencyContractTest.php",
+                    "@php tests/Unit/CoreBoundaryTest.php"
                 ],
                 "lint": [
                     "@php scripts/lint.php"
@@ -2308,6 +2614,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -2316,6 +2625,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -2349,7 +2659,7 @@
             "dist": {
                 "type": "path",
                 "url": "../property",
-                "reference": "70436cd8e7ef587b7938b3fb7b4132f7d7548991"
+                "reference": "ac7d88f169966869ae07849fa1721f984796ae72"
             },
             "require": {
                 "illuminate/console": "^13.0",
@@ -2393,16 +2703,20 @@
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyFieldTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyLookupTypeTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyCommonTypesTest.php",
+                    "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyDocumentTypesTest.php",
+                    "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyItemsTypeTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyPageContentTypesTest.php",
+                    "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyCompositionTypeTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyDisplayProjectorTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyPresentationRegistryTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/MinimalCmsPropertyStorageContractTest.php",
+                    "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyFieldDescriberTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/CmsPropertyStorageContractTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryPropertyRuntimeTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RegistryPropertyRuntimeTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryPropertyRuntimeFailsClosedTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Feature/PropertyServiceProviderRegistrationTest.php",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Feature/PropertyTypeRegistryProviderTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
                 "test:unit": [
                     "@test"
@@ -2416,6 +2730,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -2424,6 +2741,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -2457,7 +2775,7 @@
             "dist": {
                 "type": "path",
                 "url": "../queue",
-                "reference": "6662134ce24beaefb3d809a611955facd7ada7d5"
+                "reference": "309c5063692ad4c9b1ba1af969d9fb6e526067a8"
             },
             "require": {
                 "ext-json": "*",
@@ -2505,6 +2823,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -2513,6 +2834,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -2542,7 +2864,7 @@
             "dist": {
                 "type": "path",
                 "url": "../secret",
-                "reference": "30a1bcb2d08850a7520d65ffb19fd29a73d76d9a"
+                "reference": "984121107648a9ea61acd267ee67e54e19065556"
             },
             "require": {
                 "ext-sodium": "*",
@@ -2578,6 +2900,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -2586,6 +2911,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -2608,6 +2934,195 @@
                 "symlink": true,
                 "relative": true
             }
+        },
+        {
+            "name": "league/commonmark",
+            "version": "2.10.10",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/thephpleague/commonmark.git",
+                "reference": "3e956235b26ea34ea721a302e27eae9a32cb9ef0"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/thephpleague/commonmark/zipball/3e956235b26ea34ea721a302e27eae9a32cb9ef0",
+                "reference": "3e956235b26ea34ea721a302e27eae9a32cb9ef0",
+                "shasum": ""
+            },
+            "require": {
+                "ext-mbstring": "*",
+                "league/config": "^1.1.1",
+                "php": "^7.4 || ^8.0",
+                "psr/event-dispatcher": "^1.0",
+                "symfony/deprecation-contracts": "^2.1 || ^3.0",
+                "symfony/polyfill-php80": "^1.16"
+            },
+            "require-dev": {
+                "cebe/markdown": "^1.0",
+                "commonmark/cmark": "0.31.1",
+                "commonmark/commonmark.js": "0.31.1",
+                "composer/package-versions-deprecated": "^1.8",
+                "embed/embed": "^4.4",
+                "erusev/parsedown": "^1.0",
+                "ext-json": "*",
+                "github/gfm": "0.29.0",
+                "michelf/php-markdown": "^1.4 || ^2.0",
+                "nyholm/psr7": "^1.5",
+                "phpstan/phpstan": "^2.0.0",
+                "phpunit/phpunit": "^9.5.21 || ^10.5.9 || ^11.0.0 || ^12.0.0 || ^13.0.0",
+                "scrutinizer/ocular": "^1.8.1",
+                "symfony/finder": "^5.3 | ^6.0 | ^7.0 || ^8.0",
+                "symfony/process": "^5.4 | ^6.0 | ^7.0 || ^8.0",
+                "symfony/yaml": "^2.3 | ^3.0 | ^4.0 | ^5.0 | ^6.0 | ^7.0 || ^8.0",
+                "unleashedtech/php-coding-standard": "^3.1.1",
+                "vimeo/psalm": "^4.24.0 || ^5.0.0 || ^6.0.0"
+            },
+            "suggest": {
+                "symfony/yaml": "v2.3+ required if using the Front Matter extension"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-main": "2.11-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "League\\CommonMark\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "BSD-3-Clause"
+            ],
+            "authors": [
+                {
+                    "name": "Colin O'Dell",
+                    "email": "colinodell@gmail.com",
+                    "homepage": "https://www.colinodell.com",
+                    "role": "Lead Developer"
+                }
+            ],
+            "description": "Highly-extensible PHP Markdown parser which fully supports the CommonMark spec and GitHub-Flavored Markdown (GFM)",
+            "homepage": "https://commonmark.thephpleague.com",
+            "keywords": [
+                "commonmark",
+                "flavored",
+                "gfm",
+                "github",
+                "github-flavored",
+                "markdown",
+                "md",
+                "parser"
+            ],
+            "support": {
+                "docs": "https://commonmark.thephpleague.com/",
+                "forum": "https://github.com/thephpleague/commonmark/discussions",
+                "issues": "https://github.com/thephpleague/commonmark/issues",
+                "rss": "https://github.com/thephpleague/commonmark/releases.atom",
+                "source": "https://github.com/thephpleague/commonmark"
+            },
+            "funding": [
+                {
+                    "url": "https://www.colinodell.com/sponsor",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://www.paypal.me/colinpodell/10.00",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://github.com/colinodell",
+                    "type": "github"
+                },
+                {
+                    "url": "https://tidelift.com/funding/github/packagist/league/commonmark",
+                    "type": "tidelift"
+                }
+            ],
+            "time": "2026-11-26T14:08:53+00:00"
+        },
+        {
+            "name": "league/config",
+            "version": "v1.2.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/thephpleague/config.git",
+                "reference": "754b3604fb2984c71f4af4a9cbe7b57f346ec1f3"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/thephpleague/config/zipball/754b3604fb2984c71f4af4a9cbe7b57f346ec1f3",
+                "reference": "754b3604fb2984c71f4af4a9cbe7b57f346ec1f3",
+                "shasum": ""
+            },
+            "require": {
+                "dflydev/dot-access-data": "^3.0.1",
+                "nette/schema": "^1.2",
+                "php": "^7.4 || ^8.0"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^1.8.2",
+                "phpunit/phpunit": "^9.5.5",
+                "scrutinizer/ocular": "^1.8.1",
+                "unleashedtech/php-coding-standard": "^3.1",
+                "vimeo/psalm": "^4.7.3"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-main": "1.2-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "League\\Config\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "BSD-3-Clause"
+            ],
+            "authors": [
+                {
+                    "name": "Colin O'Dell",
+                    "email": "colinodell@gmail.com",
+                    "homepage": "https://www.colinodell.com",
+                    "role": "Lead Developer"
+                }
+            ],
+            "description": "Define configuration arrays with strict schemas and access values with dot notation",
+            "homepage": "https://config.thephpleague.com",
+            "keywords": [
+                "array",
+                "config",
+                "configuration",
+                "dot",
+                "dot-access",
+                "nested",
+                "schema"
+            ],
+            "support": {
+                "docs": "https://config.thephpleague.com/",
+                "issues": "https://github.com/thephpleague/config/issues",
+                "rss": "https://github.com/thephpleague/config/releases.atom",
+                "source": "https://github.com/thephpleague/config"
+            },
+            "funding": [
+                {
+                    "url": "https://www.colinodell.com/sponsor",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://www.paypal.me/colinpodell/10.00",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://github.com/colinodell",
+                    "type": "github"
+                }
+            ],
+            "time": "2022-12-11T20:36:23+00:00"
         },
         {
             "name": "nesbot/carbon",
@@ -2713,6 +3228,164 @@
                 }
             ],
             "time": "2026-07-09T18:23:49+00:00"
+        },
+        {
+            "name": "nette/schema",
+            "version": "v1.4.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/nette/schema.git",
+                "reference": "af9fa8a86bfca9b02b10346220db26e62ef942ec"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/nette/schema/zipball/af9fa8a86bfca9b02b10346220db26e62ef942ec",
+                "reference": "af9fa8a86bfca9b02b10346220db26e62ef942ec",
+                "shasum": ""
+            },
+            "require": {
+                "nette/utils": "^4.0",
+                "php": "8.1 - 8.6"
+            },
+            "require-dev": {
+                "nette/phpstan-rules": "^1.0.7",
+                "nette/tester": "^2.6",
+                "phpstan/extension-installer": "^1.4@stable",
+                "phpstan/phpstan": "^2.3@stable",
+                "tracy/tracy": "^2.8"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "1.4-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Nette\\": "src"
+                },
+                "classmap": [
+                    "src/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "BSD-3-Clause",
+                "GPL-2.0-only",
+                "GPL-3.0-only"
+            ],
+            "authors": [
+                {
+                    "name": "David Grudl",
+                    "homepage": "https://davidgrudl.com"
+                }
+            ],
+            "description": "📐 Nette Schema: validates and normalizes data such as configuration or API input against a schema described in a few readable lines of PHP, with precise error messages.",
+            "homepage": "https://doc.nette.org/schema",
+            "keywords": [
+                "configuration",
+                "data validation",
+                "nette",
+                "normalization",
+                "schema",
+                "validation"
+            ],
+            "support": {
+                "issues": "https://github.com/nette/schema/issues",
+                "source": "https://github.com/nette/schema/tree/v1.4.0"
+            },
+            "time": "2026-10-22T02:12:50+00:00"
+        },
+        {
+            "name": "nette/utils",
+            "version": "v4.1.6",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/nette/utils.git",
+                "reference": "6bf24518accf32cf845bca305e0b92078700fd01"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/nette/utils/zipball/6bf24518accf32cf845bca305e0b92078700fd01",
+                "reference": "6bf24518accf32cf845bca305e0b92078700fd01",
+                "shasum": ""
+            },
+            "require": {
+                "php": "8.2 - 8.6"
+            },
+            "conflict": {
+                "nette/finder": "<3",
+                "nette/schema": "<1.2.2"
+            },
+            "require-dev": {
+                "jetbrains/phpstorm-attributes": "^1.2",
+                "nette/phpstan-rules": "^1.0",
+                "nette/tester": "^2.5",
+                "phpstan/extension-installer": "^1.4@stable",
+                "phpstan/phpstan": "^2.1@stable",
+                "tracy/tracy": "^2.9"
+            },
+            "suggest": {
+                "ext-gd": "to use Image",
+                "ext-iconv": "to use Strings::chr(), ord() and reverse()",
+                "ext-intl": "to use Strings::webalize(), toAscii(), normalize() and compare()",
+                "ext-json": "to use Nette\\Utils\\Json",
+                "ext-mbstring": "to use Strings::lower() etc...",
+                "ext-tokenizer": "to use Nette\\Utils\\Reflection::getUseStatements()"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "4.1-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "Nette\\": "src"
+                },
+                "classmap": [
+                    "src/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "BSD-3-Clause",
+                "GPL-2.0-only",
+                "GPL-3.0-only"
+            ],
+            "authors": [
+                {
+                    "name": "David Grudl",
+                    "homepage": "https://davidgrudl.com"
+                },
+                {
+                    "name": "Nette Community",
+                    "homepage": "https://nette.org/contributors"
+                }
+            ],
+            "description": "🛠  Nette Utils: lightweight utilities for string & array manipulation, image handling, safe JSON encoding/decoding, validation, slug or strong password generating etc.",
+            "homepage": "https://nette.org",
+            "keywords": [
+                "array",
+                "core",
+                "datetime",
+                "images",
+                "json",
+                "nette",
+                "paginator",
+                "password",
+                "slugify",
+                "string",
+                "unicode",
+                "utf-8",
+                "utility",
+                "validation"
+            ],
+            "support": {
+                "issues": "https://github.com/nette/utils/issues",
+                "source": "https://github.com/nette/utils/tree/v4.1.6"
+            },
+            "time": "2026-10-20T17:07:56+00:00"
         },
         {
             "name": "nunomaduro/termwind",
@@ -3434,6 +4107,75 @@
             "time": "2026-06-16T11:50:14+00:00"
         },
         {
+            "name": "symfony/css-selector",
+            "version": "v7.4.22",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/symfony/css-selector.git",
+                "reference": "4cdbb4a575111d771791339a9d5231155918f699"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/symfony/css-selector/zipball/4cdbb4a575111d771791339a9d5231155918f699",
+                "reference": "4cdbb4a575111d771791339a9d5231155918f699",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=8.2"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Symfony\\Component\\CssSelector\\": ""
+                },
+                "exclude-from-classmap": [
+                    "/Tests/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Fabien Potencier",
+                    "email": "fabien@symfony.com"
+                },
+                {
+                    "name": "Jean-François Simon",
+                    "email": "jeanfrancois.simon@sensiolabs.com"
+                },
+                {
+                    "name": "Symfony Community",
+                    "homepage": "https://symfony.com/contributors"
+                }
+            ],
+            "description": "Converts CSS selectors to XPath expressions",
+            "homepage": "https://symfony.com",
+            "support": {
+                "source": "https://github.com/symfony/css-selector/tree/v7.4.22"
+            },
+            "funding": [
+                {
+                    "url": "https://symfony.com/sponsor",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://github.com/fabpot",
+                    "type": "github"
+                },
+                {
+                    "url": "https://github.com/nicolas-grekas",
+                    "type": "github"
+                },
+                {
+                    "url": "https://tidelift.com/funding/github/packagist/symfony/symfony",
+                    "type": "tidelift"
+                }
+            ],
+            "time": "2026-10-18T14:39:27+00:00"
+        },
+        {
             "name": "symfony/deprecation-contracts",
             "version": "v3.7.1",
             "source": {
@@ -4019,6 +4761,90 @@
                 }
             ],
             "time": "2026-06-27T09:14:35+00:00"
+        },
+        {
+            "name": "symfony/mailer",
+            "version": "v7.4.24",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/symfony/mailer.git",
+                "reference": "19470de2526c9d5cdb136c5574e504024f523882"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/symfony/mailer/zipball/19470de2526c9d5cdb136c5574e504024f523882",
+                "reference": "19470de2526c9d5cdb136c5574e504024f523882",
+                "shasum": ""
+            },
+            "require": {
+                "egulias/email-validator": "^2.1.10|^3|^4",
+                "php": ">=8.2",
+                "psr/event-dispatcher": "^1",
+                "psr/log": "^1|^2|^3",
+                "symfony/event-dispatcher": "^6.4|^7.0|^8.0",
+                "symfony/mime": "^7.2|^8.0",
+                "symfony/service-contracts": "^2.5|^3"
+            },
+            "conflict": {
+                "symfony/http-client-contracts": "<2.5",
+                "symfony/http-kernel": "<6.4",
+                "symfony/messenger": "<6.4",
+                "symfony/mime": "<6.4",
+                "symfony/twig-bridge": "<6.4"
+            },
+            "require-dev": {
+                "symfony/console": "^6.4|^7.0|^8.0",
+                "symfony/http-client": "^6.4|^7.0|^8.0",
+                "symfony/messenger": "^6.4|^7.0|^8.0",
+                "symfony/twig-bridge": "^6.4|^7.0|^8.0"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Symfony\\Component\\Mailer\\": ""
+                },
+                "exclude-from-classmap": [
+                    "/Tests/"
+                ]
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Fabien Potencier",
+                    "email": "fabien@symfony.com"
+                },
+                {
+                    "name": "Symfony Community",
+                    "homepage": "https://symfony.com/contributors"
+                }
+            ],
+            "description": "Helps sending emails",
+            "homepage": "https://symfony.com",
+            "support": {
+                "source": "https://github.com/symfony/mailer/tree/v7.4.24"
+            },
+            "funding": [
+                {
+                    "url": "https://symfony.com/sponsor",
+                    "type": "custom"
+                },
+                {
+                    "url": "https://github.com/fabpot",
+                    "type": "github"
+                },
+                {
+                    "url": "https://github.com/nicolas-grekas",
+                    "type": "github"
+                },
+                {
+                    "url": "https://tidelift.com/funding/github/packagist/symfony/symfony",
+                    "type": "tidelift"
+                }
+            ],
+            "time": "2026-11-24T17:14:14+00:00"
         },
         {
             "name": "symfony/mime",
@@ -5609,6 +6435,61 @@
             "time": "2026-10-12T12:34:30+00:00"
         },
         {
+            "name": "tijsverkoyen/css-to-inline-styles",
+            "version": "v2.4.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/tijsverkoyen/CssToInlineStyles.git",
+                "reference": "f0292ccf0ec75843d65027214426b6b163b48b41"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/tijsverkoyen/CssToInlineStyles/zipball/f0292ccf0ec75843d65027214426b6b163b48b41",
+                "reference": "f0292ccf0ec75843d65027214426b6b163b48b41",
+                "shasum": ""
+            },
+            "require": {
+                "ext-dom": "*",
+                "ext-libxml": "*",
+                "php": "^7.4 || ^8.0",
+                "symfony/css-selector": "^5.4 || ^6.0 || ^7.0 || ^8.0"
+            },
+            "require-dev": {
+                "phpstan/phpstan": "^2.0",
+                "phpstan/phpstan-phpunit": "^2.0",
+                "phpunit/phpunit": "^8.5.21 || ^9.5.10"
+            },
+            "type": "library",
+            "extra": {
+                "branch-alias": {
+                    "dev-master": "2.x-dev"
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "TijsVerkoyen\\CssToInlineStyles\\": "src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "BSD-3-Clause"
+            ],
+            "authors": [
+                {
+                    "name": "Tijs Verkoyen",
+                    "email": "css_to_inline_styles@verkoyen.eu",
+                    "role": "Developer"
+                }
+            ],
+            "description": "CssToInlineStyles is a class that enables you to convert HTML-pages/files into HTML-pages/files with inline styles. This is very useful when you're sending emails.",
+            "homepage": "https://github.com/tijsverkoyen/CssToInlineStyles",
+            "support": {
+                "issues": "https://github.com/tijsverkoyen/CssToInlineStyles/issues",
+                "source": "https://github.com/tijsverkoyen/CssToInlineStyles/tree/v2.4.0"
+            },
+            "time": "2025-12-02T11:56:42+00:00"
+        },
+        {
             "name": "voku/portable-ascii",
             "version": "2.1.1",
             "source": {
@@ -5690,7 +6571,7 @@
             "dist": {
                 "type": "path",
                 "url": "../admin",
-                "reference": "f394518a1c0b65ac397e0777d4ddefc859533ace"
+                "reference": "057eed8c5a1b8fb301643b53fafeb08f46cb5955"
             },
             "require": {
                 "illuminate/console": "^13.0",
@@ -5704,7 +6585,6 @@
                 "larena/core": "dev-main",
                 "larena/dataview": "dev-main",
                 "larena/filesystem": "dev-main",
-                "larena/layout": "dev-main",
                 "larena/property": "dev-main",
                 "larena/setting": "dev-main",
                 "larena/ui": "dev-main",
@@ -5712,6 +6592,7 @@
             },
             "require-dev": {
                 "larena/cockpit": "dev-main",
+                "larena/layout": "dev-main",
                 "larena/licensing": "dev-main",
                 "larena/link": "dev-main",
                 "larena/monitoring": "dev-main",
@@ -5723,9 +6604,11 @@
             },
             "suggest": {
                 "larena/lang": "Names the languages a site may choose from (setting site.languages). Without it the choice is the configured languages, by code.",
+                "larena/layout": "Page assembly: site blocks, the sign-in page resolved live from its recipe and the /admin/ui developer pages. Without it the admin draws the sign-in page from its prebuilt document.",
                 "larena/monitoring": "Runtime metrics of the packages: /admin/monitoring lists each declared metric with its verdict.",
                 "larena/notification": "Keeps the person's notifications: the menu counts the unread ones and /admin/notifications lists them.",
-                "larena/storage": "The Site pages screen (/admin/site/pages) reads the site's pages from Storage, and Storage brings its own Storage section (/admin/storage) into the admin. Without it the admin runs without them."
+                "larena/storage": "The Site pages screen (/admin/site/pages) reads the site's pages from Storage, and Storage brings its own Storage section (/admin/storage) into the admin. Without it the admin runs without them.",
+                "larena/update": "«Лицензия и обновления» → «Решения» (/admin/solutions): the installed solutions, the check of a solution and its install and rollback through the queue."
             },
             "type": "library",
             "extra": {
@@ -5736,13 +6619,18 @@
                 },
                 "larena": {
                     "component_packages": {
-                        "larena": {
+                        "pro": {
                             "releases": "*",
-                            "release_repository": "simai/larena-ui",
+                            "release_repository": "simai/ui-pro",
                             "source_repositories": [
-                                "simai/larena-ui",
-                                "simai/ui-admin",
                                 "simai/ui-pro"
+                            ]
+                        },
+                        "admin": {
+                            "releases": "*",
+                            "release_repository": "simai/ui-admin",
+                            "source_repositories": [
+                                "simai/ui-admin"
                             ]
                         }
                     }
@@ -5760,8 +6648,18 @@
             },
             "scripts": {
                 "test": [
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFailureLogTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/CanonicalAdminEntryRouteBoundaryTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminAlertsTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminHistoryTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminActivityTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SettingsHiddenFieldSaveTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminLanguageTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminPageTitleTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminObjectMenusTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminAuthDiagnosticsSurfaceTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminSearchTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminNavigationOpenRowTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/AdminGroupsAndSitePagesRouteTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminWithoutStorageSourceTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/AdminWithoutStorageBootTest.php",
@@ -5776,6 +6674,12 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminAccountSecuritySurfaceTest.php",
                     "@php tests/Feature/OrdinaryHostingWebInstallPresentationContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminContractTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminScenarioStepTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminSiteCapabilitiesTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminCapabilityTrialTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminLicenceSectionTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminLicenceDeveloperKeyTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminSolutionsSectionTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrameworkFormNamesTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminNativeControlsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RecordFilterFieldsTest.php",
@@ -5790,9 +6694,12 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/AdminDataviewPageArchitectureGuardTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/JsonCollectionPageAssemblyDescriptorTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/DeclarativeAuthLoginPageRendererTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/MinimalCmsRepresentativeFixtureCommandTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RepresentativeFixtureCommandTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFormPagesTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RoleRightsTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SignInAsRowsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminInstallerScreensTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminPlannedActionProgressTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFailsClosedTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryAdminRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryAdminRuntimeFailsClosedTest.php",
@@ -5803,8 +6710,11 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminRecordLayoutStoreTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminViewSettingsStoreTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyViewPortViewSettingsTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyViewPortCardSettingsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyViewPortKitTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PropertyViewPortTypedValuesTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFavoritesTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminMenuDataContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminContributionAggregatorContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminContributionAggregatorFailsClosedTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminContributionRegistryContractTest.php",
@@ -5831,7 +6741,7 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrontendConveyorDemoTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/LayoutPageBuilderDemoTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartComponentBlockWidgetDemoTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SourceBackedSfPortableProvenanceTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ObjectCardTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFrontendAssetActivationBoundaryTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFrontendAssetTagsHtmlBoundaryTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminFrontendRenderArtifactConsumptionBoundaryTest.php",
@@ -5858,10 +6768,10 @@
                     "node --test tests/JavaScript/*.test.mjs"
                 ],
                 "test:dependency": [
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
-                "test:minimal-cms-admin": [
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/MinimalCmsGatewayTest.php"
+                "test:records-gateway": [
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminRecordsGatewayTest.php"
                 ],
                 "lint": [
                     "@php scripts/lint.php"
@@ -5872,6 +6782,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -5880,6 +6793,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -5915,7 +6829,7 @@
             "dist": {
                 "type": "path",
                 "url": "../audit",
-                "reference": "990889c0761bc1bf94021cce872d52612384e8dc"
+                "reference": "74f172ff9e5f6dbc4c9e8ae15cb71f2e2a759641"
             },
             "require": {
                 "illuminate/database": "^13.0",
@@ -5956,7 +6870,7 @@
             },
             "scripts": {
                 "test": [
-                    "php tests/Unit/AuditEventContractTest.php && php tests/Unit/AuditFailsClosedTest.php && php tests/Unit/AuditRedactorRuntimeTest.php && php tests/Unit/AuditEventPipelineTest.php && php tests/Unit/AuditEventPipelineFailsClosedTest.php && php tests/Unit/InstallAuditTrailTest.php && php tests/Unit/DatabaseAuditSinkTest.php && php tests/Unit/DatabaseAuditEventPipelineTest.php && php vendor/bin/phpunit tests/Feature/AuditHistoryAdminTest.php tests/Feature/DatabaseAuditEventPipelineBindingTest.php && php tests/Integration/DatabaseAuditEventPipelineMySqlTest.php"
+                    "php tests/Unit/AuditEventContractTest.php && php tests/Unit/AuditFailsClosedTest.php && php tests/Unit/AuditRedactorRuntimeTest.php && php tests/Unit/AuditEventPipelineTest.php && php tests/Unit/AuditEventPipelineFailsClosedTest.php && php tests/Unit/InstallAuditTrailTest.php && php tests/Unit/DatabaseAuditSinkTest.php && php tests/Unit/DatabaseAuditEventPipelineTest.php && php vendor/bin/phpunit tests/Feature/AuditHistoryAdminTest.php tests/Feature/AuditHistoryEntriesTest.php tests/Feature/DatabaseAuditEventPipelineBindingTest.php && php tests/Integration/DatabaseAuditEventPipelineMySqlTest.php"
                 ],
                 "test:unit": [
                     "php tests/Unit/AuditEventContractTest.php && php tests/Unit/AuditFailsClosedTest.php && php tests/Unit/AuditRedactorRuntimeTest.php && php tests/Unit/AuditEventPipelineTest.php && php tests/Unit/AuditEventPipelineFailsClosedTest.php && php tests/Unit/InstallAuditTrailTest.php && php tests/Unit/DatabaseAuditSinkTest.php && php tests/Unit/DatabaseAuditEventPipelineTest.php"
@@ -5976,6 +6890,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -5984,6 +6901,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6017,7 +6935,7 @@
             "dist": {
                 "type": "path",
                 "url": "../dataview",
-                "reference": "b1ede1d014c644984b5b1914cf8ee5b694f7b105"
+                "reference": "91c9a010e4ed3fd0743f4b68a217185d190c3ff0"
             },
             "require": {
                 "ext-pdo": "*",
@@ -6057,7 +6975,7 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/DataviewDescriptorNormalizerTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Integration/DataviewDescriptorPersistenceTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/DataviewServiceProviderTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php",
+                    "@php tests/Unit/DependencyContractTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RegisteredQueryBoundaryTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RegisteredPagedSourceTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RegisteredSearchTest.php",
@@ -6078,6 +6996,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -6086,6 +7007,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6115,7 +7037,7 @@
             "dist": {
                 "type": "path",
                 "url": "../filesystem",
-                "reference": "2635072d9896c7771b5b47841b5d027f07197f8e"
+                "reference": "ef88b4d2d4a3e8d37675b00574fe3c46dc8ffc5d"
             },
             "require": {
                 "illuminate/database": "^13.0",
@@ -6127,6 +7049,7 @@
                 "php": "^8.3"
             },
             "require-dev": {
+                "larena/audit": "dev-main",
                 "orchestra/testbench": "^11.1",
                 "phpstan/phpstan": "^2.0",
                 "phpunit/phpunit": "^12.5"
@@ -6161,7 +7084,7 @@
                     "php vendor/bin/phpunit tests/Feature --colors=never",
                     "php vendor/bin/phpunit tests/Feature/FileManagerLogicalIdentityBoundaryTest.php --colors=never",
                     "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PersistentLogicalFileInspectorMySqlTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
                 "test:persistent-inspection": [
                     "php vendor/bin/phpunit tests/Feature/PersistentLogicalFileInspectorTest.php tests/Feature/SafeFileServiceTest.php --colors=never"
@@ -6169,8 +7092,8 @@
                 "test:file-manager-identity-boundary": [
                     "php vendor/bin/phpunit tests/Feature/FileManagerLogicalIdentityBoundaryTest.php --colors=never"
                 ],
-                "test:minimal-cms-filesystem": [
-                    "php vendor/bin/phpunit tests/Feature/MinimalCmsFilesystemLifecycleTest.php tests/Feature/FileManagerLogicalIdentityBoundaryTest.php tests/Feature/PublicFileDeliveryTest.php --colors=never"
+                "test:cms-filesystem": [
+                    "php vendor/bin/phpunit tests/Feature/CmsFilesystemLifecycleTest.php tests/Feature/FileManagerLogicalIdentityBoundaryTest.php tests/Feature/PublicFileDeliveryTest.php --colors=never"
                 ],
                 "test:mysql-persistent-inspection": [
                     "LARENA_FILESYSTEM_PERSISTENT_INSPECTION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PersistentLogicalFileInspectorMySqlTest.php"
@@ -6187,6 +7110,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -6195,6 +7121,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6228,7 +7155,7 @@
             "dist": {
                 "type": "path",
                 "url": "../layout",
-                "reference": "182a125bbc95971cc5e3911bebd11191b122c200"
+                "reference": "aea42ea91c77a87b1ec0ffafb5738ff3eb8c6bf7"
             },
             "require": {
                 "illuminate/database": "^13.0",
@@ -6242,6 +7169,7 @@
                 "phpstan/phpstan": "^2.0"
             },
             "suggest": {
+                "ext-intl": "File sizes in structured content read in the page's language (CLDR grouping and decimal marks) through ICU; without it they read as plain numbers.",
                 "larena/property": "The blocks of a Property content@1 value (a site page's blocks): Layout checks them against its block components (PageContentBlockValidator) and registers the check into the Property type registry. Only where Property is installed; without it Layout runs as before.",
                 "larena/setting": "A site's template and areas as settings (LayoutSettingDefinitions), registered only where Setting is installed."
             },
@@ -6266,14 +7194,14 @@
             "scripts": {
                 "test": [
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/run-unit-tests.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
                 "test:unit": [
                     "@php -d zend.assertions=1 -d assert.exception=1 scripts/run-unit-tests.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
-                "test:minimal-cms-layout": [
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/MinimalCmsRenderPlanTest.php"
+                "test:render-plan": [
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/PageRenderPlanTest.php"
                 ],
                 "lint": [
                     "@php scripts/lint.php"
@@ -6284,6 +7212,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -6292,6 +7223,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6321,7 +7253,7 @@
             "dist": {
                 "type": "path",
                 "url": "../rest",
-                "reference": "2e3cc952118d522f8a85bfdbed413250df51aa40"
+                "reference": "a5a4d662f1c9eef24806433119b0dd0d98545254"
             },
             "require": {
                 "illuminate/contracts": "^13.0",
@@ -6404,6 +7336,9 @@
                 "validate:larena": [
                     "php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "php scripts/check-evidence.php"
                 ],
@@ -6412,6 +7347,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6441,7 +7377,7 @@
             "dist": {
                 "type": "path",
                 "url": "../setting",
-                "reference": "ad04670c124bd1451c09f36f0e1dab10e253953d"
+                "reference": "743fdcbc1f8db271f5ca7ddbc317cd63f8f45819"
             },
             "require": {
                 "illuminate/console": "^13.0",
@@ -6493,6 +7429,7 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SettingsSchemaRegistryFoundationTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AdminSettingsFormReadModelTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/SettingServiceProviderRegistrationTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/SettingServiceProviderBindingsTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/SiteSettingPersistenceRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/ScopedSettingsRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SettingDefinitionRegistryConstraintsTest.php",
@@ -6511,10 +7448,11 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/SettingCommonPackRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SettingCatalogSnapshotCostTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/ViewSettingsRuntimeTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/ViewConfigStoreTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/ViewsTransferFixturesRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Feature/ViewsTransferRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Integration/ViewSettingsReadCostTest.php",
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
                 "test:unit": [
                     "@test"
@@ -6528,6 +7466,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -6536,6 +7477,7 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
@@ -6569,17 +7511,20 @@
             "dist": {
                 "type": "path",
                 "url": "../ui",
-                "reference": "001531a4c18857111426a6669309a388725b9ca0"
+                "reference": "19dcfcf064d25e433d022de1e29c2b8cce58d1f0"
             },
             "require": {
                 "illuminate/console": "^13.0",
                 "larena/core": "dev-main",
                 "larena/dataview": "dev-main",
-                "larena/layout": "dev-main",
                 "php": "^8.3"
             },
             "require-dev": {
+                "larena/layout": "dev-main",
                 "phpstan/phpstan": "^2.0"
+            },
+            "suggest": {
+                "larena/layout": "Layout's recipes and page assembly name the same collection utilities as this package; nothing here needs it to run."
             },
             "type": "library",
             "autoload": {
@@ -6611,7 +7556,6 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrameworkContractRegistryTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrontendRuntimeLockTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ComponentPackageRequirementsTest.php",
-                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SourceBackedAssetProvenanceLockTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartManagerTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartFacadeTest.php",
@@ -6619,6 +7563,8 @@
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartCatalogProjectionTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartAiCatalogProjectionTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartComponentLibraryTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AlertBarSmartTest.php",
+                    "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/ChartSmartTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SfActionLinkTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrontendRuntimeAssetResolverTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RegisteredListRendererTest.php",
@@ -6635,9 +7581,9 @@
                     "node --test tests/JavaScript/dataview-host-lifecycle.test.mjs"
                 ],
                 "test:dependency": [
-                    "@php tests/Unit/MinimalCmsDependencyContractTest.php"
+                    "@php tests/Unit/DependencyContractTest.php"
                 ],
-                "test:minimal-cms-ui": [
+                "test:contract": [
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryUiRuntimeTest.php",
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SmartManagerTest.php"
                 ],
@@ -6650,6 +7596,9 @@
                 "validate:larena": [
                     "@php scripts/validate-larena-package.php"
                 ],
+                "delivery:check": [
+                    "@php scripts/check-delivery-manifest.php"
+                ],
                 "evidence:check": [
                     "@php scripts/check-evidence.php"
                 ],
@@ -6661,13 +7610,14 @@
                 ],
                 "quality:gate": [
                     "@validate:larena",
+                    "@delivery:check",
                     "@lint",
                     "@analyse",
                     "@test",
                     "@test:dataview-host",
                     "@test:composition-routing-host",
-                    "@test:minimal-cms-port-bridge",
-                    "@test:minimal-cms-composite-port",
+                    "@test:port-bridge",
+                    "@test:composite-port",
                     "@test:composition-schema",
                     "@test:composition-list",
                     "@test:dependency",
@@ -6681,11 +7631,11 @@
                 "test:composition-routing-host": [
                     "node --test tests/JavaScript/composition-routing-host.test.mjs"
                 ],
-                "test:minimal-cms-port-bridge": [
-                    "node --test tests/JavaScript/minimal-cms-port-bridge.test.mjs"
+                "test:port-bridge": [
+                    "node --test tests/JavaScript/port-bridge.test.mjs"
                 ],
-                "test:minimal-cms-composite-port": [
-                    "node --test tests/JavaScript/minimal-cms-composite-port.test.mjs"
+                "test:composite-port": [
+                    "node --test tests/JavaScript/composite-port.test.mjs"
                 ],
                 "test:composition-schema": [
                     "@php -d zend.assertions=1 -d assert.exception=1 tests/Unit/FrameworkDocumentSchemaValidatorTest.php"
