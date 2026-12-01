@@ -40,7 +40,7 @@ final class SitePageSpaces
     {
         $chain = [$recordId, ...array_reverse($this->tree->ancestors($schemaId, $recordId))];
         foreach ($chain as $candidate) {
-            if ($this->isRoot($candidate)) {
+            if ($this->isSpaceRoot($candidate)) {
                 return self::scopeRefOf($candidate);
             }
         }
@@ -56,7 +56,7 @@ final class SitePageSpaces
      */
     public function spacesOf(string $schemaId, array $recordIds): array
     {
-        return self::resolve($this->tree->parents($schemaId), $recordIds, fn (string $id): bool => $this->isRoot($id));
+        return self::resolve($this->tree->parents($schemaId), $recordIds, fn (string $id): bool => $this->isSpaceRoot($id));
     }
 
     /**
@@ -96,7 +96,8 @@ final class SitePageSpaces
         return $answer;
     }
 
-    private function isRoot(string $recordId): bool
+    /** Whether a page is the root of a live space: whether its space scope exists and is active. */
+    public function isSpaceRoot(string $recordId): bool
     {
         if (!array_key_exists($recordId, $this->roots)) {
             $ref = ScopeRef::tryParse(self::scopeRefOf($recordId));

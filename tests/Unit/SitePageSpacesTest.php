@@ -55,10 +55,9 @@ $scopes->archive(ScopeRef::parse(SitePageSpaces::scopeRefOf($inner)), 'actor:adm
 
 $tree = (new ReflectionClass(Larena\Storage\SitePage\SitePageTree::class))->newInstanceWithoutConstructor();
 $reader = new SitePageSpaces($tree, $scopes);
-$probe = new ReflectionMethod($reader, 'isRoot');
-assert($probe->invoke($reader, $root) === true, 'a live space scope makes its page a root');
-assert($probe->invoke($reader, $inner) === false, 'an archived space scope makes no root');
-assert($probe->invoke($reader, $outside) === false, 'a page with no space scope is no root');
-assert($probe->invoke($reader, 'NOT-A-RECORD') === false, 'an id no scope can be named by is no root');
+assert($reader->isSpaceRoot($root) === true, 'a live space scope makes its page a root');
+assert($reader->isSpaceRoot($inner) === false, 'an archived space scope makes no root');
+assert($reader->isSpaceRoot($outside) === false, 'a page with no space scope is no root');
+assert($reader->isSpaceRoot('NOT-A-RECORD') === false, 'an id no scope can be named by is no root');
 
 echo "SitePageSpacesTest passed.\n";
