@@ -5,14 +5,23 @@ on:
   pull_request:
 
 jobs:
-  quality:
+  portable-quality:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
           coverage: none
-      - run: composer validate --strict
-      - run: composer install --no-interaction --prefer-dist
-      - run: composer run quality:gate
+      - name: Validate package metadata
+        run: composer validate --strict
+      - name: Run portable package gates
+        run: |
+          php scripts/validate-larena-package.php
+          find config scripts src tests tools -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          php scripts/check-evidence.php
+          php tools/larena-scope-check.php
+      - name: Record trusted-workspace boundary
+        run: echo 'The dependency-complete quality gate runs in Larena Root because private path dependencies are intentionally unavailable to this repository token.'

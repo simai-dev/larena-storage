@@ -505,10 +505,11 @@ try {
     assert(!str_contains($loadedJson, StorageFieldEnvelope::MARKER) && !str_contains($loadedJson, (string) $replaced['c'])
         && !str_contains($loadedJson, 'SECRET') && !str_contains($loadedJson, 'fingerprint'));
     $panelFields = $drawn($loaded);
-    assert($panelFields['passport']['propertyType'] === 'string' && $panelFields['passport']['variant'] === 'password'
+    // A sealed field is drawn as Property's password type (larena/property ac7d88f: password strings are that type).
+    assert($panelFields['passport']['propertyType'] === 'password' && !isset($panelFields['passport']['variant'])
         && $panelFields['passport']['value'] === ['set' => true]);
     assert($panelFields['passport']['hint'] === 'Зашифровано. Чтобы заменить, введите новое значение; пустое поле оставляет прежнее.');
-    assert($panelFields['born']['variant'] === 'password' && $panelFields['name']['value'] === 'Ada L.');
+    assert($panelFields['born']['propertyType'] === 'password' && $panelFields['name']['value'] === 'Ada L.');
 
     // Keep unchanged: a save that changes another field writes the stored envelope back, so Storage keeps the value.
     $revision = $workbench->readRecord('scope:alpha', $structureId, $recordId, $admin)->revision;
