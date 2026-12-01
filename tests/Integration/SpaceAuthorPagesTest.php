@@ -227,6 +227,23 @@ try {
     storageViewExpect(!array_key_exists($sitePage, $seen), 'the author sees a page of the site outside their spaces in the tree');
     storageViewExpect(($seen[$noteA] ?? null) === $rootA, 'the author\'s tree lost a page\'s parent');
     storageViewExpect(count($treeOf(SPACE_AUTHOR_ADMIN)) > count($seen) && array_key_exists($sitePage, $treeOf(SPACE_AUTHOR_ADMIN)), 'the administrator does not see the whole tree');
+    // A space nested in a space the person does not read (N under a page of B): the pages above N are the path, with
+    // their title, slug and state only, never their other fields.
+    $rootN = $make(SPACE_AUTHOR_ADMIN, 'e1-space-n', $noteB);
+    $scopes->create(ScopeRef::parse(SitePageSpaces::scopeRefOf($rootN)), 'E1-N', 'actor:installer', $site);
+    $areaN = new SpaceRecordArea(static fn (string $actor, ?string $operation = null): AdminArea => $actor === SPACE_AUTHOR_ACTOR
+        ? AdminArea::nodes($actor, [$root(SitePageSpaces::scopeRefOf($rootN), 'space_author')]) : AdminArea::whole($actor), $tree, $scopes);
+    $nested = [];
+    foreach ((new DatabaseAdminRecordTreeReader($connection, $rights, null, $areaN))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR) as $row) {
+        $nested[$row['record_id']] = $row['values'];
+    }
+    storageViewExpect(array_keys($nested) === array_values(array_intersect(array_keys($nested), [$rootB, $noteB, $rootN])) && count($nested) === 3,
+        'the author of a nested space sees other pages than their space and the path: ' . json_encode(array_keys($nested)));
+    storageViewExpect(isset($nested[$rootN]['target']), 'the author lost the fields of their own space\'s page');
+    foreach ([$rootB, $noteB] as $above) {
+        storageViewExpect(($nested[$above]['title'] ?? null) !== null && isset($nested[$above]['slug']), 'a page of the path lost its title or slug');
+        storageViewExpect(array_diff(array_keys($nested[$above]), ['title', 'slug', 'larena_record_state']) === [], 'a page of the path gave other fields: ' . json_encode(array_keys($nested[$above])));
+    }
     try {
         (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
         storageViewExpect(false, 'without the area the author read the whole tree');
