@@ -29,6 +29,9 @@ use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageReservedSlugs;
 use Larena\Storage\SitePage\SitePageRules;
 use Larena\Storage\SitePage\SitePageTree;
+use Larena\Storage\SitePage\SitePageSpaces;
+use Larena\Storage\SitePage\SpacePublishedReadVisibility;
+use Larena\Access\Runtime\SpaceReadDecision;
 use Larena\Storage\SiteRedirect\PublicationObserverChain;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
 use Larena\Storage\SiteRedirect\SiteRedirectInvalidation;
@@ -479,6 +482,17 @@ final class StorageServiceProvider extends ServiceProvider
 
         // A composition with record-level read rules binds its own visibility first.
         $this->app->singletonIf(PublishedReadVisibility::class, PublishedRecordsArePublic::class);
+        // Closed spaces (stage «Э1») narrow whatever visibility the composition bound: a page in a space is read only
+        // by whom access's SpaceReadDecision allows.
+        $this->app->extend(PublishedReadVisibility::class, static fn (PublishedReadVisibility $inner, Application $app): PublishedReadVisibility => $inner instanceof SpacePublishedReadVisibility
+            ? $inner
+            : new SpacePublishedReadVisibility(
+                $inner,
+                $app->make(SitePageTree::class),
+                $app->make(SitePageSpaces::class),
+                $app->make(DatabaseScopeRegistry::class),
+                $app->make(SpaceReadDecision::class),
+            ));
         $this->app->singletonIf(PublishedKeyPolicy::class, NoPublishedKeys::class);
         $this->app->singletonIf(RecordReadVisibility::class, AllRecordsVisible::class);
         $this->app->singleton(ReadContractOperationHandlers::class, static function (Application $app): ReadContractOperationHandlers {
