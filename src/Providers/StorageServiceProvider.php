@@ -32,6 +32,9 @@ use Larena\Storage\SitePage\SitePageTree;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
+use Larena\Access\Runtime\EffectiveAccessReader;
+use Larena\Access\ValueObjects\AdminArea;
+use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\SiteRedirect\PublicationObserverChain;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
 use Larena\Storage\SiteRedirect\SiteRedirectInvalidation;
@@ -691,6 +694,12 @@ final class StorageServiceProvider extends ServiceProvider
                 // The roles' record rules: the site redirects' and the site pages'.
                 recordValidators: static fn (): array => [$app->make(SiteRedirectValidator::class), $app->make(SitePageRecordValidator::class), $app->make(SiteRecordValidator::class)],
                 translations: static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),
+                // A person whose roles come only from a space works on the pages of that space (stage «Э1»).
+                area: $app->bound(EffectiveAccessReader::class) ? new SpaceRecordArea(
+                    static fn (string $actor): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor),
+                    $app->make(SitePageTree::class),
+                    $app->make(DatabaseScopeRegistry::class),
+                ) : null,
             );
         });
         $this->app->alias(DatabaseStorageWorkbench::class, StorageWorkbenchContract::class);

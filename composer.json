@@ -187,6 +187,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SeveralSitesStorageTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SiteRedirectsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SitePageLanguagesTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SpaceRecordAreaTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchRecordReferenceTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchMigrationTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/HierarchyFixtureTest.php",
