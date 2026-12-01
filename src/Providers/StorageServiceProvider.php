@@ -465,6 +465,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $connection,
                 $app->make(ActorOperationAuthorizer::class),
                 new StorageRecordConverter($connection, $app->make(PropertyTypeRegistry::class)),
+                self::spaceArea($app),
             );
         });
         $this->app->singleton(RecordOperationHandlers::class, static fn (Application $app): RecordOperationHandlers => new RecordOperationHandlers(

@@ -8,6 +8,8 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
+use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Access\ValueObjects\AdminArea;
 use Larena\Access\ValueObjects\AdminAreaRoot;
 use Larena\Core\Contracts\OperationContext;
@@ -21,6 +23,7 @@ use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
+use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseReadContracts;
 use Larena\Storage\Runtime\DatabaseRecordRelations;
@@ -205,6 +208,30 @@ try {
         'the author ran the sweep');
     $state = $publish(SPACE_AUTHOR_ADMIN, 'publish', $noteB)['state'];
     storageViewExpect(($state['is_published'] ?? null) === true, 'the administrator cannot publish a page of B');
+
+    // ===== The site pages tree: the author reads the pages of their spaces and the path above them, with the right a
+    // node grant opens (storage.workbench.record.list), not storage.record.read, which it does not. =====
+    $rights = new class implements ActorOperationAuthorizer {
+        public function assertAllowed(string $actor, string $operation): void
+        {
+            if ($actor !== SPACE_AUTHOR_ADMIN && !($actor === SPACE_AUTHOR_ACTOR && $operation === 'storage.workbench.record.list')) {
+                throw new AccessMutationRejected('access_actor_forbidden');
+            }
+        }
+    };
+    $treeOf = static fn (string $actor): array => array_column((new DatabaseAdminRecordTreeReader($connection, $rights, null, $area))->tree($schema, SitePagePath::RELATION, $actor), 'parent_record_id', 'record_id');
+    $seen = $treeOf(SPACE_AUTHOR_ACTOR);
+    foreach ([$rootA, $noteA, $deepA, $rootB, $noteB, $rootC] as $recordId) {
+        storageViewExpect(array_key_exists($recordId, $seen), 'the author does not see a page of their spaces in the tree: ' . $recordId);
+    }
+    storageViewExpect(!array_key_exists($sitePage, $seen), 'the author sees a page of the site outside their spaces in the tree');
+    storageViewExpect(($seen[$noteA] ?? null) === $rootA, 'the author\'s tree lost a page\'s parent');
+    storageViewExpect(count($treeOf(SPACE_AUTHOR_ADMIN)) > count($seen) && array_key_exists($sitePage, $treeOf(SPACE_AUTHOR_ADMIN)), 'the administrator does not see the whole tree');
+    try {
+        (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
+        storageViewExpect(false, 'without the area the author read the whole tree');
+    } catch (AccessMutationRejected) {
+    }
 } finally {
     @unlink($path);
 }

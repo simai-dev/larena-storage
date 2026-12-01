@@ -9,11 +9,16 @@ use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
+use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
  * Reads the current head of every record of a structure and its active tree
  * parent in two queries; a record written under an older schema version reads
  * through the converter. An editor needs storage.record.read.
+ *
+ * A person whose roles come only from a space (stage «Э1», SpaceRecordArea) reads the pages of the spaces of the area
+ * and the pages above them (the path the site pages tree shows, not opened), never the rest of the tree: their right is
+ * storage.workbench.record.list, which a node grant opens because every answer of it is narrowed to the area.
  */
 final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeReader
 {
@@ -23,6 +28,7 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         private ConnectionInterface $connection,
         private ActorOperationAuthorizer $authorizer,
         ?StorageRecordConverter $converter = null,
+        private ?SpaceRecordArea $area = null,
     ) {
         $this->converter = $converter ?? new StorageRecordConverter($connection);
     }
@@ -32,7 +38,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         if ($limit < 1 || $limit > 2000) {
             throw new StorageRejected('storage_record_tree_limit_invalid');
         }
-        $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $open = $this->area?->openRecords($actor, $schemaId);
+        $this->authorizer->assertAllowed($actor, $open === null ? 'storage.record.read' : 'storage.workbench.record.list');
 
         $records = $this->connection->table('larena_storage_records as r')
             ->join('larena_storage_record_versions as v', static function ($join): void {
@@ -82,8 +89,34 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
                 'values' => $values,
             ];
         }
+        if ($open !== null) {
+            $rows = self::withinArea($rows, $open);
+        }
         usort($rows, static fn (array $a, array $b): int => [$a['order_index'], $a['record_id']] <=> [$b['order_index'], $b['record_id']]);
 
         return $rows;
+    }
+
+    /**
+     * The rows of the open records and of the pages above them, which the tree shows as the path to a space.
+     *
+     * @param list<array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}> $rows
+     * @param list<string> $open
+     * @return list<array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}>
+     */
+    private static function withinArea(array $rows, array $open): array
+    {
+        $byId = [];
+        foreach ($rows as $row) {
+            $byId[$row['record_id']] = $row;
+        }
+        $kept = [];
+        foreach ($open as $recordId) {
+            for ($id = $recordId; $id !== null && isset($byId[$id]) && !isset($kept[$id]); $id = $byId[$id]['parent_record_id']) {
+                $kept[$id] = true;
+            }
+        }
+
+        return array_values(array_filter($rows, static fn (array $row): bool => isset($kept[$row['record_id']])));
     }
 }
