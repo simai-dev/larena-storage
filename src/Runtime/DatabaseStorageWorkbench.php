@@ -69,6 +69,7 @@ use Larena\Storage\SchemaEvolution\StorageFieldChangeRunner;
 use Larena\Storage\SchemaEvolution\StorageFieldChanges;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
+use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
 use Larena\Storage\View\StorageViewBoard;
 use Larena\Storage\View\StorageViewCalendar;
@@ -192,6 +193,9 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         private ?Closure $recordValidators = null,
         // The translations a record's next revision keeps (Closure(): DatabaseLocalizedValues); without it, none.
         private ?Closure $translations = null,
+        // The records a person limited to spaces works on (stage «Э1», admin by scope): lists, cards and writes of a
+        // person whose roles come only from a space reach the pages of those spaces only. Without it nobody is limited.
+        private ?SpaceRecordArea $area = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->events = $events ?? new NullStorageSecurityEventSink();
@@ -902,7 +906,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         }
         $structure = $this->readStructureInternal($scopeRef, $structureId);
         $view = $this->listView($structure);
-        if ($view === null) {
+        // The whole storage's activity is not shown to a person limited to spaces.
+        if ($view === null || ($this->area?->isLimited($actor) ?? false)) {
             return null;
         }
         try {
@@ -1904,8 +1909,11 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     {
         $this->assertStructureId($structureId);
         $this->assertScope($actor, 'storage.workbench.structure.read', $scopeRef, self::STRUCTURE_RESOURCE);
+        $structure = $this->readStructureInternal($scopeRef, $structureId);
+        // A person limited to spaces reads only the storages of site pages.
+        $this->area?->assertStorageOpen($actor, $structure->schema->schemaId);
 
-        return $this->stated([$this->readStructureInternal($scopeRef, $structureId)])[0];
+        return $this->stated([$structure])[0];
     }
 
     public function listStructures(string $scopeRef, string $actor, bool $includeArchived = false): array
@@ -1930,7 +1938,13 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             // A structure a SitePack import is still writing is not listed.
             $rows = array_values(array_filter($rows, static fn (stdClass $row): bool => ($row->import_run_ref ?? null) === null));
 
-            return $this->stated(array_map(fn (stdClass $row): StorageWorkbenchStructure => $this->hydrateStructureVersion($row), $rows));
+            $structures = array_map(fn (stdClass $row): StorageWorkbenchStructure => $this->hydrateStructureVersion($row), $rows);
+            // A person limited to spaces sees only the storages of site pages.
+            if ($this->area !== null) {
+                $structures = array_values(array_filter($structures, fn (StorageWorkbenchStructure $structure): bool => $this->area->opensStorage($actor, $structure->schema->schemaId)));
+            }
+
+            return $this->stated($structures);
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -1949,14 +1963,23 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertScope($actor, 'storage.workbench.record.create', $scopeRef, self::RECORD_RESOURCE);
         $this->assertUserValues($values);
         $structure = $this->readStructureInternal($scopeRef, $structureId, null, true);
-        if ($this->roleRecordChecks($structure, $scopeRef, null, $values, $actor, $correlationId) !== []) {
+        // A person limited to spaces writes only where a list shows them records, and the new record must land in
+        // their area (a page under a page of their space): checked after the write, inside its transaction.
+        $limited = $this->area !== null && $this->area->isLimited($actor);
+        if ($limited) {
+            $this->area->assertStorageOpen($actor, $structure->schema->schemaId);
+        }
+        if ($limited || $this->roleRecordChecks($structure, $scopeRef, null, $values, $actor, $correlationId) !== []) {
             return $this->database->transaction(function () use ($structure, $scopeRef, $values, $actor, $correlationId): StorageWorkbenchRecord {
                 // Again inside the transaction: the role's checks read the other records under it.
                 $checks = $this->roleRecordChecks($structure, $scopeRef, null, $values, $actor, $correlationId);
-                $values = $this->validateRoleRecord($checks);
+                if ($checks !== []) {
+                    $values = $this->validateRoleRecord($checks);
+                }
                 $this->assertRecordReferences($structure, $scopeRef, $values, null, $actor);
                 $record = $this->insertRecord($structure, $scopeRef, $values, $actor, $correlationId);
                 $this->roleRecordWritten($checks, $record);
+                $this->area?->assertOpen($actor, $structure->schema->schemaId, $record->recordId);
 
                 return $record;
             });
@@ -2088,6 +2111,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $this->keepHistory($structure, [$recordId], $actor, $correlationId);
             $record = $this->workbenchRecord($structure, $version);
             $this->roleRecordWritten($checks, $record);
+            // A person limited to spaces cannot move a record out of their area (a page under another space's page).
+            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId);
 
             return $record;
         });
@@ -2168,6 +2193,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $this->keepHistory($structure, [$recordId], $actor, $correlationId);
             $record = $this->workbenchRecord($structure, $version);
             $this->roleRecordWritten($checks, $record);
+            // A person limited to spaces cannot move a record out of their area (a page under another space's page).
+            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId);
 
             return $record;
         });
@@ -2967,6 +2994,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertStructureId($query->structureId);
         $decision = $this->assertScope($actor, 'storage.workbench.record.list', $query->scopeRef, self::RECORD_RESOURCE);
         $structure = $this->readStructureInternal($query->scopeRef, $query->structureId);
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
         $normalizedQuery = $this->normalizeRecordQuery($query, $structure);
         $queryHash = hash('sha256', $this->canonicalJson($normalizedQuery));
         $scopeHash = hash('sha256', $this->canonicalJson([
@@ -2984,7 +3012,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         // Every list answers from the витрина, ready for the structure's current schema version;
         // the current versions are never scanned for a list.
         $view = $this->listView($structure);
-        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
         if ($compiled === null) {
             // Not ready, or still filling what this query reads (search text, a backfilled column).
             if (!$this->answerable($structure, $fields, $normalizedQuery)) {
@@ -2994,7 +3022,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             // A small storage gets its витрина now; a large one is refused while its rebuild is queued.
             $this->prepareView($structure);
             $view = $this->listView($structure, true);
-            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
             if ($compiled === null) {
                 $this->queueViewBuild($structure->schema->schemaId);
                 throw new StorageRejected(self::VIEW_NOT_READY);
@@ -3011,11 +3039,21 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     /**
      * @param array<string, array<string, mixed>> $fields
      * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool} $query
+     * @param list<string>|null $open the records of a person limited to spaces; null when not limited
      */
-    private function compileList(StorageViewRegistration $view, array $fields, array $query): ?StorageViewQuery
+    private function compileList(StorageViewRegistration $view, array $fields, array $query, ?array $open = null): ?StorageViewQuery
     {
         try {
-            return $this->compiler->compile($this->viewConnection(), $view, $fields, $query);
+            $compiled = $this->compiler->compile($this->viewConnection(), $view, $fields, $query);
+
+            // A person limited to spaces (SpaceRecordArea): the list, its count and its search hold the open records only.
+            return $compiled === null || $open === null ? $compiled : $compiled->narrowed(static function (Builder $where) use ($open): void {
+                if ($open === []) {
+                    $where->whereRaw('1 = 0');
+                } else {
+                    $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $open);
+                }
+            });
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
         }
@@ -3268,6 +3306,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertStructureId($records->structureId);
         $decision = $this->assertScope($actor, 'storage.workbench.record.list', $records->scopeRef, self::RECORD_RESOURCE);
         $structure = $this->readStructureInternal($records->scopeRef, $records->structureId);
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
         if ($records->page !== null) {
             throw new StorageRejected('storage_workbench_record_page_invalid');
         }
@@ -3286,14 +3325,14 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             }
         }
         $view = $this->listView($structure);
-        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
         if ($compiled === null) {
             if (!$this->answerable($structure, $fields, $normalizedQuery)) {
                 throw new StorageRejected(self::QUERY_UNSUPPORTED);
             }
             $this->prepareView($structure);
             $view = $this->listView($structure, true);
-            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
             if ($view === null || $compiled === null) {
                 $this->queueViewBuild($structure->schema->schemaId);
                 throw new StorageRejected(self::VIEW_NOT_READY);
@@ -3481,6 +3520,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertStructureId($records->structureId);
         $this->assertScope($actor, 'storage.workbench.record.list', $records->scopeRef, self::RECORD_RESOURCE);
         $structure = $this->readStructureInternal($records->scopeRef, $records->structureId);
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
         $fields = [];
         foreach ($this->listFields($structure) as $field) {
             $fields[(string) $field['key']] = $field;
@@ -3515,14 +3555,14 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $records->search, [['field' => $query->dateField, 'direction' => 'asc']], $records->limit, null, $records->includeArchived);
         $normalizedQuery = $this->normalizeRecordQuery($sorted, $structure);
         $view = $this->listView($structure);
-        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
         if ($compiled === null) {
             if (!$this->answerable($structure, $fields, $normalizedQuery)) {
                 throw new StorageRejected(self::QUERY_UNSUPPORTED);
             }
             $this->prepareView($structure);
             $view = $this->listView($structure, true);
-            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery);
+            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalizedQuery, $open);
             if ($view === null || $compiled === null) {
                 $this->queueViewBuild($structure->schema->schemaId);
                 throw new StorageRejected(self::VIEW_NOT_READY);
@@ -3855,6 +3895,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertRecordId($recordId);
         $this->assertScope($actor, 'storage.workbench.record.list', $query->scopeRef, self::RECORD_RESOURCE);
         $structure = $this->readStructureInternal($query->scopeRef, $query->structureId);
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
         $normalized = $this->normalizeRecordQuery($query, $structure);
         $fields = [];
         foreach ($this->listFields($structure) as $field) {
@@ -3862,14 +3903,14 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         }
         // The same витрина and compiled query the list reads, so «next» is the row the person sees next.
         $view = $this->listView($structure);
-        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalized);
+        $compiled = $view === null ? null : $this->compileList($view, $fields, $normalized, $open);
         if ($compiled === null) {
             if (!$this->answerable($structure, $fields, $normalized)) {
                 throw new StorageRejected(self::QUERY_UNSUPPORTED);
             }
             $this->prepareView($structure);
             $view = $this->listView($structure, true);
-            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalized);
+            $compiled = $view === null ? null : $this->compileList($view, $fields, $normalized, $open);
             if ($compiled === null) {
                 $this->queueViewBuild($structure->schema->schemaId);
                 throw new StorageRejected(self::VIEW_NOT_READY);
@@ -4484,6 +4525,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         string $actor,
         bool $forUpdate = false,
     ): StorageWorkbenchRecord {
+        // A record outside the area of a person limited to spaces is not there for them.
+        $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId);
         $headQuery = $this->database->table('larena_storage_records')
             ->where('schema_id', $structure->schema->schemaId)
             ->where('record_id', $recordId);

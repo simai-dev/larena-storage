@@ -223,7 +223,7 @@ function sitePackImportInstall(Connection $connection): void
  * @param list<string> $users
  * @return array{workbench: DatabaseStorageWorkbench, storage: VersionedStorage, views: StorageViewSync, localized: DatabaseLocalizedValues, publication: DatabasePublicationLifecycle, roles: DatabaseStructureRoleRegistry, sitePack: Closure(array<string, mixed>=): DatabaseStorageSitePack, events: SitePackCapturedEvents, files: SitePackImportFiles, directory: string, rebuilds: ArrayObject<int, string>}
  */
-function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false, ?Larena\Storage\Licensing\StorageDataWrites $dataWrites = null): array
+function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false, ?Larena\Storage\Licensing\StorageDataWrites $dataWrites = null, ?Larena\Storage\SitePage\SpaceRecordArea $area = null): array
 {
     $properties = PropertyTypeRegistry::builtIns();
     $access = new SitePackImportAccess($denied);
@@ -244,7 +244,7 @@ function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, arra
     $policies->seal();
     $localized = new DatabaseLocalizedValues($connection);
     $workbench = new DatabaseStorageWorkbench($connection, $properties, $access, $access, $storage, $policies, $cursorKey, null, $views,
-        recordValidators: $recordValidators, translations: $carryTranslations ? static fn (): DatabaseLocalizedValues => $localized : null);
+        recordValidators: $recordValidators, translations: $carryTranslations ? static fn (): DatabaseLocalizedValues => $localized : null, area: $area);
     $publication = new DatabasePublicationLifecycle(
         $connection,
         static fn (string $schemaId, string $recordId, int $revision): bool => $connection->table('larena_storage_record_versions')
