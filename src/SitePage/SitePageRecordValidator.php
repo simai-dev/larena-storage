@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Larena\Storage\SitePage;
 
+use Closure;
+use Larena\Storage\Contracts\RelationDescriptor;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
 use Larena\Storage\Contracts\StructureRoleRecordValidator;
 use Larena\Storage\Contracts\StructureRoleRecordWrite;
+use Larena\Storage\Enums\RelationDeletePolicy;
+use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Exceptions\StorageRejected;
 
 /**
@@ -25,6 +29,9 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
         private SitePageAddresses $addresses,
         private SitePagePlacement $placement,
         private ?SiteRecordAddresses $records = null,
+        // The tree's edges (Closure(): RecordRelations): a page made with its parent asked to place it gets its edge
+        // in the write's own transaction. Without it, the caller places the page as before.
+        private ?Closure $relations = null,
     ) {
     }
 
@@ -74,7 +81,25 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
         return $target === null ? $values : ['target' => $target] + $values;
     }
 
+    /**
+     * A new page made with its parent asked to place it (SitePagePlacement::within(..., place: true)): its edge to the
+     * parent, written by the same person in the write's transaction (audited as any edge), so the page is made where it
+     * stands. Any other write places nothing.
+     */
     public function written(StructureRoleRecordWrite $write, StorageWorkbenchRecord $record, StorageWorkbench $workbench): void
     {
+        $parent = $this->placement->parent();
+        if ($write->recordId !== null || $write->locale !== null || $parent === null || !$this->placement->places() || $this->relations === null) {
+            return;
+        }
+        ($this->relations)()->define(
+            new RelationDescriptor(SitePagePath::RELATION, RelationKind::TreeParent, RelationDeletePolicy::Restrict),
+            $write->schemaId,
+            $record->recordId,
+            $parent,
+            $write->actor,
+            null,
+            $write->correlationId,
+        );
     }
 }

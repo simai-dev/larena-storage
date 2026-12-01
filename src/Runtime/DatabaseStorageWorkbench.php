@@ -1965,7 +1965,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $structure = $this->readStructureInternal($scopeRef, $structureId, null, true);
         // A person limited to spaces writes only where a list shows them records, and the new record must land in
         // their area (a page under a page of their space): checked after the write, inside its transaction.
-        $limited = $this->area !== null && $this->area->isLimited($actor);
+        $limited = $this->area !== null && $this->area->isLimited($actor, 'storage.workbench.record.create');
         if ($limited) {
             $this->area->assertStorageOpen($actor, $structure->schema->schemaId);
         }
@@ -1979,7 +1979,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 $this->assertRecordReferences($structure, $scopeRef, $values, null, $actor);
                 $record = $this->insertRecord($structure, $scopeRef, $values, $actor, $correlationId);
                 $this->roleRecordWritten($checks, $record);
-                $this->area?->assertOpen($actor, $structure->schema->schemaId, $record->recordId);
+                $this->area?->assertOpen($actor, $structure->schema->schemaId, $record->recordId, 'storage.workbench.record.create');
 
                 return $record;
             });
@@ -2112,7 +2112,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $record = $this->workbenchRecord($structure, $version);
             $this->roleRecordWritten($checks, $record);
             // A person limited to spaces cannot move a record out of their area (a page under another space's page).
-            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId);
+            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId, 'storage.workbench.record.update');
 
             return $record;
         });
@@ -2194,7 +2194,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $record = $this->workbenchRecord($structure, $version);
             $this->roleRecordWritten($checks, $record);
             // A person limited to spaces cannot move a record out of their area (a page under another space's page).
-            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId);
+            $this->area?->assertOpen($actor, $structure->schema->schemaId, $recordId, 'storage.workbench.record.update');
 
             return $record;
         });

@@ -1,0 +1,212 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Container\Container;
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseTransactionsManager;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Schema;
+use Larena\Access\ValueObjects\AdminArea;
+use Larena\Access\ValueObjects\AdminAreaRoot;
+use Larena\Core\Contracts\OperationContext;
+use Larena\Core\Plane\DatabasePlaneRegistry;
+use Larena\Core\Scope\DatabaseScopeRegistry;
+use Larena\Core\Scope\ScopeRef;
+use Larena\Core\Starter\ScopeBaselineInstaller;
+use Larena\Storage\Contracts\RelationDescriptor;
+use Larena\Storage\Enums\RelationDeletePolicy;
+use Larena\Storage\Enums\RelationKind;
+use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\FirstRun\StarterSite;
+use Larena\Storage\Runtime\DatabaseLocalizedValues;
+use Larena\Storage\Runtime\DatabaseReadContracts;
+use Larena\Storage\Runtime\DatabaseRecordRelations;
+use Larena\Storage\Runtime\PublicationOperationHandlers;
+use Larena\Storage\Runtime\RelationOperationHandlers;
+use Larena\Storage\Runtime\StarterStructureRoles;
+use Larena\Core\Site\ConfiguredSiteLanguages;
+use Larena\Storage\SitePage\SitePageAddresses;
+use Larena\Storage\SitePage\SitePagePath;
+use Larena\Storage\SitePage\SitePagePlacement;
+use Larena\Storage\SitePage\SitePageRecordValidator;
+use Larena\Storage\SitePage\SitePageRules;
+use Larena\Storage\SitePage\SitePageSpaces;
+use Larena\Storage\SitePage\SitePageTree;
+use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\View\SqliteStorageViewDdl;
+
+require_once __DIR__ . '/../../vendor/autoload.php';
+require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
+
+// A space's author works with the pages of the space (stage «Э1», block 2e; Specs e1-reconciliation §1 «author writes
+// and publishes its pages»): they make a page under a page of their space in one step (the page and its edge in one
+// transaction), move a page inside the space, publish and unpublish it. A page of a space they only read (B), of
+// another space of theirs (C, for a move), or of the site itself is refused, and so are moves to the top, edges
+// defined by hand and the publication sweep. The administrator works as before.
+
+const SPACE_AUTHOR_ADMIN = 'user:admin_identity:1';
+const SPACE_AUTHOR_ACTOR = 'user:admin_identity:10';
+const SPACE_AUTHOR_SCOPE = 'scope:main';
+
+/** @param callable(): mixed $call */
+function spaceAuthorRefused(callable $call, string $message): void
+{
+    try {
+        $call();
+    } catch (StorageRejected $rejected) {
+        storageViewExpect(in_array($rejected->reasonCode, [SpaceRecordArea::OUTSIDE, SpaceRecordArea::DENIED], true), $message . ': ' . $rejected->reasonCode);
+
+        return;
+    } catch (RuntimeException $rejected) {
+        storageViewExpect(str_contains($rejected::class, 'Rejected') && in_array((string) ($rejected->reasonCode ?? ''), [SpaceRecordArea::OUTSIDE], true),
+            $message . ': ' . $rejected::class . ' ' . $rejected->getMessage());
+
+        return;
+    }
+    storageViewExpect(false, $message . ': not refused');
+}
+
+$path = (string) tempnam(sys_get_temp_dir(), 'larena-space-author-');
+try {
+    $container = new Container();
+    $capsule = new Capsule($container);
+    $capsule->addConnection(['driver' => 'sqlite', 'database' => $path, 'prefix' => '', 'foreign_key_constraints' => true]);
+    $capsule->setAsGlobal();
+    /** @var Connection $connection */
+    $connection = $capsule->getConnection();
+    $connection->setTransactionManager(new DatabaseTransactionsManager());
+    $container->instance('db', $capsule->getDatabaseManager());
+    $container->instance('db.schema', $connection->getSchemaBuilder());
+    Facade::clearResolvedInstances();
+    Schema::swap($connection->getSchemaBuilder());
+    sitePackImportInstall($connection);
+    $core = __DIR__ . '/../../vendor/larena/core/database/migrations/platform';
+    foreach ([
+        $core . '/2026_09_24_000001_create_larena_core_scopes_table.php',
+        $core . '/2026_09_24_000002_create_larena_core_planes_table.php',
+        $core . '/2026_09_24_000003_create_larena_core_plane_nodes_table.php',
+        $core . '/2026_10_12_000004_add_legacy_ref_to_larena_core_scopes_table.php',
+        $core . '/2026_12_01_000001_add_space_reading_to_larena_core_scopes_table.php',
+        __DIR__ . '/../../database/migrations/2026_10_29_000001_add_larena_storage_workbench_structure_adoption.php',
+    ] as $file) {
+        (require $file)->up();
+    }
+    $scopes = new DatabaseScopeRegistry($connection);
+    $read = new DatabaseReadContracts($connection, new DatabaseLocalizedValues($connection));
+    $tree = new SitePageTree($connection, $read);
+    $relations = new DatabaseRecordRelations($connection);
+
+    // The author: author of A and C, reader of B. What they write is narrowed to A and C; what they read, to A, B, C.
+    $writes = ['storage.workbench.record.create', 'storage.workbench.record.update', 'storage.relation.manage',
+        'storage.publication.publish', 'storage.publication.unpublish', 'storage.publication.schedule'];
+    /** @var array<string, string> $spaceOf letter => scope */
+    $spaceOf = [];
+    $root = static fn (string $letter, string $role) => new AdminAreaRoot($letter, 'plane-' . $letter, 'node-' . $letter, $role, $role, 'storage.record:*', $role);
+    $area = new SpaceRecordArea(static function (string $actor, ?string $operation = null) use (&$spaceOf, $writes, $root): AdminArea {
+        if ($actor === SPACE_AUTHOR_ADMIN) {
+            return AdminArea::whole($actor);
+        }
+        if ($actor !== SPACE_AUTHOR_ACTOR || $spaceOf === []) {
+            return AdminArea::nodes($actor, []);
+        }
+        $letters = $operation !== null && in_array($operation, $writes, true) ? ['A', 'C']
+            : ($operation === null || str_contains($operation, '.read') || str_contains($operation, '.list') ? ['A', 'B', 'C'] : []);
+
+        return AdminArea::nodes($actor, array_map(static fn (string $letter) => $root($spaceOf[$letter], 'space_author'), $letters));
+    }, $tree, $scopes);
+
+    $holder = new stdClass();
+    $runtime = sitePackImportRuntime($connection, new SqliteStorageViewDdl($connection),
+        [SPACE_AUTHOR_ADMIN => [], SPACE_AUTHOR_ACTOR => []], [SPACE_AUTHOR_ADMIN, SPACE_AUTHOR_ACTOR], 'site:main',
+        static fn (): array => [$holder->validator], area: $area);
+    $addresses = new SitePageAddresses($tree, $read);
+    $placement = new SitePagePlacement();
+    $holder->validator = new SitePageRecordValidator(new SitePageRules($tree, $addresses, $read, static fn (): array => ['admin'], new ConfiguredSiteLanguages(['en'], 'en')),
+        $tree, $addresses, $placement, null, static fn (): DatabaseRecordRelations => $relations);
+    $workbench = $runtime['workbench'];
+    $roles = $runtime['roles'];
+    (new StarterSite($connection, $runtime['storage'], $roles, new StarterStructureRoles($roles),
+        new ScopeBaselineInstaller($connection, $scopes, new DatabasePlaneRegistry($connection, $scopes))))->apply(SPACE_AUTHOR_ADMIN, 'Main', 'en');
+    (new SitePagesStorage($connection, $workbench, static fn (string $actor): string => SPACE_AUTHOR_SCOPE))->adopt(SPACE_AUTHOR_ADMIN, SPACE_AUTHOR_SCOPE);
+    $pages = SitePagesStorage::STRUCTURE_ID;
+    $schema = StarterSite::SCHEMA_ID;
+    $edge = new RelationDescriptor(SitePagePath::RELATION, RelationKind::TreeParent, RelationDeletePolicy::Restrict);
+
+    $make = static function (string $actor, string $slug, ?string $under, bool $place = true) use ($workbench, $pages, $placement): string {
+        return $placement->within($under, static fn (): string => $workbench->createRecord(SPACE_AUTHOR_SCOPE, $pages,
+            ['slug' => $slug, 'title' => 'E1 ' . $slug, 'target' => '/' . $slug], $actor)->recordId, $place);
+    };
+    $rootA = $make(SPACE_AUTHOR_ADMIN, 'e1-space-a', null);
+    $rootB = $make(SPACE_AUTHOR_ADMIN, 'e1-space-b', null);
+    $rootC = $make(SPACE_AUTHOR_ADMIN, 'e1-space-c', null);
+    $sitePage = $make(SPACE_AUTHOR_ADMIN, 'e1-about', null);
+    $site = ScopeRef::parse('site:main');
+    foreach (['A' => $rootA, 'B' => $rootB, 'C' => $rootC] as $letter => $rootId) {
+        $scopes->create(ScopeRef::parse(SitePageSpaces::scopeRefOf($rootId)), 'E1-' . $letter, 'actor:installer', $site);
+        $spaceOf[$letter] = SitePageSpaces::scopeRefOf($rootId);
+    }
+    // The administrator places pages in one step too, and as before by an edge after the write.
+    $noteB = $make(SPACE_AUTHOR_ADMIN, 'e1-b-note', $rootB);
+    storageViewExpect($tree->parentOf($schema, $noteB) === $rootB, 'the administrator\'s page was not placed in one step');
+    $loose = $make(SPACE_AUTHOR_ADMIN, 'e1-loose', $rootB, false);
+    storageViewExpect($tree->parentOf($schema, $loose) === null, 'a page not asked to be placed was placed');
+    $relations->define($edge, $schema, $loose, $rootB, SPACE_AUTHOR_ADMIN);
+    storageViewExpect($tree->parentOf($schema, $loose) === $rootB, 'the administrator cannot place a page after the write');
+
+    // ===== Create: under a page of A in one step; under B, C-less top and the site refused, nothing kept. =====
+    $noteA = $make(SPACE_AUTHOR_ACTOR, 'e1-a-note', $rootA);
+    storageViewExpect($tree->parentOf($schema, $noteA) === $rootA, 'the author\'s page is not under its parent');
+    $deepA = $make(SPACE_AUTHOR_ACTOR, 'e1-a-deep', $noteA);
+    storageViewExpect($tree->parentOf($schema, $deepA) === $noteA, 'the author\'s child page is not under its parent');
+    $count = static fn (): int => $connection->table('larena_storage_records')->where('schema_id', $schema)->count();
+    $before = $count();
+    spaceAuthorRefused(static fn () => $make(SPACE_AUTHOR_ACTOR, 'e1-into-b', $rootB), 'the author made a page in B');
+    spaceAuthorRefused(static fn () => $make(SPACE_AUTHOR_ACTOR, 'e1-into-site', $sitePage), 'the author made a page under the site\'s page');
+    spaceAuthorRefused(static fn () => $make(SPACE_AUTHOR_ACTOR, 'e1-top', null), 'the author made a page at the top');
+    spaceAuthorRefused(static fn () => $make(SPACE_AUTHOR_ACTOR, 'e1-unplaced', $rootA, false), 'the author made a page left at the top');
+    storageViewExpect($count() === $before, 'a refused page was kept');
+
+    // ===== Move: inside A only. =====
+    $handlers = new RelationOperationHandlers($relations, area: $area);
+    $descriptors = RelationOperationHandlers::descriptors();
+    $move = static fn (string $actor, string $record, ?string $parent): array => $handlers->handle($descriptors['storage.tree.move'], new OperationContext(
+        actorId: $actor, correlationId: 'corr-move', metadata: ['relation_key' => SitePagePath::RELATION, 'record_id' => $record, 'new_parent_record_id' => $parent]));
+    $move(SPACE_AUTHOR_ACTOR, $deepA, $rootA);
+    storageViewExpect($tree->parentOf($schema, $deepA) === $rootA, 'the author cannot move a page inside A');
+    spaceAuthorRefused(static fn () => $move(SPACE_AUTHOR_ACTOR, $deepA, $rootB), 'the author moved a page into B');
+    spaceAuthorRefused(static fn () => $move(SPACE_AUTHOR_ACTOR, $deepA, $rootC), 'the author moved a page from A into C');
+    spaceAuthorRefused(static fn () => $move(SPACE_AUTHOR_ACTOR, $deepA, null), 'the author moved a page to the top');
+    spaceAuthorRefused(static fn () => $move(SPACE_AUTHOR_ACTOR, $noteB, $rootB), 'the author moved a page of B');
+    spaceAuthorRefused(static fn () => $move(SPACE_AUTHOR_ACTOR, $sitePage, $rootA), 'the author took the site\'s page into A');
+    spaceAuthorRefused(static fn () => $handlers->handle($descriptors['storage.relation.define'], new OperationContext(actorId: SPACE_AUTHOR_ACTOR, correlationId: 'corr-define',
+        metadata: ['relation_key' => SitePagePath::RELATION, 'kind' => 'tree_parent', 'delete_policy' => 'restrict', 'schema_id' => $schema, 'from_record_id' => $deepA, 'to_record_id' => $noteA])),
+        'the author defined an edge by hand');
+    storageViewExpect($tree->parentOf($schema, $deepA) === $rootA && $tree->parentOf($schema, $noteB) === $rootB && $tree->parentOf($schema, $sitePage) === null, 'a refused move moved');
+    // The administrator moves anywhere, to the top too.
+    $move(SPACE_AUTHOR_ADMIN, $loose, null);
+    storageViewExpect($tree->parentOf($schema, $loose) === null, 'the administrator cannot move a page to the top');
+
+    // ===== Publication: the author's pages of A only; no sweep. =====
+    $publication = new PublicationOperationHandlers($runtime['publication'], $area);
+    $published = PublicationOperationHandlers::descriptors();
+    $revision = static fn (string $record): int => $workbench->readRecord(SPACE_AUTHOR_SCOPE, $pages, $record, SPACE_AUTHOR_ADMIN)->revision;
+    $publish = static fn (string $actor, string $verb, string $record): array => $publication->handle($published['storage.publication.' . $verb], new OperationContext(
+        actorId: $actor, correlationId: 'corr-' . $verb, metadata: ['schema_id' => $schema, 'record_id' => $record, 'scope_ref' => SPACE_AUTHOR_SCOPE, 'locale' => 'en', 'revision' => $revision($record)]));
+    $state = $publish(SPACE_AUTHOR_ACTOR, 'publish', $noteA)['state'];
+    storageViewExpect(($state['is_published'] ?? null) === true, 'the author cannot publish a page of A: ' . json_encode($state));
+    $state = $publish(SPACE_AUTHOR_ACTOR, 'unpublish', $noteA)['state'];
+    storageViewExpect(($state['is_published'] ?? null) === false, 'the author cannot unpublish a page of A: ' . json_encode($state));
+    spaceAuthorRefused(static fn () => $publish(SPACE_AUTHOR_ACTOR, 'publish', $noteB), 'the author published a page of B');
+    spaceAuthorRefused(static fn () => $publish(SPACE_AUTHOR_ACTOR, 'publish', $sitePage), 'the author published the site\'s page');
+    spaceAuthorRefused(static fn () => $publication->handle($published['storage.publication.sweep'], new OperationContext(actorId: SPACE_AUTHOR_ACTOR, correlationId: 'corr-sweep')),
+        'the author ran the sweep');
+    $state = $publish(SPACE_AUTHOR_ADMIN, 'publish', $noteB)['state'];
+    storageViewExpect(($state['is_published'] ?? null) === true, 'the administrator cannot publish a page of B');
+} finally {
+    @unlink($path);
+}
+
+echo "SpaceAuthorPagesTest passed.\n";

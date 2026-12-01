@@ -19,6 +19,10 @@ use Larena\Storage\Exceptions\StorageRejected;
  *
  * The workbench asks it once per list (the open ids narrow the SQL of the list, its count and its search) and once
  * per record it reads or writes. The area is kept per subject for a second, as access keeps its answers.
+ *
+ * A write names its operation: the area is then the spaces where a role granted to the person holds that operation
+ * (EffectiveAccessReader::adminArea($subject, $operation)), so an author of space A who only reads space B changes,
+ * moves and publishes the pages of A only (stage «Э1», block 2e).
  */
 final class SpaceRecordArea
 {
@@ -33,7 +37,7 @@ final class SpaceRecordArea
 
     private int $areasAt = 0;
 
-    /** @param Closure(string): AdminArea $areaOf access's EffectiveAccessReader::adminArea() */
+    /** @param Closure(string, ?string): AdminArea $areaOf access's EffectiveAccessReader::adminArea(subject, operation) */
     public function __construct(
         private readonly Closure $areaOf,
         private readonly SitePageTree $tree,
@@ -77,15 +81,51 @@ final class SpaceRecordArea
      * Refuses a record outside the person's area as if it were not there (OUTSIDE), and a storage that holds no site
      * pages (DENIED); a person who is not limited passes.
      */
-    public function assertOpen(string $actor, string $schemaId, string $recordId): void
+    public function assertOpen(string $actor, string $schemaId, string $recordId, ?string $operation = null): void
     {
-        $area = $this->limited($actor);
+        $area = $this->limited($actor, $operation);
         if ($area === null) {
             return;
         }
         $this->assertSitePages($schemaId);
         $space = (new SitePageSpaces($this->tree, $this->scopes))->spaceOf($schemaId, $recordId);
         if ($space === null || !$area->containsScope($space)) {
+            throw new StorageRejected(self::OUTSIDE);
+        }
+    }
+
+    /**
+     * assertOpen() for a record named by its id alone (a tree move, a publication's port): its schema is read from the
+     * record; a record that is not there is outside.
+     */
+    public function assertRecordOpen(string $actor, string $recordId, ?string $operation = null): void
+    {
+        if ($this->limited($actor, $operation) === null) {
+            return;
+        }
+        $schemaId = $this->tree->schemaOfRecord($recordId);
+        if ($schemaId === null) {
+            throw new StorageRejected(self::OUTSIDE);
+        }
+        $this->assertOpen($actor, $schemaId, $recordId, $operation);
+    }
+
+    /**
+     * A move of a person limited to spaces: the page and its new parent are both open and in the same space (a page
+     * does not leave its space, Specs e1-reconciliation: the author works inside the space); OUTSIDE otherwise. A
+     * person who is not limited passes.
+     */
+    public function assertSameSpace(string $actor, string $recordId, string $otherId, ?string $operation = null): void
+    {
+        if ($this->limited($actor, $operation) === null) {
+            return;
+        }
+        $this->assertRecordOpen($actor, $recordId, $operation);
+        $this->assertRecordOpen($actor, $otherId, $operation);
+        $spaces = new SitePageSpaces($this->tree, $this->scopes);
+        $schemaId = (string) $this->tree->schemaOfRecord($recordId);
+        if ($schemaId !== $this->tree->schemaOfRecord($otherId)
+            || $spaces->spaceOf($schemaId, $recordId) !== $spaces->spaceOf($schemaId, $otherId)) {
             throw new StorageRejected(self::OUTSIDE);
         }
     }
@@ -104,19 +144,22 @@ final class SpaceRecordArea
         return $this->limited($actor) === null || $this->tree->sitesOf($schemaId) !== [];
     }
 
-    /** Whether the person is limited to an area: true for someone whose roles come only from a space. */
-    public function isLimited(string $actor): bool
+    /**
+     * Whether the person is limited to an area: true for someone whose roles come only from a space. With an operation:
+     * whether the person holds it in some spaces only.
+     */
+    public function isLimited(string $actor, ?string $operation = null): bool
     {
-        return $this->limited($actor) !== null;
+        return $this->limited($actor, $operation) !== null;
     }
 
-    private function limited(string $actor): ?AdminArea
+    private function limited(string $actor, ?string $operation = null): ?AdminArea
     {
         if (hrtime(true) - $this->areasAt > self::KEEP_NS) {
             $this->areas = [];
             $this->areasAt = hrtime(true);
         }
-        $area = $this->areas[$actor] ??= ($this->areaOf)($actor);
+        $area = $this->areas[$actor.'|'.($operation ?? '')] ??= ($this->areaOf)($actor, $operation);
 
         return $area->whole || $area->isEmpty() ? null : $area;
     }
