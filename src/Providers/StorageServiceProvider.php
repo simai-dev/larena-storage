@@ -255,9 +255,16 @@ final class StorageServiceProvider extends ServiceProvider
             );
         });
         $this->app->alias(DatabaseRecordRelations::class, RecordRelations::class);
+        // The records a person limited to spaces works on (stage «Э1»), one for the workbench, the tree's and the
+        // publication's operations and the document port: the area of each operation from access.
+        $this->app->singleton(SpaceRecordArea::class, static fn (Application $app): SpaceRecordArea => new SpaceRecordArea(
+            static fn (string $actor, ?string $operation = null): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor, $operation),
+            $app->make(SitePageTree::class),
+            $app->make(DatabaseScopeRegistry::class),
+        ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {
-            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class));
+            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class), self::spaceArea($app));
         });
 
         $this->app->singleton(DatabaseLocalizedValues::class, static function (Application $app): DatabaseLocalizedValues {
@@ -334,7 +341,7 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->alias(DatabasePublicationLifecycle::class, PublicationLifecycle::class);
 
         $this->app->singleton(PublicationOperationHandlers::class, static function (Application $app): PublicationOperationHandlers {
-            return new PublicationOperationHandlers($app->make(PublicationLifecycle::class));
+            return new PublicationOperationHandlers($app->make(PublicationLifecycle::class), self::spaceArea($app));
         });
 
         $this->app->singleton(DatabaseReadContracts::class, static function (Application $app): DatabaseReadContracts {
@@ -695,11 +702,7 @@ final class StorageServiceProvider extends ServiceProvider
                 recordValidators: static fn (): array => [$app->make(SiteRedirectValidator::class), $app->make(SitePageRecordValidator::class), $app->make(SiteRecordValidator::class)],
                 translations: static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),
                 // A person whose roles come only from a space works on the pages of that space (stage «Э1»).
-                area: $app->bound(EffectiveAccessReader::class) ? new SpaceRecordArea(
-                    static fn (string $actor): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor),
-                    $app->make(SitePageTree::class),
-                    $app->make(DatabaseScopeRegistry::class),
-                ) : null,
+                area: self::spaceArea($app),
             );
         });
         $this->app->alias(DatabaseStorageWorkbench::class, StorageWorkbenchContract::class);
@@ -1055,6 +1058,8 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SitePageAddresses::class),
             $app->make(SitePagePlacement::class),
             $app->make(SiteRecordAddresses::class),
+            // A page made with its parent is placed by its own write (stage «Э1»).
+            static fn (): RecordRelations => $app->make(RecordRelations::class),
         ));
         $this->app->bind(SiteLanguageStructure::class, static fn (Application $app): SiteLanguageStructure => new SiteLanguageScheme(
             $app->make(SitePageTree::class),
@@ -1244,5 +1249,11 @@ final class StorageServiceProvider extends ServiceProvider
     {
         return StorageSectionBindings::adminInstalled() && $this->app->bound('config')
             && $this->app->make('config') instanceof \Illuminate\Contracts\Config\Repository;
+    }
+
+    /** The space area, where access can tell it (larena/access installed); null otherwise: nobody is limited. */
+    private static function spaceArea(Application $app): ?SpaceRecordArea
+    {
+        return $app->bound(EffectiveAccessReader::class) ? $app->make(SpaceRecordArea::class) : null;
     }
 }

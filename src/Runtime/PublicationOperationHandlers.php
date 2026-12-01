@@ -13,6 +13,8 @@ use Larena\Storage\Audit\PublicationAuditEventCatalog;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\PublicationTransition;
 use Larena\Storage\Exceptions\PublicationRejected;
+use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
  * The eight publication operations.
@@ -27,7 +29,15 @@ use Larena\Storage\Exceptions\PublicationRejected;
  */
 final readonly class PublicationOperationHandlers implements OperationProposalHandler
 {
-    public function __construct(private PublicationLifecycle $publication)
+    /** The transitions a person limited to spaces may run on a page of the area where a role of theirs holds them. */
+    private const NARROWED = ['storage.publication.publish', 'storage.publication.unpublish', 'storage.publication.schedule', 'storage.publication.archive'];
+
+    public function __construct(
+        private PublicationLifecycle $publication,
+        // A person limited to spaces (stage «Э1»): publishes, unpublishes and schedules the pages of their area only,
+        // and runs no sweep (it publishes whatever is due, anywhere). Without it nobody is limited.
+        private ?SpaceRecordArea $area = null,
+    )
     {
     }
 
@@ -125,6 +135,8 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->assertInArea($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.publication.publish' => ['state' => $this->publication->publish(
                 ...[...$this->target($context), $this->int($context, 'revision'), $context->actorId, $context->correlationId],
@@ -176,6 +188,7 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->assertInArea($descriptor, $context);
         $transitions = [
             'storage.publication.publish' => 'publish',
             'storage.publication.unpublish' => 'unpublish',
@@ -224,6 +237,34 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
     /**
      * @return array{0: string, 1: string, 2: string, 3: string}
      */
+    /**
+     * Every transition by a person limited to spaces is narrowed to their area (the rule of access's
+     * NodeGrantAdmission): the page must be one of the spaces where a role of theirs holds the transition; the sweep
+     * is refused. Reads (head, history, explain) follow storage.publication.read, which a node grant does not open.
+     */
+    private function assertInArea(OperationDescriptor $descriptor, OperationContext $context): void
+    {
+        if ($this->area === null) {
+            return;
+        }
+        $scope = $descriptor->accessScope;
+        if ($descriptor->name === 'storage.publication.sweep') {
+            if ($this->area->isLimited($context->actorId, $scope)) {
+                throw new PublicationRejected(SpaceRecordArea::OUTSIDE, 'A person limited to spaces runs no sweep.');
+            }
+
+            return;
+        }
+        if (!in_array($descriptor->name, self::NARROWED, true) || $scope === null || !$this->area->isLimited($context->actorId, $scope)) {
+            return;
+        }
+        try {
+            $this->area->assertOpen($context->actorId, $this->string($context, 'schema_id'), $this->string($context, 'record_id'), $scope);
+        } catch (StorageRejected $refused) {
+            throw new PublicationRejected($refused->reasonCode, 'The page is outside the person\'s spaces.');
+        }
+    }
+
     private function target(OperationContext $context): array
     {
         return [

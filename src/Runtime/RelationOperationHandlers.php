@@ -17,6 +17,8 @@ use Larena\Storage\Contracts\RelationDescriptor;
 use Larena\Storage\Enums\RelationDeletePolicy;
 use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Exceptions\RelationRejected;
+use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
  * The six relation operations.
@@ -27,9 +29,14 @@ use Larena\Storage\Exceptions\RelationRejected;
  */
 final readonly class RelationOperationHandlers implements OperationProposalHandler
 {
+    private const MANAGE = 'storage.relation.manage';
+
     public function __construct(
         private RecordRelations $relations,
         private RecordReadVisibility $visibility = new AllRecordsVisible(),
+        // A person limited to spaces (stage «Э1»): moves a page of their area under another page of it only; defines
+        // and deletes no edge (a page made with its parent is placed by its own write). Without it nobody is limited.
+        private ?SpaceRecordArea $area = null,
     ) {
     }
 
@@ -38,7 +45,7 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
      */
     public static function descriptors(): array
     {
-        $manage = 'storage.relation.manage';
+        $manage = self::MANAGE;
         $read = 'storage.relation.read';
 
         $descriptors = [
@@ -115,6 +122,8 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->assertInArea($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.relation.define' => ['relation' => $this->define($context)->toArray()],
             'storage.relation.resolve' => [
@@ -171,6 +180,8 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->assertInArea($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.relation.define' => [
                 'kind' => 'define_relation',
@@ -200,6 +211,31 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
                 sprintf('Operation "%s" has nothing to propose.', $descriptor->name),
             ),
         };
+    }
+
+    /**
+     * Every change of the tree by a person limited to spaces is narrowed to their area (the rule of access's
+     * NodeGrantAdmission: storage.relation.manage opens to such a person only because every answer here is narrowed):
+     * a move takes a page of the area under another page of it, never to the top or into another space; an edge is not
+     * defined or deleted at all. A person who is not limited is not checked here.
+     */
+    private function assertInArea(OperationDescriptor $descriptor, OperationContext $context): void
+    {
+        if ($this->area === null || $descriptor->accessScope !== self::MANAGE || !$this->area->isLimited($context->actorId, self::MANAGE)) {
+            return;
+        }
+        if ($descriptor->name !== 'storage.tree.move') {
+            throw new RelationRejected(SpaceRecordArea::OUTSIDE, 'A person limited to spaces changes the tree by moves only.');
+        }
+        $parent = $this->optionalString($context, 'new_parent_record_id');
+        if ($parent === null) {
+            throw new RelationRejected(SpaceRecordArea::OUTSIDE, 'A person limited to spaces does not move a page to the top.');
+        }
+        try {
+            $this->area->assertSameSpace($context->actorId, $this->string($context, 'record_id'), $parent, self::MANAGE);
+        } catch (StorageRejected $refused) {
+            throw new RelationRejected($refused->reasonCode, 'The page or its new parent is outside the person\'s spaces, or in another space.');
+        }
     }
 
     private function define(OperationContext $context): RelationRecord

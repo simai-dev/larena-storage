@@ -6,6 +6,7 @@ namespace Larena\Storage\DocumentPort;
 
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Contracts\QueryScopeProvider;
+use Larena\Storage\SitePage\SpaceRecordArea;
 use Throwable;
 
 /**
@@ -17,8 +18,12 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
 {
     private const RECORD_RESOURCE = 'storage.workbench.record';
 
-    public function __construct(private QueryScopeProvider $scopes, private ActorOperationAuthorizer $authorizer)
-    {
+    public function __construct(
+        private QueryScopeProvider $scopes,
+        private ActorOperationAuthorizer $authorizer,
+        // A person limited to spaces publishes the pages of the spaces where a role of theirs holds it (stage «Э1»).
+        private ?SpaceRecordArea $area = null,
+    ) {
     }
 
     public function rights(DocumentPortBinding $binding, string $actor): ?array
@@ -29,7 +34,7 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
 
         return [
             'save' => $this->inScope($actor, 'storage.workbench.record.update', $binding->scopeRef),
-            'publish' => $binding->siteScopeRef !== null && $this->allowed($actor, 'storage.publication.publish'),
+            'publish' => $binding->siteScopeRef !== null && $this->allowed($actor, 'storage.publication.publish') && $this->inArea($actor, $binding->recordId),
         ];
     }
 
@@ -54,6 +59,18 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
         }
 
         return $this->allowed($actor, $operation);
+    }
+
+    /** Whether a person limited to spaces may publish this record: one of the spaces where they hold publishing. */
+    private function inArea(string $actor, string $recordId): bool
+    {
+        try {
+            $this->area?->assertRecordOpen($actor, $recordId, 'storage.publication.publish');
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
     }
 
     private function allowed(string $actor, string $operation): bool

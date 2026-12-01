@@ -77,6 +77,14 @@ final readonly class SitePageTree
         return in_array($site, $this->sitesOf($schemaId), true);
     }
 
+    /** The schema a record belongs to, or null for a record that is not there. */
+    public function schemaOfRecord(string $recordId): ?string
+    {
+        $schema = $this->database->table(self::RECORDS)->where('record_id', $recordId)->value('schema_id');
+
+        return is_string($schema) ? $schema : null;
+    }
+
     public function parentOf(string $schemaId, string $recordId): ?string
     {
         $parent = $this->edges($schemaId)->where('from_record_id', $recordId)->value('to_record_id');
