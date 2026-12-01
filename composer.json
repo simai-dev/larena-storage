@@ -182,6 +182,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchLifecycleTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchAdoptionTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SitePagesStorageTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SitePageSpacesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SeveralSitesStorageTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SiteRedirectsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SitePageLanguagesTest.php",

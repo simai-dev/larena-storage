@@ -454,7 +454,9 @@
     "src/Runtime/StorageScopeRefs.php",
     "tests/Integration/StorageDataWritesPathsTest.php",
     "tests/Support/storage-data-writes-site.php",
-    ".github/workflows/larena-package-ci.yml"
+    ".github/workflows/larena-package-ci.yml",
+    "src/SitePage/SitePageSpaces.php",
+    "tests/Unit/SitePageSpacesTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
