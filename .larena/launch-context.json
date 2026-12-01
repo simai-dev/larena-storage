@@ -16,6 +16,7 @@
     "storage.encryption_key_policy"
   ],
   "allowed_files": [
+    "src/SitePage/SpaceAreaRecordAuthorizer.php",
     "database/migrations/2026_10_30_000001_create_larena_storage_site_address_epochs_table.php",
     "src/Contracts/RecordTreeListener.php",
     "src/Contracts/SitePageAddressObserver.php",

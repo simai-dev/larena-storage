@@ -38,6 +38,7 @@ use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageRules;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
+use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
@@ -244,6 +245,28 @@ try {
         storageViewExpect(($nested[$above]['title'] ?? null) !== null && isset($nested[$above]['slug']), 'a page of the path lost its title or slug');
         storageViewExpect(array_diff(array_keys($nested[$above]), ['title', 'slug', 'larena_record_state']) === [], 'a page of the path gave other fields: ' . json_encode(array_keys($nested[$above])));
     }
+    // The workbench's record rights (its own copy of the versioned storage): for the author the record right is asked as
+    // the workbench's narrowed one, which a node grant opens; for the administrator, and for any other right, as asked.
+    $asked = new class implements ActorOperationAuthorizer {
+        /** @var list<string> */
+        public array $operations = [];
+
+        public function assertAllowed(string $actor, string $operation): void
+        {
+            $this->operations[] = $actor . ' ' . $operation;
+        }
+    };
+    $records = new SpaceAreaRecordAuthorizer($asked, $area);
+    foreach (['storage.record.read', 'storage.record.create', 'storage.record.update', 'storage.record.purge'] as $operation) {
+        $records->assertAllowed(SPACE_AUTHOR_ACTOR, $operation);
+        $records->assertAllowed(SPACE_AUTHOR_ADMIN, $operation);
+    }
+    storageViewExpect($asked->operations === [
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.read', SPACE_AUTHOR_ADMIN . ' storage.record.read',
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.create', SPACE_AUTHOR_ADMIN . ' storage.record.create',
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.update', SPACE_AUTHOR_ADMIN . ' storage.record.update',
+        SPACE_AUTHOR_ACTOR . ' storage.record.purge', SPACE_AUTHOR_ADMIN . ' storage.record.purge',
+    ], 'the workbench\'s record rights are asked wrong: ' . json_encode($asked->operations));
     try {
         (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
         storageViewExpect(false, 'without the area the author read the whole tree');

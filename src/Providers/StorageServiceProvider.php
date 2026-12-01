@@ -34,6 +34,7 @@ use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
 use Larena\Access\Runtime\EffectiveAccessReader;
 use Larena\Access\ValueObjects\AdminArea;
+use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\SiteRedirect\PublicationObserverChain;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
@@ -613,28 +614,7 @@ final class StorageServiceProvider extends ServiceProvider
                 ));
             }
         });
-        $this->app->singleton(VersionedStorage::class, static function (Application $app): VersionedStorage {
-            /** @var DatabaseManager $database */
-            $database = $app->make(DatabaseManager::class);
-
-            return new VersionedStorage(
-                $database->connection(),
-                $app->make(PropertyTypeRegistry::class),
-                $app->make(ActorOperationAuthorizer::class),
-                $app->make(StorageSecurityEventSink::class),
-                $app->bound(QueryScopeProvider::class) ? $app->make(QueryScopeProvider::class) : null,
-                is_string($app->make('config')->get('app.key'))
-                    ? $app->make('config')->get('app.key')
-                    : null,
-                $app->make(DatabaseRecordRelations::class),
-                $app->make(StorageViewSync::class),
-                $app->make(StorageMetrics::class),
-                // Encrypted fields are sealed on every write.
-                $app->make(StorageFieldSealer::class),
-                // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
-                $app->make(StorageDataWrites::class),
-            );
-        });
+        $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
 
         $this->app->singleton(DatabaseStorageSchemaEvolution::class, static function (Application $app): DatabaseStorageSchemaEvolution {
@@ -661,7 +641,10 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(PropertyTypeRegistry::class),
                 $app->make(ActorOperationAuthorizer::class),
                 $app->make(QueryScopeProvider::class),
-                $app->make(VersionedStorageContract::class),
+                // The workbench's own copy of the versioned storage where people are limited to spaces (stage «Э1»):
+                // its record rights are asked as the workbench's narrowed ones for such a person (SpaceAreaRecordAuthorizer).
+                self::spaceArea($app) === null ? $app->make(VersionedStorageContract::class)
+                    : self::versionedStorage($app, new SpaceAreaRecordAuthorizer($app->make(ActorOperationAuthorizer::class), $app->make(SpaceRecordArea::class))),
                 $app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class),
                 is_string($app->make('config')->get('app.key'))
                     ? $app->make('config')->get('app.key')
@@ -1253,6 +1236,31 @@ final class StorageServiceProvider extends ServiceProvider
     }
 
     /** The space area, where access can tell it (larena/access installed); null otherwise: nobody is limited. */
+    /** The versioned storage with the authorizer its record rights are asked through. */
+    private static function versionedStorage(Application $app, ActorOperationAuthorizer $authorizer): VersionedStorage
+    {
+        /** @var DatabaseManager $database */
+        $database = $app->make(DatabaseManager::class);
+
+        return new VersionedStorage(
+            $database->connection(),
+            $app->make(PropertyTypeRegistry::class),
+            $authorizer,
+            $app->make(StorageSecurityEventSink::class),
+            $app->bound(QueryScopeProvider::class) ? $app->make(QueryScopeProvider::class) : null,
+            is_string($app->make('config')->get('app.key'))
+                ? $app->make('config')->get('app.key')
+                : null,
+            $app->make(DatabaseRecordRelations::class),
+            $app->make(StorageViewSync::class),
+            $app->make(StorageMetrics::class),
+            // Encrypted fields are sealed on every write.
+            $app->make(StorageFieldSealer::class),
+            // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
+            $app->make(StorageDataWrites::class),
+        );
+    }
+
     private static function spaceArea(Application $app): ?SpaceRecordArea
     {
         return $app->bound(EffectiveAccessReader::class) ? $app->make(SpaceRecordArea::class) : null;
