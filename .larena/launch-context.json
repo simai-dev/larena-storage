@@ -456,7 +456,9 @@
     "tests/Support/storage-data-writes-site.php",
     ".github/workflows/larena-package-ci.yml",
     "src/SitePage/SitePageSpaces.php",
-    "tests/Unit/SitePageSpacesTest.php"
+    "tests/Unit/SitePageSpacesTest.php",
+    "src/SitePage/SpacePublishedReadVisibility.php",
+    "tests/Unit/SpacePublishedReadVisibilityTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
