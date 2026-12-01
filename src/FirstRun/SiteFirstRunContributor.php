@@ -26,6 +26,8 @@ use Throwable;
  * If it fails, the installation stands, the pages are written all the same, and larena:storage:adopt-site-pages
  * adopts them. state() reads the pages, adopted or not.
  *
+ * Then the Home page is published in the language chosen (P-022); if that fails, the page stays a draft to publish.
+ *
  * After the pages, the site gets its «Переадресации» storage (SiteRedirectsStorage, step 2.6), by the same route and
  * for the same reason; if it fails, larena:storage:site-redirects makes it.
  *
@@ -46,6 +48,7 @@ final readonly class SiteFirstRunContributor implements FirstRunContributor, Fir
      * @param Closure(string): mixed $demo Installs the demo as the person, in the scope they work in.
      * @param Closure(string, string): mixed $pages Adopts the site pages as the person, labelled in the locale.
      * @param Closure(string, string): mixed $redirects Gives the site its redirects storage as the person, in the locale.
+     * @param Closure(string, string, string): mixed $publishHome Publishes the Home page (actor, record id, locale).
      */
     public function __construct(
         private StarterSite $site,
@@ -55,6 +58,7 @@ final readonly class SiteFirstRunContributor implements FirstRunContributor, Fir
         private ?ExceptionHandler $errors = null,
         private ?Closure $pages = null,
         private ?Closure $redirects = null,
+        private ?Closure $publishHome = null,
     ) {
     }
 
@@ -94,6 +98,19 @@ final readonly class SiteFirstRunContributor implements FirstRunContributor, Fir
             $this->connection->afterCommit(static function () use ($pages, $actor, $locale, $errors): void {
                 try {
                     $pages($actor, $locale);
+                } catch (Throwable $failure) {
+                    $errors?->report($failure);
+                }
+            });
+        }
+        // P-022: the Home page goes out in the language chosen, so a visitor finds the site at once instead of a 404
+        // until an administrator publishes it. After the pages are adopted; a failure leaves the page a draft to publish.
+        if ($this->publishHome !== null && $this->connection !== null) {
+            $publish = $this->publishHome;
+            $locale = $payload->locale;
+            $this->connection->afterCommit(static function () use ($publish, $actor, $recordId, $locale, $errors): void {
+                try {
+                    $publish($actor, $recordId, $locale);
                 } catch (Throwable $failure) {
                     $errors?->report($failure);
                 }

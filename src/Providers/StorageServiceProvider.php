@@ -418,6 +418,12 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(ExceptionHandler::class) ? $app->make(ExceptionHandler::class) : null,
             static fn (string $actor, string $locale): array => $app->make(SitePagesStorage::class)->adopt($actor, null, $locale),
             static fn (string $actor, string $locale): array => $app->make(SiteRedirectsStorage::class)->create($actor, null, $locale),
+            static function (string $actor, string $recordId, string $locale) use ($app): void {
+                $revision = $app->make(DatabaseManager::class)->connection()->table('larena_storage_records')
+                    ->where('schema_id', StarterSite::SCHEMA_ID)->where('record_id', $recordId)->value('current_revision');
+                $app->make(PublicationLifecycle::class)->publish(StarterSite::SCHEMA_ID, $recordId,
+                    $app->make(ScopeBaselineInstaller::class)->defaultSiteRef()->toString(), $locale, (int) $revision, $actor);
+            },
         ));
         $this->app->tag(SiteFirstRunContributor::class, FirstRunContributor::class);
         // A new site's storages («Создать сайт», sites plan step 2.9): its pages, a Home page and its redirects.

@@ -219,8 +219,15 @@ try {
     $pages = $fresh['pages'];
     [$status, $receipt] = sitePagesCommand($pages, ['--actor' => SITE_PAGES_ACTOR]);
     storageViewExpect($status === 1 && $receipt['reason_code'] === 'storage_site_pages_missing', 'the command did not refuse an installation without site pages');
+    $published = new stdClass();
+    $published->calls = [];
     $contributor = new SiteFirstRunContributor($fresh['starter'], $connection, null, null, null,
-        static fn (string $actor, string $locale): array => $pages->adopt($actor, null, $locale));
+        static fn (string $actor, string $locale): array => $pages->adopt($actor, null, $locale), null,
+        static function (string $actor, string $recordId, string $locale) use ($published, $connection): void {
+            // P-022: the Home page goes out after the pages are adopted, in the language chosen.
+            storageViewExpect($connection->table('larena_storage_workbench_structures')->count() === 1, 'the Home page was published before the pages were adopted');
+            $published->calls[] = [$actor, $recordId, $locale];
+        });
     storageViewExpect($contributor->state() === FirstRunContributor::STATE_EMPTY, 'a new installation does not read as empty');
     $payload = new FirstRunPayload('Administrator', 'admin@example.test', 'Password!2026', 'Larena', 'ru', 'UTC');
     $context = $connection->transaction(static function () use ($contributor, $payload, $connection): FirstRunContext {
@@ -230,6 +237,7 @@ try {
         return $context;
     });
     $home = $context->string('site.homepage_record_id');
+    storageViewExpect(json_encode($published->calls) === json_encode([[SITE_PAGES_ACTOR, $home, 'ru']]), 'the first run did not publish the Home page in the language chosen');
     storageViewExpect($contributor->state() === FirstRunContributor::STATE_INITIALIZED, 'the adopted site pages do not read as initialized');
     $structure = $workbench->readStructure(SITE_PAGES_SCOPE, SitePagesStorage::STRUCTURE_ID, SITE_PAGES_ACTOR);
     storageViewExpect($structure->adopted() && $structure->schema->schemaId === StarterSite::SCHEMA_ID && $structure->label === 'Страницы сайта'
