@@ -18,6 +18,9 @@ use Larena\Storage\Contracts\PublishedReadVisibility;
  * Storage's PublishedReadVisibility (the site page, lists on pages, the site map, the read operations and REST). It
  * wraps the visibility the composition bound before, so a record must pass both. A storage that holds no site pages,
  * or a site with no space at all, is answered by the wrapped visibility alone, with no extra read.
+ *
+ * Nested spaces (stage «Э1+», owner 2026-12-02, В-2): a page inside a space inside another space is read only when
+ * every space on its way up is read (SitePageSpaces::pathOf()).
  */
 final readonly class SpacePublishedReadVisibility implements PublishedReadVisibility
 {
@@ -45,7 +48,7 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
 
         return self::narrow(
             $inner,
-            static fn (string $recordId): ?string => $spaces->spaceOf($schemaId, $recordId),
+            static fn (string $recordId): array => $spaces->pathOf($schemaId, $recordId),
             static function (string $space) use ($scopes): ?ScopeRecord {
                 $ref = ScopeRef::tryParse($space);
 
@@ -57,10 +60,11 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
     }
 
     /**
-     * The record filter: the wrapped filter first, then the space of the record, each space asked once.
+     * The record filter: the wrapped filter first, then every space of the record, each space asked once.
      *
      * @param (Closure(string): bool)|null $inner
-     * @param Closure(string): ?string $spaceOf record id => its space scope, null outside every space
+     * @param Closure(string): (list<string>|string|null) $spaceOf record id => its spaces on the way up (a single space
+     *        or null is read as a path of one or none)
      * @param Closure(string): ?ScopeRecord $space space scope => its record
      * @return Closure(string): bool
      */
@@ -73,16 +77,18 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
             if ($inner !== null && !$inner($recordId)) {
                 return false;
             }
-            $ref = $spaceOf($recordId);
-            if ($ref === null) {
-                return true;
-            }
-            if (!array_key_exists($ref, $answers)) {
-                $record = $space($ref);
-                $answers[$ref] = $record instanceof ScopeRecord && $decision->allows($actor, $record);
+            $path = $spaceOf($recordId);
+            foreach (is_array($path) ? $path : ($path === null ? [] : [$path]) as $ref) {
+                if (!array_key_exists($ref, $answers)) {
+                    $record = $space($ref);
+                    $answers[$ref] = $record instanceof ScopeRecord && $decision->allows($actor, $record);
+                }
+                if (!$answers[$ref]) {
+                    return false;
+                }
             }
 
-            return $answers[$ref];
+            return true;
         };
     }
 }
