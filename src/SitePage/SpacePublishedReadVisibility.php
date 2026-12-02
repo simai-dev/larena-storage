@@ -27,7 +27,6 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
     public function __construct(
         private PublishedReadVisibility $inner,
         private SitePageTree $tree,
-        private SitePageSpaces $spaces,
         private ScopeRegistry $scopes,
         private SpaceReadDecision $decision,
     ) {
@@ -43,7 +42,9 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
         if ($schemaId === null || $this->tree->sitesOf($schemaId) === []) {
             return $inner;
         }
-        $spaces = $this->spaces;
+        // A new memory of the space roots for every filter: this object lives as long as the process (a queue worker,
+        // Octane), and a page that becomes a space root later must be closed at once, not on the next start.
+        $spaces = new SitePageSpaces($this->tree, $this->scopes);
         $scopes = $this->scopes;
 
         return self::narrow(

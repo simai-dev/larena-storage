@@ -219,6 +219,31 @@ try {
     } catch (LocalizedValueRejected $rejected) {
         storageViewExpect($rejected->reasonCode === SitePageRules::SLUG_INVALID, $rejected->reasonCode);
     }
+    // A page becomes a space root (Э1+): the epoch goes up and whoever keeps addresses hears the page in each published place.
+    $observer = new class implements Larena\Storage\Contracts\SitePageAddressObserver {
+        /** @var list<array{0: string, 1: string, 2: list<string>}> */
+        public array $heard = [];
+
+        public function addressesChanged(string $site, string $locale, array $recordIds): void
+        {
+            $this->heard[] = [$site, $locale, $recordIds];
+        }
+    };
+    $spaceChanges = new SitePageAddressChanges($site['tree'], $site['addresses'], $rules,
+        static fn (): SitePageAddressCache => new SitePageAddressCache($site['tree'], $site['addresses']), static fn () => throw new RuntimeException('no redirects here'), static fn () => $observer);
+    if (!$connection->getSchemaBuilder()->hasTable('larena_storage_site_address_epochs')) {
+        (require __DIR__ . '/../../database/migrations/2026_10_30_000001_create_larena_storage_site_address_epochs_table.php')->up();
+    }
+    $epoch = $site['tree']->addressEpoch(SITE_LANGUAGES_SITE);
+    $spaceChanges->spaceChanged($about->recordId);
+    $locales = array_map(static fn (array $call): string => $call[1], $observer->heard);
+    sort($locales);
+    storageViewExpect($locales === ['de', 'en', 'ru'] && ($observer->heard[0][2][0] ?? null) === $about->recordId, 'a new space root is heard in each published language: ' . json_encode($observer->heard));
+    storageViewExpect($site['tree']->addressEpoch(SITE_LANGUAGES_SITE) > $epoch, 'a new space root raises the address epoch');
+    $quiet = count($observer->heard);
+    $spaceChanges->spaceChanged('record-' . str_repeat('0', 32));
+    storageViewExpect(count($observer->heard) === $quiet, 'a record that is no page is not heard');
+
     // A move checks each language's slug in the new section.
     storageViewExpect($rules->whyNotMove($schema, $shop->recordId, null) === null, 'a move to where the translations are free');
 

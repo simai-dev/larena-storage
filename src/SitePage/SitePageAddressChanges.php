@@ -164,6 +164,26 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         }
     }
 
+    /**
+     * A page became the root of a space, or stopped being one (stage «Э1+»): the pages below it change who reads them
+     * without a publication or a move of their own. Like a move, the addresses' cache is forgotten, the site's address
+     * epoch goes up and whoever keeps the pages (a search index) hears of the root and its subtree.
+     */
+    public function spaceChanged(string $rootRecordId): void
+    {
+        $schemaId = $this->tree->schemaOfRecord($rootRecordId);
+        if ($schemaId === null || $this->tree->sitesOf($schemaId) === []) {
+            return;
+        }
+        foreach ($this->tree->sitesOf($schemaId) as $site) {
+            $this->forget($site);
+        }
+        $pages = [$rootRecordId, ...$this->tree->descendants($schemaId, $rootRecordId, self::NOTIFY_LIMIT - 1)];
+        foreach ($this->tree->publishedPlaces($schemaId, $rootRecordId) as $place) {
+            $this->notify($schemaId, $place['site'], $place['locale'], $pages);
+        }
+    }
+
     public function removed(string $relationKey, string $schemaId): void
     {
         if ($relationKey === SitePagePath::RELATION) {
