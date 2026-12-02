@@ -38,6 +38,11 @@ use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageRules;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
+use Larena\Storage\Runtime\DatabaseStorageWorkbench;
+use Larena\Storage\Runtime\VersionedStorage;
+use Larena\Storage\Runtime\NullStorageSecurityEventSink;
+use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
+use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
@@ -244,6 +249,65 @@ try {
         storageViewExpect(($nested[$above]['title'] ?? null) !== null && isset($nested[$above]['slug']), 'a page of the path lost its title or slug');
         storageViewExpect(array_diff(array_keys($nested[$above]), ['title', 'slug', 'larena_record_state']) === [], 'a page of the path gave other fields: ' . json_encode(array_keys($nested[$above])));
     }
+    // The workbench's record rights (its own copy of the versioned storage): for the author the record right is asked as
+    // the workbench's narrowed one, which a node grant opens; for the administrator, and for any other right, as asked.
+    $asked = new class implements ActorOperationAuthorizer {
+        /** @var list<string> */
+        public array $operations = [];
+
+        public function assertAllowed(string $actor, string $operation): void
+        {
+            $this->operations[] = $actor . ' ' . $operation;
+        }
+    };
+    $records = new SpaceAreaRecordAuthorizer($asked, $area);
+    foreach (['storage.record.read', 'storage.record.create', 'storage.record.update', 'storage.record.purge'] as $operation) {
+        $records->assertAllowed(SPACE_AUTHOR_ACTOR, $operation);
+        $records->assertAllowed(SPACE_AUTHOR_ADMIN, $operation);
+    }
+    storageViewExpect($asked->operations === [
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.read', SPACE_AUTHOR_ADMIN . ' storage.record.read',
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.create', SPACE_AUTHOR_ADMIN . ' storage.record.create',
+        SPACE_AUTHOR_ACTOR . ' storage.workbench.record.update', SPACE_AUTHOR_ADMIN . ' storage.record.update',
+        SPACE_AUTHOR_ACTOR . ' storage.record.purge', SPACE_AUTHOR_ADMIN . ' storage.record.purge',
+    ], 'the workbench\'s record rights are asked wrong: ' . json_encode($asked->operations));
+    // ===== The workbench itself for the author of N, the record rights denied as a node grant denies them: their own
+    // pages open, change and are made through the narrowed rights; a page outside N (B's, the path above N) is refused
+    // by id to open and to change, a page under one is refused, and a move under a page outside N is refused. =====
+    $strict = new SitePackImportAccess([SPACE_AUTHOR_ADMIN => [], SPACE_AUTHOR_ACTOR => ['storage.record.read', 'storage.record.create', 'storage.record.update']]);
+    $ownerPolicies = new StorageSchemaEvolutionOwnerPolicyRegistry();
+    $ownerPolicies->seal();
+    $cursor = 'space-author-pages-test-cursor-key-32-bytes';
+    $workbenchN = new DatabaseStorageWorkbench($connection, Larena\Property\Runtime\PropertyTypeRegistry::builtIns(), $strict, $strict,
+        new VersionedStorage($connection, Larena\Property\Runtime\PropertyTypeRegistry::builtIns(), new SpaceAreaRecordAuthorizer($strict, $areaN), new NullStorageSecurityEventSink(), $strict, $cursor, null, $runtime['views']),
+        $ownerPolicies, $cursor, null, $runtime['views'], recordValidators: static fn (): array => [$holder->validator], area: $areaN);
+    $makeN = static fn (string $slug, ?string $under): string => $placement->within($under, static fn (): string => $workbenchN->createRecord(SPACE_AUTHOR_SCOPE, $pages,
+        ['slug' => $slug, 'title' => 'E1 ' . $slug, 'target' => '/' . $slug], SPACE_AUTHOR_ACTOR)->recordId, true);
+    $ownN = $workbenchN->readRecord(SPACE_AUTHOR_SCOPE, $pages, $rootN, SPACE_AUTHOR_ACTOR);
+    storageViewExpect($ownN->recordId === $rootN, 'the author cannot open their own page through the workbench');
+    $childN = $makeN('e1-n-note', $rootN);
+    storageViewExpect($tree->parentOf($schema, $childN) === $rootN, 'the author cannot make a page in N through the workbench');
+    $mine = $workbenchN->readRecord(SPACE_AUTHOR_SCOPE, $pages, $childN, SPACE_AUTHOR_ACTOR);
+    $changed = $workbenchN->updateRecord(SPACE_AUTHOR_SCOPE, $pages, $childN, $mine->revision, ['title' => 'E1 n note changed'] + $mine->values, SPACE_AUTHOR_ACTOR);
+    storageViewExpect(($changed->values['title'] ?? null) === 'E1 n note changed', 'the author cannot change their own page through the workbench');
+    foreach (['a page of B' => $noteB, 'the space root above N' => $rootB, 'the site\'s page' => $sitePage] as $what => $outside) {
+        spaceAuthorRefused(static fn () => $workbenchN->readRecord(SPACE_AUTHOR_SCOPE, $pages, $outside, SPACE_AUTHOR_ACTOR), 'the author of N opened ' . $what);
+        $theirs = $workbench->readRecord(SPACE_AUTHOR_SCOPE, $pages, $outside, SPACE_AUTHOR_ADMIN);
+        spaceAuthorRefused(static fn () => $workbenchN->updateRecord(SPACE_AUTHOR_SCOPE, $pages, $outside, $theirs->revision, ['title' => 'E1 taken'] + $theirs->values, SPACE_AUTHOR_ACTOR),
+            'the author of N changed ' . $what);
+    }
+    $before = $count();
+    spaceAuthorRefused(static fn () => $makeN('e1-n-into-b', $noteB), 'the author of N made a page under a page of B');
+    spaceAuthorRefused(static fn () => $makeN('e1-n-into-path', $rootB), 'the author of N made a page under the path above N');
+    storageViewExpect($count() === $before, 'a refused page of the author of N was kept');
+    $handlersN = new RelationOperationHandlers($relations, area: $areaN);
+    $moveN = static fn (string $record, ?string $parent): array => $handlersN->handle($descriptors['storage.tree.move'], new OperationContext(
+        actorId: SPACE_AUTHOR_ACTOR, correlationId: 'corr-move-n', metadata: ['relation_key' => SitePagePath::RELATION, 'record_id' => $record, 'new_parent_record_id' => $parent]));
+    spaceAuthorRefused(static fn () => $moveN($childN, $noteB), 'the author of N moved their page under a page of B');
+    spaceAuthorRefused(static fn () => $moveN($childN, $rootB), 'the author of N moved their page under the path above N');
+    storageViewExpect($tree->parentOf($schema, $childN) === $rootN, 'a refused move of the author of N moved');
+    storageViewExpect($workbench->readRecord(SPACE_AUTHOR_SCOPE, $pages, $noteB, SPACE_AUTHOR_ADMIN)->values['title'] !== 'E1 taken', 'a refused change was kept');
+
     try {
         (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
         storageViewExpect(false, 'without the area the author read the whole tree');
