@@ -29,7 +29,6 @@ use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageReservedSlugs;
 use Larena\Storage\SitePage\SitePageRules;
 use Larena\Storage\SitePage\SitePageTree;
-use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
 use Larena\Access\Runtime\EffectiveAccessReader;
@@ -507,7 +506,6 @@ final class StorageServiceProvider extends ServiceProvider
             : new SpacePublishedReadVisibility(
                 $inner,
                 $app->make(SitePageTree::class),
-                $app->make(SitePageSpaces::class),
                 $app->make(DatabaseScopeRegistry::class),
                 $app->make(SpaceReadDecision::class),
             ));
@@ -828,6 +826,16 @@ final class StorageServiceProvider extends ServiceProvider
     {
         $this->app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class)->seal();
         $this->registerRecordCounter();
+        // A space set up on a page (access's SpaceSetup, stage «Э1+»): its pages change who reads them, so a search
+        // index rewrites them (address epoch up, observer told). Read by name: an access without the event sends none.
+        if ($this->app->bound('events')) {
+            $this->app->make('events')->listen('Larena\\Access\\Events\\SpaceCreated', function (object $event): void {
+                $root = $event->rootRecordId ?? null;
+                if (is_string($root) && $root !== '') {
+                    $this->app->make(SitePageAddressChanges::class)->spaceChanged($root);
+                }
+            });
+        }
         $this->loadMigrationsFrom(__DIR__ . '/../../database/migrations');
         // Platform schema that is not part of the guarded installer bootstrap
         // lives in its own registered path, exactly as larena/core does.
