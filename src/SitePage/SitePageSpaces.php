@@ -49,6 +49,24 @@ final class SitePageSpaces
     }
 
     /**
+     * Every space a page lies in, the innermost first, up to the site (stage «Э1+», nested spaces: a page is read only
+     * when each of them is read). Empty when the page is in the site itself. What a search indexes with the page.
+     *
+     * @return list<string>
+     */
+    public function pathOf(string $schemaId, string $recordId): array
+    {
+        $path = [];
+        foreach ([$recordId, ...array_reverse($this->tree->ancestors($schemaId, $recordId))] as $candidate) {
+            if ($this->isSpaceRoot($candidate)) {
+                $path[] = self::scopeRefOf($candidate);
+            }
+        }
+
+        return $path;
+    }
+
+    /**
      * The space of each of several pages at once, by one read of the tree's edges: what a tree or a list asks.
      *
      * @param list<string> $recordIds

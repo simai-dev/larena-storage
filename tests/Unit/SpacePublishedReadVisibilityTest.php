@@ -58,4 +58,14 @@ $hidden = SpacePublishedReadVisibility::narrow(static fn (string $id): bool => $
 assert($hidden('p-open') === false, 'the wrapped visibility still hides what it hides');
 assert($hidden('p-site') === true, 'and lets through what it lets through');
 
+// Nested spaces (Э1+): every space on the way up must be read.
+$nested = ['p-in-open' => ['space:record-staff', 'space:record-open'], 'p-under-staff' => ['space:record-open', 'space:record-staff'], 'p-open-in-open' => ['space:record-open', 'space:record-open']];
+$pathOf = static fn (string $id): array => $nested[$id] ?? [];
+$anonymousPath = SpacePublishedReadVisibility::narrow(null, $pathOf, $read, $decision, SpaceReadDecision::ANONYMOUS);
+assert($anonymousPath('p-in-open') === false, 'a closed space inside a public one closes its pages');
+assert($anonymousPath('p-under-staff') === false, 'a public space inside a closed one stays closed');
+assert($anonymousPath('p-open-in-open') === true && $anonymousPath('p-site') === true, 'public all the way, or no space, is read');
+$signedInPath = SpacePublishedReadVisibility::narrow(null, $pathOf, $read, $decision, 'user:admin_identity:2');
+assert($signedInPath('p-in-open') === true && $signedInPath('p-under-staff') === true, 'a signed-in reader reads through both');
+
 echo "SpacePublishedReadVisibilityTest passed.\n";

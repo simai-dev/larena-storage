@@ -249,6 +249,10 @@ try {
         storageViewExpect(($nested[$above]['title'] ?? null) !== null && isset($nested[$above]['slug']), 'a page of the path lost its title or slug');
         storageViewExpect(array_diff(array_keys($nested[$above]), ['title', 'slug', 'larena_record_state']) === [], 'a page of the path gave other fields: ' . json_encode(array_keys($nested[$above])));
     }
+    // Every space on the way up (Э1+): N's pages lie in N and in B, the innermost first; a page of the site in none.
+    $spacesOnPath = new SitePageSpaces($tree, $scopes);
+    storageViewExpect($spacesOnPath->pathOf($schema, $rootN) === [SitePageSpaces::scopeRefOf($rootN), $spaceOf['B']], 'a page of N lies in N and in B: ' . json_encode($spacesOnPath->pathOf($schema, $rootN)));
+    storageViewExpect($spacesOnPath->pathOf($schema, $noteB) === [$spaceOf['B']] && $spacesOnPath->pathOf($schema, $sitePage) === [], 'a page of B lies in B only, a page of the site in no space');
     // The workbench's record rights (its own copy of the versioned storage): for the author the record right is asked as
     // the workbench's narrowed one, which a node grant opens; for the administrator, and for any other right, as asked.
     $asked = new class implements ActorOperationAuthorizer {
