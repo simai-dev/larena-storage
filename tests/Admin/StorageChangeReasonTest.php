@@ -60,7 +60,9 @@ require_once __DIR__ . '/../Support/storage-view-fixture.php';
  *   and record card (record.delete), a declared schema's list (bulk.apply_selected, make_primary) and card (record.save,
  *   record.delete, record.make_primary);
  * - a reason too long, or one that is not text, is refused and nothing is written; a refused Audit event undoes the
- *   change; no reason writes as before (no `reason` key).
+ *   change; no reason writes as before (no `reason` key);
+ * - a declared schema's card offers the record's history (historySchema(), panelContext(); larena-admin#10) and reads
+ *   the reason of a save and an archive from the base port (changeReason(); larena-admin#11).
  */
 final class ChangeReasonAudit implements AuditSink
 {
@@ -293,6 +295,20 @@ try {
     $deleted = $card->raise($actor, $scope, 'record.delete', ['collection' => 'registration.client', 'record_id' => $client->recordId,
         'revision' => $client->revision + 1, 'reason' => 'Дубль']);
     storageViewExpect($deleted['answer'] === 'applied' && end($audit->events)->payload['reason'] === 'Дубль', 'archived from the card: ' . json_encode($deleted));
+
+    // The card's «История» (record.history of the base port, larena-admin#10): offered where Storage keeps the versions
+    // and Access grants the right, for a declared schema only.
+    storageViewExpect($card->panelContext($actor, 'registration.client') === [], 'no versioned storage bound, no history');
+    $container->instance(\Larena\Storage\Contracts\VersionedStorage::class, $storage);
+    $container->instance(\Larena\Access\Contracts\ActorOperationAuthorizer::class, $access);
+    storageViewExpect($card->panelContext($actor, 'registration.client') === ['record_history' => true]
+        && $card->panelContext($actor, 'registration.unknown') === [] && $card->panelContext('actor:admin:stranger', 'registration.client') === [],
+        'the history is offered for a declared schema to a person who may read it');
+    $history = $card->raise($actor, $scope, 'record.history', ['collection' => 'registration.client', 'record_id' => $client->recordId]);
+    storageViewExpect(($history['answer'] ?? null) === 'applied' && array_column($history['events'], 'kind') === ['delete', 'update', 'create']
+        && $history['events'][1]['changes'][0]['after'] === 'ООО «Ромашка»', 'the card reads the record\'s history: ' . json_encode($history, JSON_UNESCAPED_UNICODE));
+    $unknown = $card->raise($actor, $scope, 'record.history', ['collection' => 'registration.unknown', 'record_id' => $client->recordId]);
+    storageViewExpect(($unknown['answer'] ?? null) === 'unavailable', 'no history for a schema that is not declared');
 
     $a = $storage->create('le:a', $entities, ['client' => 'c1', 'name' => 'Альфа', 'is_main' => true], $actor)->ref();
     $b = $storage->create('le:b', $entities, ['client' => 'c1', 'name' => 'Бета', 'is_main' => false], $actor)->ref();
