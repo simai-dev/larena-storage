@@ -46,8 +46,13 @@ final class VersionedStorageFixtureAuditSink implements AuditSink
     /** @var list<AuditEvent> */
     public array $events = [];
 
-    /** @param list<string> $refused event types whose write fails */
-    public function __construct(public array $refused = [])
+    private int $writes = 0;
+
+    /**
+     * @param list<string> $refused event types whose write fails
+     * @param int $refusedWrite the write that fails, counted from 1 (0: none)
+     */
+    public function __construct(public array $refused = [], private int $refusedWrite = 0)
     {
     }
 
@@ -58,7 +63,7 @@ final class VersionedStorageFixtureAuditSink implements AuditSink
 
     public function write(AuditEvent $event): void
     {
-        if (in_array($event->type, $this->refused, true)) {
+        if (in_array($event->type, $this->refused, true) || ++$this->writes === $this->refusedWrite) {
             throw new RuntimeException('forced_storage_audit_failure');
         }
         $this->events[] = $event;

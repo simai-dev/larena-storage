@@ -72,6 +72,34 @@ interface VersionedStorage
     ): StorageWriteResult;
 
     /**
+     * Moves «the main one» among records of one schema in one transaction (B2 of larena-server-registration#22: the
+     * main legal entity of a client). $to gets the boolean field $flagField set to true and $from, the main record
+     * until now, gets it set to false; every other value of both stays. Both expected revisions are checked: a stale
+     * one is StorageConflict storage_record_revision_conflict and nothing is written.
+     *
+     * The group is the records of the schema whose $groupField holds the same value as $to's (every record of the
+     * schema when null). The group's heads are locked for the change, so two switches in one group run one after the
+     * other, and the second sees the first: it must name the new main record as $from. Before writing, the group must
+     * have exactly one main record and it must be $from (none when $from is null), else StorageConflict
+     * storage_record_primary_conflict; $to must be in the group and not the main one already
+     * (storage_record_primary_invalid). A group of more than PRIMARY_GROUP_LIMIT records is refused
+     * (storage_record_primary_group_too_large). Needs `storage.record.update`; each write emits
+     * `storage.record.updated` with $reason (read as compareAndSwap() reads it), in the same transaction.
+     *
+     * @return list<StorageWriteResult> the write of $from (when given), then the write of $to
+     */
+    public function switchPrimary(
+        StorageSchemaVersionRef $schema,
+        string $flagField,
+        ?StorageRecordVersionRef $from,
+        StorageRecordVersionRef $to,
+        string $actor,
+        ?string $groupField = null,
+        ?string $correlationId = null,
+        ?string $reason = null,
+    ): array;
+
+    /**
      * Writes one record a SitePack import brings (larena-specs docs/architecture/2026-10-22-storage-sitepack.md) under
      * an explicit record id: its versions, oldest first, become revisions 1..n under $schema, the last one current.
      * Every version is normalized as any write; the first is a `create`, the others `update`, and the last a `delete`

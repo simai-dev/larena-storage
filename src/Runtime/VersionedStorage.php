@@ -52,6 +52,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private const PURGE_CHUNK = 500;
     /** The longest reason of a change, in characters. */
     public const CHANGE_REASON_MAX = 500;
+    /** The most records a group of switchPrimary() may hold. */
+    public const PRIMARY_GROUP_LIMIT = 1000;
 
     private SchemaDefinitionNormalizer $normalizer;
     private StorageSecurityEventSink $securityEvents;
@@ -233,6 +235,22 @@ final readonly class VersionedStorage implements VersionedStorageContract
         return $this->metrics->timeWrite(
             $operation === 'delete' ? 'archive' : $operation,
             fn (): StorageWriteResult => $this->transitionVersion($ownerRef, $expected, $schema, $values, $operation, $actor, $correlationId, $reason),
+        );
+    }
+
+    public function switchPrimary(
+        StorageSchemaVersionRef $schema,
+        string $flagField,
+        ?StorageRecordVersionRef $from,
+        StorageRecordVersionRef $to,
+        string $actor,
+        ?string $groupField = null,
+        ?string $correlationId = null,
+        ?string $reason = null,
+    ): array {
+        return $this->metrics->timeWrite(
+            'update',
+            fn (): array => $this->switchPrimaryVersions($schema, $flagField, $from, $to, $actor, $groupField, $correlationId, $reason),
         );
     }
 
@@ -1087,7 +1105,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         ?string $reason = null,
     ): StorageWriteResult {
         try {
-            return $this->database->transaction(function () use (
+            return $this->database->transaction(fn (): StorageWriteResult => $this->writeNextVersionWithin(
                 $ownerRef,
                 $expected,
                 $schema,
@@ -1096,7 +1114,35 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $correlationId,
                 $operation,
                 $reason,
-            ): StorageWriteResult {
+            ));
+        } catch (StorageRejected $exception) {
+            throw $exception;
+        } catch (QueryException $exception) {
+            if ($this->isConstraintConflict($exception) || $this->isLockConflict($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict');
+            }
+            throw StoragePersistenceFailed::from($exception);
+        } catch (Throwable $exception) {
+            throw StoragePersistenceFailed::from($exception);
+        }
+    }
+
+    /**
+     * The next version of one record, inside the caller's transaction: the checks, the head, the version, the
+     * витрина row and the Audit event. Errors are the caller's to map.
+     *
+     * @param array<array-key, mixed> $values
+     */
+    private function writeNextVersionWithin(
+        string $ownerRef,
+        StorageRecordVersionRef $expected,
+        StorageSchemaVersionRef $schema,
+        #[\SensitiveParameter] array $values,
+        string $actor,
+        string $correlationId,
+        string $operation,
+        ?string $reason,
+    ): StorageWriteResult {
                 // Shared, as in create: only the record's own head is taken for update.
                 $schemaHead = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $schema->schemaId)
@@ -1207,6 +1253,133 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 }, $record, $actor, $correlationId, $reason);
 
                 return new StorageWriteResult($record);
+    }
+
+    /**
+     * @return list<StorageWriteResult>
+     */
+    private function switchPrimaryVersions(
+        StorageSchemaVersionRef $schema,
+        string $flagField,
+        ?StorageRecordVersionRef $from,
+        StorageRecordVersionRef $to,
+        string $actor,
+        ?string $groupField,
+        ?string $correlationId,
+        ?string $reason,
+    ): array {
+        $this->assertActor($actor);
+        $reason = $this->changeReason($reason);
+        $fieldKey = '/\A[a-z][a-z0-9_]{0,63}\z/D';
+        if (preg_match($fieldKey, $flagField) !== 1
+            || ($groupField !== null && (preg_match($fieldKey, $groupField) !== 1 || $groupField === $flagField))
+            || $to->schemaId !== $schema->schemaId
+            || ($from !== null && ($from->schemaId !== $schema->schemaId || $from->recordId === $to->recordId))) {
+            throw new StorageRejected('storage_record_primary_invalid');
+        }
+        $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $correlationId = $this->correlationId($correlationId, 'storage-record');
+
+        try {
+            return $this->database->transaction(function () use ($schema, $flagField, $from, $to, $actor, $groupField, $correlationId, $reason): array {
+                $schemaVersion = $this->loadSchemaVersion($schema, 'shared');
+                $fields = [];
+                foreach ($schemaVersion->fields as $field) {
+                    $fields[(string) $field['key']] = $field;
+                }
+                $encrypted = StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields);
+                if (($fields[$flagField]['type'] ?? null) !== 'boolean' || in_array($flagField, $encrypted, true)
+                    || ($groupField !== null && (!isset($fields[$groupField]) || in_array($groupField, $encrypted, true)))) {
+                    throw new StorageRejected('storage_record_primary_invalid');
+                }
+                // The new main record's group value, read from its current version under the head's lock.
+                $toHead = $this->database->table('larena_storage_records')
+                    ->where('schema_id', $schema->schemaId)
+                    ->where('record_id', $to->recordId)
+                    ->lockForUpdate()
+                    ->first();
+                if (!$toHead instanceof stdClass) {
+                    throw new StorageRejected('storage_record_unknown');
+                }
+                $groupValue = null;
+                if ($groupField !== null) {
+                    $groupValue = $this->currentValues($schema->schemaId, $toHead)[$groupField] ?? null;
+                    if (!is_scalar($groupValue)) {
+                        throw new StorageRejected('storage_record_primary_invalid');
+                    }
+                }
+                // Every head of the group, locked in one order: a second switch in the group waits here and then
+                // reads what the first wrote.
+                $group = $this->database->table('larena_storage_records as heads')
+                    ->join('larena_storage_record_versions as versions', static function ($join): void {
+                        $join->on('versions.schema_id', '=', 'heads.schema_id')
+                            ->on('versions.record_id', '=', 'heads.record_id')
+                            ->on('versions.revision', '=', 'heads.current_revision');
+                    })
+                    ->where('heads.schema_id', $schema->schemaId)
+                    ->orderBy('heads.record_id')
+                    ->limit(self::PRIMARY_GROUP_LIMIT + 1)
+                    ->lockForUpdate()
+                    ->select(['heads.record_id', 'heads.owner_ref', 'heads.current_revision', 'heads.current_hash', 'versions.schema_version', 'versions.values_json', 'versions.content_hash']);
+                if ($groupField !== null) {
+                    $group->where('versions.values_json->' . $groupField, '=', $groupValue);
+                }
+                /** @var list<stdClass> $rows */
+                $rows = $group->get()->all();
+                if (count($rows) > self::PRIMARY_GROUP_LIMIT) {
+                    throw new StorageRejected('storage_record_primary_group_too_large');
+                }
+                $members = [];
+                $mains = [];
+                foreach ($rows as $row) {
+                    if (!hash_equals((string) $row->content_hash, (string) $row->current_hash)) {
+                        throw new StorageRejected('storage_record_head_corrupt');
+                    }
+                    $values = $this->converter->convert(
+                        $schema->schemaId,
+                        (int) $row->schema_version,
+                        $schema->version,
+                        $this->decodeObject((string) $row->values_json, 'storage_record_values_corrupt'),
+                    );
+                    // The database compared the group value as JSON; the exact value decides.
+                    if ($groupField !== null && ($values[$groupField] ?? null) !== $groupValue) {
+                        continue;
+                    }
+                    $members[(string) $row->record_id] = ['row' => $row, 'values' => $values];
+                    if (($values[$flagField] ?? null) === true) {
+                        $mains[] = (string) $row->record_id;
+                    }
+                }
+                if (!isset($members[$to->recordId]) || ($from !== null && !isset($members[$from->recordId]))) {
+                    throw new StorageRejected('storage_record_primary_invalid');
+                }
+                foreach ($from === null ? [$to] : [$from, $to] as $expected) {
+                    if ((int) $members[$expected->recordId]['row']->current_revision !== $expected->revision) {
+                        throw new StorageConflict('storage_record_revision_conflict');
+                    }
+                }
+                if ($mains !== ($from === null ? [] : [$from->recordId])) {
+                    throw new StorageConflict('storage_record_primary_conflict');
+                }
+                $written = [];
+                foreach ($from === null ? [[$to, true]] : [[$from, false], [$to, true]] as [$expected, $main]) {
+                    $member = $members[$expected->recordId];
+                    $values = $member['values'];
+                    $values[$flagField] = $main;
+                    $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
+                    $written[] = $this->writeNextVersionWithin(
+                        (string) $member['row']->owner_ref,
+                        $expected,
+                        $schema,
+                        $values,
+                        $actor,
+                        $correlationId,
+                        'update',
+                        $reason,
+                    );
+                }
+
+                return $written;
             });
         } catch (StorageRejected $exception) {
             throw $exception;
@@ -1218,6 +1391,19 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
         }
+    }
+
+    /**
+     * The values of a head's current version, converted to the schema's current version.
+     *
+     * @return array<string, mixed>
+     */
+    private function currentValues(string $schemaId, stdClass $head): array
+    {
+        $version = $this->recordVersionInternal(new StorageRecordVersionRef($schemaId, (string) $head->record_id, (int) $head->current_revision));
+        $current = $this->database->table('larena_storage_schemas')->where('schema_id', $schemaId)->value('current_version');
+
+        return $this->converter->convert($schemaId, $version->schema->version, (int) $current, $version->values);
     }
 
     private function insertRecordVersion(
