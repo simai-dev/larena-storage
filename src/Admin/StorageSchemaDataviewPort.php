@@ -29,8 +29,9 @@ use Throwable;
  *   toolbar's filters as the workbench list reads them, sorting by the declared fields, archived records on request.
  * - view.*, settings.save_*, preferences.save: the workbench list's own saved views, column settings and view state
  *   ({@see DataviewListIntents}), kept under the schema id.
- * - bulk.apply_selected (action `archive`): the selected records to the archive at their revisions, after the
- *   person confirmed exactly that batch (dataview port 1.14.0); needs storage.record.delete.
+ * - bulk.apply_selected (action `archive`): the selected records to the archive at their revisions in one transaction,
+ *   after the person confirmed exactly that batch (dataview port 1.14.0); needs storage.record.delete.
+ * - A `reason` in the payload of an archive or of `make_primary` (D-4) goes to each change's Audit event.
  * - record.open / record.mutate: open, edit (storage.record.update), archive (storage.record.delete) and, where the
  *   schema declares a main record, `make_primary` («Сделать основным», VersionedStorage::switchPrimary).
  *
@@ -267,6 +268,10 @@ final readonly class StorageSchemaDataviewPort
             || !is_array($revisions) || array_is_list($revisions) || count($revisions) !== count($ids)) {
             return ['answer' => 'refused', 'reason' => 'selection_invalid'];
         }
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
         $versions = [];
         $expected = [];
         foreach ($ids as $id) {
@@ -295,17 +300,9 @@ final readonly class StorageSchemaDataviewPort
         if (!hash_equals($digest, $confirm)) {
             return ['answer' => 'refused', 'reason' => 'confirm_mismatch'];
         }
-        $archived = 0;
-        foreach ($versions as $version) {
-            $outcome = $this->write(fn () => $this->records->archive($version, $actor));
-            if ($outcome !== null) {
-                // The records before this one stay archived: the answer says how many, and why the rest did not go.
-                return $outcome + ($archived > 0 ? ['count' => $archived] : []);
-            }
-            $archived++;
-        }
-
-        return ['answer' => 'applied', 'count' => $archived];
+        // One transaction: a record refused (a stale one, a reason Storage does not take) leaves the whole batch as it was.
+        return $this->write(fn () => $this->records->archiveAll($versions, $actor, $reason))
+            ?? ['answer' => 'applied', 'count' => count($versions)];
     }
 
     /**
@@ -336,6 +333,10 @@ final readonly class StorageSchemaDataviewPort
         if (!$allowed) {
             return ['answer' => 'refused', 'reason' => 'action_denied'];
         }
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
         $current = ['id' => $version->ref->recordId, 'revision' => $version->ref->revision];
         if ($action === 'view') {
             return ['answer' => 'applied', 'record' => $current];
@@ -347,13 +348,13 @@ final readonly class StorageSchemaDataviewPort
             return ['answer' => 'applied', 'record' => $current];
         }
         if ($action === 'delete' || $action === 'archive') {
-            return $this->write(fn () => $this->records->archive($version, $actor))
+            return $this->write(fn () => $this->records->archive($version, $actor, $reason))
                 ?? ['answer' => 'applied', 'count' => 1, 'data' => ['records' => []],
                     'effects' => [['type' => 'record-removed', 'value' => ['collection' => $schemaId, 'id' => $id]]]];
         }
 
         // «Сделать основным»: the row and the main one until now change together; the list reads both again.
-        return $this->write(fn () => $this->records->makePrimary($version, $actor))
+        return $this->write(fn () => $this->records->makePrimary($version, $actor, $reason))
             ?? ['answer' => 'applied', 'count' => 1, 'effects' => [['type' => 'collection-changed', 'value' => ['collection' => $schemaId]]]];
     }
 

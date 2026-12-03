@@ -32,6 +32,25 @@ final readonly class DataviewListIntents
      * @param Closure(string, string, string): StorageWorkbenchStructure $structure (actor, scope, structure id) the list's structure
      * @param Closure(string, string, string, array<string,mixed>): array<string,mixed> $answer (actor, scope, structure id, query) one answer of the list
      */
+    /**
+     * Why the person changes a record (D-4): the payload's `reason`. A string is passed on as it is and Storage checks
+     * it (storage_record_reason_invalid); none, or an empty one, is no reason (null); anything else is refused (false).
+     *
+     * @param array<array-key, mixed> $payload
+     */
+    public static function changeReason(array $payload): string|false|null
+    {
+        $reason = $payload['reason'] ?? null;
+        if ($reason === null) {
+            return null;
+        }
+        if (!is_string($reason)) {
+            return false;
+        }
+
+        return trim($reason) === '' ? null : $reason;
+    }
+
     public function __construct(
         private DataviewListPreferences $lists,
         private Translator $translator,

@@ -48,6 +48,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
         parent::__construct($layouts, $projector, $labels, $options);
     }
 
+    /** The reason of the intent being answered (D-4); null for none. */
+    private ?string $reason = null;
+
     /** The kinds of change the history names, and the operations of Storage's versions each one covers. */
     public const HISTORY_KINDS = [
         'create' => ['create'],
@@ -64,6 +67,13 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $payload @return array<string,mixed> */
     public function raise(string $actor, string $scope, string $intent, array $payload): array
     {
+        // Why the person archives the record (D-4), read with the intent and passed to the archive.
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
+        $this->reason = $reason;
+
         return match ($intent) {
             'record.history' => $this->history($actor, $scope, $payload),
             'record.neighbours' => $this->neighbours($actor, $scope, $payload),
@@ -438,7 +448,7 @@ final class StoragePropertyViewPort extends PropertyViewPort
     {
         // The page asked the person before it raised the delete (deleteQuestion), so it comes confirmed.
         return $this->gateway->dispatch($actor, $scope, 'record.archive', ['structure_id' => $collection, 'record_id' => $recordId,
-            'expected_revision' => $revision, 'confirmed' => true]);
+            'expected_revision' => $revision, 'confirmed' => true] + ($this->reason !== null ? ['reason' => $this->reason] : []));
     }
 
     protected function deleteQuestion(): string
