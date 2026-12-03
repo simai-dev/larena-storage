@@ -467,7 +467,12 @@
     "tests/Integration/VersionedStorageChangeReasonTest.php",
     "tests/Integration/VersionedStorageSwitchPrimaryTest.php",
     "src/Contracts/StorageRecordHistoryPage.php",
-    "tests/Integration/VersionedStorageRecordHistoryTest.php"
+    "tests/Integration/VersionedStorageRecordHistoryTest.php",
+    "src/Contracts/StorageRecordSearch.php",
+    "src/Contracts/StorageRecordSearchQuery.php",
+    "src/Contracts/StorageRecordSearchPage.php",
+    "src/Runtime/DatabaseStorageRecordSearch.php",
+    "tests/Integration/StorageRecordSearchTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

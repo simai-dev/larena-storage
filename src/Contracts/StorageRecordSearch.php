@@ -1,0 +1,30 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larena\Storage\Contracts;
+
+/**
+ * Pages of a package schema's current records, searched, filtered and sorted in SQL on the schema's витрина: the same
+ * engine as the admin's storage lists (StorageViewQueryCompiler, StorageViewCounter), for schemas a package registers
+ * through VersionedStorage (B1 of larena-server-registration#22: the server's «Clients»).
+ *
+ * - Text: a part of the text (case does not matter) in any of the fields the query names (`textFields`, string and
+ *   text fields that are not encrypted, at most 8).
+ * - Filters: the admin lists' operators by field type (StorageRecordQueryNormalizer: eq, in, contains, starts_with,
+ *   gt, gte, lt, lte, between).
+ * - Sort: up to three keys, each one of the fields the query allows (`sortable`; `_created_at` sorts by creation);
+ *   the record id breaks ties.
+ * - Page number and the total: exact up to StorageViewCounter::THRESHOLD matched records, the database's estimate
+ *   above it on MySQL (`totalExact` says which).
+ * - `recordIds` narrows to the given records (at most 500): the second step of a search by the fields of related
+ *   records (find the legal entities by INN, then their clients).
+ *
+ * Needs `storage.record.list` and `storage.record.read` (a page carries the records' values as stored, every
+ * visibility). While the schema's витрина is not ready a small schema gets it in the call; a large one is refused
+ * with storage_record_search_not_ready and its build is queued.
+ */
+interface StorageRecordSearch
+{
+    public function search(StorageRecordSearchQuery $query, string $actor): StorageRecordSearchPage;
+}
