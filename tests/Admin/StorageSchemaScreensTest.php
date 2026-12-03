@@ -1,0 +1,316 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Contracts\Translation\Translator;
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Events\Dispatcher;
+use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
+use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Admin\Record\AdminRecordLayoutStore;
+use Larena\Property\Runtime\PropertyTypeRegistry;
+use Larena\Setting\Persistence\DatabaseSettingValueRepository;
+use Larena\Setting\Persistence\DatabaseViewSettingsStore;
+use Larena\Setting\Runtime\PersistentSettingRuntime;
+use Larena\Setting\ViewConfig\ViewConfigStore;
+use Larena\Storage\Admin\DataviewListPreferences;
+use Larena\Storage\Admin\StorageReferenceLabelResolver;
+use Larena\Storage\Admin\StorageSchemaDataviewPort;
+use Larena\Storage\Admin\StorageSchemaPropertyViewPort;
+use Larena\Storage\Admin\StorageSchemaRecords;
+use Larena\Storage\Admin\StorageSchemaScreens;
+use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
+use Larena\Storage\View\SqliteStorageViewDdl;
+
+require_once __DIR__ . '/bootstrap.php';
+require_once __DIR__ . '/../Support/storage-view-fixture.php';
+
+/*
+ * D-1 of larena-server-registration#22: a package declares its schema (StorageSchemaScreens) and the admin's list and
+ * record card answer it with no port of the package's own, on SQLite:
+ * - the list: a numbered page of StorageRecordSearch with the declared labels, search fields and sortable fields;
+ *   the workbench list's own saved views, column settings and view state, under the schema id;
+ * - the selected records to the archive after the person confirmed exactly that batch;
+ * - «Сделать основным» as a row action of a related list and as an intent of the card (switchPrimary);
+ * - the card: the declared fields, the related lists by the related schema's port, save at the revision (a field the
+ *   screen does not show keeps its value), create under the declared owner prefix, archive; a stale save conflicts;
+ * - rights: a person without storage.record.update reads only.
+ */
+$path = tempnam(sys_get_temp_dir(), 'larena-storage-schema-screens-');
+if (!is_string($path)) {
+    throw new RuntimeException('storage_schema_screens_tempfile_failed');
+}
+$container = new Container();
+Container::setInstance($container);
+$capsule = new Capsule($container);
+$capsule->addConnection(['driver' => 'sqlite', 'database' => $path, 'prefix' => '', 'foreign_key_constraints' => true]);
+$capsule->setAsGlobal();
+$connection = $capsule->getConnection();
+$container->instance('db', $capsule->getDatabaseManager());
+$container->instance('db.schema', $connection->getSchemaBuilder());
+$container->instance('router', new Router(new Dispatcher($container), $container));
+Facade::clearResolvedInstances();
+Schema::swap($connection->getSchemaBuilder());
+DB::swap($capsule->getDatabaseManager());
+Route::swap($container->make('router'));
+
+try {
+    $actor = 'actor:admin:alpha';
+    $scope = 'scope:site';
+    $viewer = 'actor:viewer:beta';
+    storageViewInstall($connection);
+    $connection->getSchemaBuilder()->create('larena_setting_values', static function (Blueprint $table): void {
+        $table->id();
+        $table->string('setting_namespace', 120);
+        $table->string('setting_key', 160);
+        $table->string('scope', 32);
+        $table->string('scope_id', 120);
+        $table->json('value');
+        $table->unsignedBigInteger('revision')->default(1);
+        $table->timestamps();
+        $table->unique(['setting_namespace', 'setting_key', 'scope', 'scope_id']);
+    });
+    DatabaseViewSettingsStore::createSchema($connection->getSchemaBuilder());
+    $runtime = storageViewRuntime($connection, new SqliteStorageViewDdl($connection), $actor, $scope, readers: [$viewer]);
+    $storage = $runtime['storage'];
+    $access = new StorageViewFixtureAccess($actor, $scope, [$viewer]);
+    $search = new DatabaseStorageRecordSearch($connection, PropertyTypeRegistry::builtIns(), $access, $storage, $runtime['views']);
+
+    // The package's schemas, registered as any package registers them, and declared for the admin.
+    $field = static fn (string $key, string $type = 'string', bool $required = false): array => ['key' => $key, 'type' => $type, 'type_version' => 1, 'required' => $required, 'visibility' => 'admin', 'constraints' => []];
+    $clients = $storage->registerSchemaVersion(['schema_id' => 'registration.client', 'owner_package' => 'larena/registration',
+        'fields' => [$field('name', 'string', true), $field('email'), $field('sites', 'integer'), $field('note', 'text')]], null, $actor)->ref;
+    $entities = $storage->registerSchemaVersion(['schema_id' => 'registration.legal_entity', 'owner_package' => 'larena/registration',
+        'fields' => [$field('client', 'string', true), $field('name', 'string', true), $field('inn'), $field('is_main', 'boolean')]], null, $actor)->ref;
+    $screens = new StorageSchemaScreens();
+    $screens->register(['schema_id' => 'registration.client', 'label' => 'Клиенты',
+        'fields' => ['name' => 'Название', 'email' => 'Почта', 'sites' => 'Сайтов'],
+        'search' => ['name', 'email'], 'sort' => ['name', 'sites', '_created_at'], 'owner_prefix' => 'client:',
+        'related' => [['schema_id' => 'registration.legal_entity', 'field' => 'client']], 'page' => 'admin/registration/clients']);
+    $screens->register(['schema_id' => 'registration.legal_entity', 'label' => 'Юрлица',
+        'fields' => ['name' => 'Название', 'inn' => 'ИНН', 'is_main' => 'Основное', 'client' => 'Клиент'],
+        'primary' => ['field' => 'is_main', 'group' => 'client']]);
+    foreach ([['schema_id' => 'workbench.orders', 'label' => 'x'], ['schema_id' => 'registration.client'], ['schema_id' => 'registration.client', 'label' => 'x', 'colour' => 'red'],
+        ['schema_id' => 'registration.client', 'label' => 'x', 'primary' => ['field' => 'Is-Main']]] as $bad) {
+        try {
+            $screens->register($bad);
+            throw new RuntimeException('a bad declaration was taken: ' . json_encode($bad));
+        } catch (InvalidArgumentException) {
+        }
+    }
+
+    $ids = [];
+    foreach (['ООО Ромашка', 'ИП Ромашкин', 'АО Василёк', 'ООО Лютик', 'ООО Одуванчик'] as $n => $name) {
+        $ids[$name] = $storage->create('client:' . $n, $clients, ['name' => $name, 'email' => 'c' . $n . '@example.test', 'sites' => $n, 'note' => 'внутренняя заметка ' . $n], $actor)->ref()->recordId;
+    }
+    $client = $ids['ООО Ромашка'];
+    $entity = static fn (string $owner, string $name, bool $main): string => $storage->create($owner, $entities, ['client' => $client, 'name' => $name, 'inn' => '77010000' . strlen($name), 'is_main' => $main], $actor)->ref()->recordId;
+    $alpha = $entity('le:a', 'ООО «Альфа»', true);
+    $beta = $entity('le:b', 'ООО «Бета»', false);
+
+    $translator = new class implements Translator {
+        /** @var array<string, string> */
+        public array $words = ['larena-storage::admin.schema_screens.make_primary' => 'Сделать основным', 'larena-admin::admin.row_actions.view' => 'Открыть',
+            'larena-admin::admin.row_actions.edit' => 'Изменить', 'larena-storage::admin.section.confirm_bulk' => 'В архив: :count'];
+
+        public function get($key, array $replace = [], $locale = null)
+        {
+            $words = $this->words[$key] ?? $key;
+            foreach ($replace as $name => $value) {
+                $words = str_replace(':' . $name, (string) $value, $words);
+            }
+
+            return $words;
+        }
+
+        public function choice($key, $number, array $replace = [], $locale = null)
+        {
+            return $this->get($key, $replace, $locale);
+        }
+
+        public function getLocale()
+        {
+            return 'ru';
+        }
+
+        public function setLocale($locale)
+        {
+        }
+    };
+    $exceptions = new class implements ExceptionHandler {
+        /** @var list<Throwable> */
+        public array $reported = [];
+
+        public function report(Throwable $e)
+        {
+            $this->reported[] = $e;
+        }
+
+        public function shouldReport(Throwable $e)
+        {
+            return true;
+        }
+
+        public function render($request, Throwable $e)
+        {
+            throw $e;
+        }
+
+        public function renderForConsole($output, Throwable $e)
+        {
+        }
+    };
+    $records = new StorageSchemaRecords($screens, $storage, $search, $access, $translator);
+    $values = new DatabaseSettingValueRepository($connection);
+    $lists = new DataviewListPreferences($access, $runtime['workbench'], new PersistentSettingRuntime($values, $connection), $values, ViewConfigStore::on($connection), $records);
+    $labels = (new ReflectionClass(StorageReferenceLabelResolver::class))->newInstanceWithoutConstructor();
+    $port = new StorageSchemaDataviewPort($records, $lists, $labels, $translator, $exceptions);
+    $raise = static fn (string $schema, string $intent, array $payload, ?string $who = null): array => $port->raise($who ?? $actor, $scope, $schema, $intent, $payload);
+    $query = static fn (array $asked = [], string $schema = 'registration.client'): array => $raise($schema, 'query.change', ['sequence' => 7, 'query' => $asked + ['page' => 1, 'per_page' => 20]]);
+    $names = static fn (array $answer): array => array_map(static fn (array $row): string => (string) $row['display_values']['name'], $answer['data']['records']);
+
+    // 1. The list: the declared columns and labels, the declared sortable fields.
+    $first = $query();
+    storageViewExpect($first['answer'] === 'applied' && $first['sequence'] === 7 && $first['data']['total'] === 5 && $first['data']['total_exact'] === true,
+        'the first page: ' . json_encode($first) . json_encode(array_map(static fn (Throwable $e): string => $e->getMessage(), $exceptions->reported)));
+    storageViewExpect(array_column($first['data']['columns'], 'label', 'key') === ['name' => 'Название', 'email' => 'Почта', 'sites' => 'Сайтов'],
+        'the declared columns: ' . json_encode(array_column($first['data']['columns'], 'label', 'key')));
+    storageViewExpect(array_column($first['data']['columns'], 'sortable', 'key') === ['name' => true, 'email' => false, 'sites' => true], 'the declared sortable fields');
+    storageViewExpect(!isset($first['data']['records'][0]['display_values']['note']), 'a field the screen does not declare is not shown');
+    storageViewExpect($first['data']['capabilities']['saved-views'] === true && $first['data']['capabilities']['bulk-under-filter'] === false, 'capabilities');
+    storageViewExpect(array_column($first['data']['row_actions'], 'label', 'id') === ['record.view' => 'Открыть', 'record.edit' => 'Изменить'], 'row actions');
+
+    // Search in the declared fields, a sort, a filter, a sort the screen does not allow.
+    $found = $query(['search' => 'РОМАШ', 'sort' => [['key' => 'name', 'direction' => 'asc']]]);
+    storageViewExpect($names($found) === ['ИП Ромашкин', 'ООО Ромашка'] && $found['data']['total'] === 2, 'search and sort: ' . implode(', ', $names($found)));
+    storageViewExpect($query(['search' => 'заметка'])['data']['total'] === 0, 'an undeclared field is not searched');
+    $filtered = $query(['filters' => ['sites' => ['operator' => 'gte', 'value' => '3']], 'sort' => [['key' => 'sites', 'direction' => 'desc']]]);
+    storageViewExpect($names($filtered) === ['ООО Одуванчик', 'ООО Лютик'], 'a filter: ' . implode(', ', $names($filtered)) . json_encode($filtered['data']['echo'] ?? null));
+    storageViewExpect($query(['sort' => [['key' => 'email', 'direction' => 'asc']]])['reason'] === 'sort_invalid', 'a sort the screen does not allow');
+    storageViewExpect($raise('registration.unknown', 'query.change', ['sequence' => 1, 'query' => []])['reason'] === 'collection_unavailable', 'an undeclared schema');
+    $paged = $query(['per_page' => 2, 'page' => 3]);
+    storageViewExpect(count($paged['data']['records']) === 1 && $paged['data']['total'] === 5, 'the last page');
+
+    // 2. Saved views and column settings: the workbench list's own, kept under the schema id.
+    $saved = $raise('registration.client', 'view.save', ['key' => 'romashki', 'label' => 'Ромашки', 'query' => ['filters' => ['sites' => ['operator' => 'lte', 'value' => '1']], 'per_page' => 20]]);
+    storageViewExpect($saved['answer'] === 'applied' && is_string($saved['key']), 'a personal view: ' . json_encode($saved));
+    $opened = $raise('registration.client', 'view.open', ['key' => $saved['key']]);
+    storageViewExpect($opened['answer'] === 'applied' && $opened['data']['total'] === 2, 'the view opens with its query: ' . json_encode($opened['data']['total'] ?? $opened));
+    storageViewExpect(array_column($query()['data']['saved_views'], 'label') === ['Ромашки'], 'the view is listed');
+    $revision = $query()['data']['column_settings']['layers']['personal']['revision'];
+    $columns = $raise('registration.client', 'settings.save_personal', ['columnSettings' => ['email' => ['visible' => false]], 'base_revision' => $revision]);
+    storageViewExpect($columns['answer'] === 'applied', 'column settings: ' . json_encode($columns));
+    storageViewExpect(array_column($query()['data']['columns'], 'visible', 'key')['email'] === false, 'the hidden column reads back');
+    $prefs = $raise('registration.client', 'preferences.save', ['preferences' => ['page_size' => 50], 'base_revision' => 0]);
+    storageViewExpect($prefs['answer'] === 'applied' && $query()['data']['preferences']['page_size'] === 50, 'the view state');
+    storageViewExpect($raise('registration.client', 'settings.save_shared', ['columnSettings' => [], 'base_revision' => 0, 'target' => 'shared'], $viewer)['answer'] === 'unavailable',
+        'settings for everyone need the right to configure lists');
+
+    // 3. The selected records to the archive: confirmed for exactly that batch.
+    $rows = array_column($query(['search' => 'лютик'])['data']['records'], 'revision', 'id');
+    $asked = $raise('registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => array_keys($rows), 'revisions' => $rows]);
+    storageViewExpect($asked['reason'] === 'confirm_required' && $asked['data']['confirm']['summary'] === 'В архив: 1', 'asked to confirm: ' . json_encode($asked));
+    storageViewExpect($raise('registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => array_keys($rows), 'revisions' => $rows, 'confirm' => 'nope'])['reason'] === 'confirm_mismatch', 'another digest');
+    $stale = $raise('registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => array_keys($rows), 'revisions' => array_map(static fn (int $r): int => $r + 1, $rows)]);
+    storageViewExpect($stale['answer'] === 'conflict', 'a stale row is a conflict');
+    storageViewExpect($raise('registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => array_keys($rows), 'revisions' => $rows, 'confirm' => $asked['data']['confirm']['digest']])
+        === ['answer' => 'applied', 'count' => 1], 'archived');
+    storageViewExpect($query()['data']['total'] === 4 && $query(['include_archived' => true])['data']['total'] === 5, 'the archived record leaves the list');
+
+    // 4. «Сделать основным» as a row action of the legal entities listed under the client.
+    $under = $query(['filters' => ['client' => ['operator' => 'in', 'values' => [$client]]]], 'registration.legal_entity');
+    $byId = array_column($under['data']['records'], null, 'id');
+    storageViewExpect($under['data']['total'] === 2 && in_array('record.make_primary', $byId[$beta]['actions'], true) && !in_array('record.make_primary', $byId[$alpha]['actions'], true),
+        'the main entity is not offered, the other is: ' . json_encode($under['data']['records'] ?? $under));
+    storageViewExpect(array_column($under['data']['row_actions'], 'label', 'id')['record.make_primary'] === 'Сделать основным', 'the action is named');
+    $switched = $raise('registration.legal_entity', 'record.mutate', ['record_ids' => [$beta], 'action_id' => 'make_primary', 'revisions' => [$beta => $byId[$beta]['revision']]]);
+    storageViewExpect($switched['answer'] === 'applied', 'made main: ' . json_encode($switched));
+    $main = static fn (string $id): bool => $records->read('registration.legal_entity', $id, $actor)?->values['is_main'] === true;
+    storageViewExpect($main($beta) && !$main($alpha), 'the main entity moved in one go');
+    storageViewExpect($raise('registration.legal_entity', 'record.mutate', ['record_ids' => [$alpha], 'action_id' => 'make_primary', 'revisions' => [$alpha => 1]])['answer'] === 'conflict',
+        'a stale row is a conflict');
+
+    // 5. The card: the declared fields, the related list, a save, a stale save, create, archive.
+    $card = new StorageSchemaPropertyViewPort($records, new AdminRecordLayoutStore(\Larena\Setting\Runtime\ViewSettings::on($connection)));
+    $loaded = $card->raise($actor, $scope, 'record.load', ['collection' => 'registration.client', 'record_id' => $client]);
+    storageViewExpect($loaded['answer'] === 'applied', 'the card loads: ' . json_encode($loaded));
+    $shown = [];
+    foreach ($loaded['record']['sections'] as $section) {
+        foreach ($section['groups'] as $group) {
+            foreach ($group['fields'] ?? [] as $cardField) {
+                $shown[$cardField['key']] = $cardField['label'] ?? null;
+            }
+        }
+    }
+    storageViewExpect(array_keys($shown) === ['name', 'email', 'sites'] && $shown['name'] === 'Название', 'the card shows the declared fields: ' . json_encode($shown));
+    $related = array_values($loaded['record']['larena_related'] ?? []);
+    storageViewExpect(count($related) === 1 && $related[0]['structure_id'] === 'registration.legal_entity' && $related[0]['field'] === 'client' && $related[0]['port'] === '/admin/storage/port',
+        'the related list: ' . json_encode($related));
+    storageViewExpect(($loaded['record']['address'] ?? null) === '/admin/registration/clients?record_id=' . $client . '&record_mode=view#admin-record-view', 'the record opens on the declared page');
+    storageViewExpect($loaded['record']['actions'] === ['record.edit', 'record.delete'], 'the person edits and archives');
+    $grouped = $card->raise($actor, $scope, 'group.load', ['collection' => 'registration.client', 'record_id' => $client, 'group' => null]);
+    storageViewExpect($grouped['answer'] === 'applied', 'group.load: ' . json_encode($grouped['reason'] ?? null));
+    $revision = $loaded['record']['revision'];
+    $save = $card->raise($actor, $scope, 'record.save', ['collection' => 'registration.client', 'record_id' => $client, 'revision' => $revision,
+        'values' => ['name' => 'ООО Ромашка-2', 'email' => 'new@example.test', 'sites' => 7]]);
+    storageViewExpect($save['answer'] === 'applied', 'saved: ' . json_encode($save));
+    $now = $records->read('registration.client', $client, $actor);
+    storageViewExpect($now?->values['name'] === 'ООО Ромашка-2' && $now->values['note'] === 'внутренняя заметка 0', 'the save keeps the undeclared field: ' . json_encode($now?->values));
+    $stale = $card->raise($actor, $scope, 'record.save', ['collection' => 'registration.client', 'record_id' => $client, 'revision' => $revision,
+        'values' => ['name' => 'Другое', 'email' => '', 'sites' => 1]]);
+    storageViewExpect($stale['answer'] === 'conflict', 'a stale save: ' . json_encode($stale));
+    $created = $card->raise($actor, $scope, 'record.create', ['collection' => 'registration.client', 'values' => ['name' => 'ООО Новый', 'email' => 'n@example.test', 'sites' => 0]]);
+    storageViewExpect($created['answer'] === 'applied' && is_string($created['record_id']), 'created: ' . json_encode($created));
+    $owner = $connection->table('larena_storage_records')->where('record_id', $created['record_id'])->value('owner_ref');
+    storageViewExpect(is_string($owner) && preg_match('/^client:[0-9a-f]{32}$/', $owner) === 1, 'created under the declared owner prefix');
+    storageViewExpect($card->raise($actor, $scope, 'record.create', ['collection' => 'registration.legal_entity', 'values' => ['name' => 'x', 'client' => $client]])['answer'] !== 'applied',
+        'no create without an owner prefix');
+    $fresh = $card->raise($actor, $scope, 'record.load', ['collection' => 'registration.client', 'record_id' => $created['record_id']]);
+    $deleted = $card->raise($actor, $scope, 'record.delete', ['collection' => 'registration.client', 'record_id' => $created['record_id'], 'revision' => $fresh['record']['revision']]);
+    storageViewExpect($deleted['answer'] === 'applied' && StorageSchemaRecords::archived($records->read('registration.client', $created['record_id'], $actor)), 'archived from the card');
+
+    // «Сделать основным» from the entity's own card, and the history stays the admin's (D-3).
+    $alphaRevision = $records->read('registration.legal_entity', $alpha, $actor)->ref->revision;
+    $made = $card->raise($actor, $scope, 'record.make_primary', ['collection' => 'registration.legal_entity', 'record_id' => $alpha, 'revision' => $alphaRevision]);
+    storageViewExpect($made['answer'] === 'applied' && $main($alpha) && !$main($beta), 'made main from the card: ' . json_encode($made));
+    storageViewExpect($card->raise($actor, $scope, 'record.make_primary', ['collection' => 'registration.legal_entity', 'record_id' => $alpha, 'revision' => $made['revision'] ?? 0])['answer'] === 'refused',
+        'the main one is not made main again');
+    storageViewExpect($card->raise($actor, $scope, 'record.history', ['collection' => 'registration.client', 'record_id' => $client])['reason'] === 'not-offered', 'the history is not answered here');
+
+    // 6. Rights: a person without storage.record.update and .delete reads only.
+    $readOnly = new class($access) implements ActorOperationAuthorizer {
+        public function __construct(private ActorOperationAuthorizer $inner)
+        {
+        }
+
+        public function assertAllowed(string $actor, string $operation): void
+        {
+            if (in_array($operation, ['storage.record.update', 'storage.record.delete', 'storage.record.create'], true)) {
+                throw new RuntimeException('denied');
+            }
+            $this->inner->assertAllowed($actor, $operation);
+        }
+    };
+    $viewerRecords = new StorageSchemaRecords($screens, $storage, $search, $readOnly, $translator);
+    $viewerPort = new StorageSchemaDataviewPort($viewerRecords, $lists, $labels, $translator, $exceptions);
+    $viewed = $viewerPort->raise($viewer, $scope, 'registration.client', 'query.change', ['sequence' => 1, 'query' => []]);
+    storageViewExpect($viewed['answer'] === 'applied' && array_unique(array_merge(...array_column($viewed['data']['records'], 'actions'))) === ['record.view'], 'the viewer only opens');
+    $viewerCard = new StorageSchemaPropertyViewPort($viewerRecords, new AdminRecordLayoutStore(\Larena\Setting\Runtime\ViewSettings::on($connection)));
+    $read = $viewerCard->raise($viewer, $scope, 'record.load', ['collection' => 'registration.client', 'record_id' => $client]);
+    storageViewExpect($read['answer'] === 'applied' && $read['record']['actions'] === [], 'the viewer reads the card');
+    storageViewExpect($viewerCard->raise($viewer, $scope, 'record.save', ['collection' => 'registration.client', 'record_id' => $client, 'revision' => $read['record']['revision'],
+        'values' => ['name' => 'x', 'email' => '', 'sites' => 1]])['answer'] === 'refused', 'the viewer does not save');
+    storageViewExpect($viewerPort->raise($viewer, $scope, 'registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => [$client], 'revisions' => [$client => 1]])['reason'] === 'bulk_archive_denied',
+        'the viewer does not archive');
+
+    echo "StorageSchemaScreensTest passed.\n";
+} finally {
+    @unlink($path);
+}

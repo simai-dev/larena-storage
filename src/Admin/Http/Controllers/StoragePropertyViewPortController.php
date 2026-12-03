@@ -15,9 +15,12 @@ use Throwable;
 /** The Framework property view of a Storage section record (simai.property-view-port 1.0.0). */
 final readonly class StoragePropertyViewPortController
 {
+    /** The intents only a declared schema's panel answers: «Сделать основным». */
+    private const SCHEMA_INTENTS = ['record.make_primary'];
+
     public function __construct(private StoragePropertyViewPort $port, private Config $config,
         private \Larena\Storage\Admin\StorageStructurePropertyViewPort $structures,
-        private \Larena\Storage\Admin\StorageFieldPropertyViewPort $fields) {}
+        private \Larena\Storage\Admin\StorageFieldPropertyViewPort $fields, private ?\Illuminate\Container\Container $app = null) {}
 
     public function __invoke(Request $request): JsonResponse
     {
@@ -39,7 +42,7 @@ final readonly class StoragePropertyViewPortController
         }
         if ((!$upload && (!$request->isJson() || strlen($request->getContent()) > 1_048_576))
             || !is_string($scope) || preg_match('/^scope:[a-z][a-z0-9_.:-]{0,184}$/D', $scope) !== 1
-            || !is_string($intent) || !in_array($intent, PropertyViewHostPortGateway::INTENTS, true)
+            || !is_string($intent) || !in_array($intent, [...PropertyViewHostPortGateway::INTENTS, ...self::SCHEMA_INTENTS], true)
             || !is_array($payload) || ($payload !== [] && array_is_list($payload))) {
             return $this->response(['answer' => 'refused', 'reason' => 'port_request_invalid'], 422);
         }
@@ -47,7 +50,13 @@ final readonly class StoragePropertyViewPortController
             // A storage itself (made from the section's «Create storage») has its own port; a record, the records'.
             // A storage's field (the storage settings list, owner decision 2026-10-16) has its own port too.
             $collection = is_string($payload['collection'] ?? null) ? $payload['collection'] : '';
+            // A record of a schema a package declares (StorageSchemaScreens) has the same panel over its own records.
+            $schemas = $this->schemaPort($collection);
+            if ($schemas === null && in_array($intent, self::SCHEMA_INTENTS, true)) {
+                return $this->response(['answer' => 'refused', 'reason' => 'port_request_invalid'], 422);
+            }
             $port = match (true) {
+                $schemas !== null => $schemas,
                 $collection === \Larena\Storage\Admin\StorageStructurePropertyViewPort::COLLECTION => $this->structures,
                 str_starts_with($collection, \Larena\Storage\Admin\StorageFieldPropertyViewPort::COLLECTION_PREFIX) => $this->fields,
                 default => $this->port,
@@ -64,6 +73,18 @@ final readonly class StoragePropertyViewPortController
         };
 
         return $this->response($answer, $status);
+    }
+
+    /** The panel of a declared schema's record, when the collection is one; null for the Storage section's own. */
+    private function schemaPort(string $collection): ?\Larena\Storage\Admin\StorageSchemaPropertyViewPort
+    {
+        $app = $this->app ?? \Illuminate\Container\Container::getInstance();
+        if (str_starts_with($collection, 'workbench.') || !$app->bound(\Larena\Storage\Admin\StorageSchemaScreens::class)
+            || !$app->make(\Larena\Storage\Admin\StorageSchemaScreens::class)->declared($collection)) {
+            return null;
+        }
+
+        return $app->make(\Larena\Storage\Admin\StorageSchemaPropertyViewPort::class);
     }
 
     /** @param array<string,mixed> $answer */

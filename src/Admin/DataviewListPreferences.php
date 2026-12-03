@@ -65,6 +65,11 @@ final readonly class DataviewListPreferences
     /** The per-page sizes a saved view may keep. */
     public const PER_PAGE = [10, 20, 50, 100];
 
+    /** A list's id as a stored view names it: a workbench storage, or a schema a package declares (StorageSchemaScreens). */
+    private const LIST_ID = '/^[a-z][a-z0-9_.:-]{1,119}$/';
+
+    private const DATAVIEW_ID = '/^[a-z][a-z0-9_.:-]{1,119}\.(?:table|cards|calendar|kanban|gantt|tree)$/';
+
     public const COLUMN_OPTIONS = ['visible', 'order', 'width', 'min_width', 'priority', 'sticky', 'pinned'];
 
     private const LEGACY_SAVED_VIEWS_KEY = 'saved_views';
@@ -75,6 +80,9 @@ final readonly class DataviewListPreferences
         private SettingRuntime $settings,
         private DatabaseSettingValueRepository $values,
         private ViewConfigStore $views,
+        // The schemas packages declare for the admin's lists (StorageSchemaScreens): their views and columns live here
+        // too, under the schema id; without it only workbench storages have lists.
+        private ?StorageSchemaRecords $schemas = null,
     ) {
         $this->settings->registerSchemaPack(new SettingSchemaPack(self::NAMESPACE, 'larena/storage', [
             new SettingSchemaField(
@@ -164,7 +172,7 @@ final readonly class DataviewListPreferences
     public function saveColumns(string $actor, string $scope, string $structureId, mixed $baseRevision, mixed $columns, bool $shared = false): void
     {
         // Reading the real structure enforces its access boundary.
-        $structure = $this->storage->readStructure($scope, $this->structureId($structureId), $actor);
+        $structure = $this->structure($scope, $this->structureId($structureId), $actor);
         // The list settings form posts the revision as text; the port sends a number.
         if (is_string($baseRevision) && preg_match('/\A(0|[1-9][0-9]{0,9})\z/', $baseRevision) === 1) {
             $baseRevision = (int) $baseRevision;
@@ -331,7 +339,7 @@ final readonly class DataviewListPreferences
     public function savePreferences(string $actor, string $scope, string $structureId, array $changes, int $baseRevision): array
     {
         // Reading the real structure enforces its access boundary.
-        $this->storage->readStructure($scope, $this->structureId($structureId), $actor);
+        $this->structure($scope, $this->structureId($structureId), $actor);
 
         return $this->views->savePreferences(self::listOf($scope, $structureId), $actor, $changes, $baseRevision);
     }
@@ -409,7 +417,7 @@ final readonly class DataviewListPreferences
         }
         $structureId = $this->structureId($payload['structure_id'] ?? null);
         // Reading the real structure enforces its access boundary.
-        $structure = $this->storage->readStructure($scope, $structureId, $actor);
+        $structure = $this->structure($scope, $structureId, $actor);
         $name = $this->nullableQueryString($payload['name'] ?? null, self::NAME_MAX);
         if ($name === null || trim($name) === '') {
             throw new InvalidArgumentException('dataview_list_saved_view_name_invalid');
@@ -517,7 +525,7 @@ final readonly class DataviewListPreferences
         if ($view['revision'] !== $baseRevision) {
             throw new SettingRevisionConflict($baseRevision, $view['revision']);
         }
-        $structure = $this->storage->readStructure($scope, (string) $view['structure_id'], $actor);
+        $structure = $this->structure($scope, (string) $view['structure_id'], $actor);
         // A copy of a system view is not made (the store would lay it over the package's view, which is read-only).
         if ($own === null && $this->views->view(self::listOf($scope, $structure->structureId), ViewConfigLevel::System, $savedViewId) !== null) {
             throw new ViewConfigRefused('system_readonly');
@@ -554,7 +562,7 @@ final readonly class DataviewListPreferences
             throw new InvalidArgumentException('dataview_list_board_limits_invalid');
         }
         // Reading the real structure enforces its access boundary.
-        $structure = $this->storage->readStructure($scope, $this->structureId($structureId), $actor);
+        $structure = $this->structure($scope, $this->structureId($structureId), $actor);
         $list = self::listOf($scope, $structure->structureId);
         $personal = $this->views->view($list, ViewConfigLevel::Personal, $savedViewId, $actor);
         $shared = $this->views->view($list, ViewConfigLevel::Shared, $savedViewId);
@@ -623,7 +631,7 @@ final readonly class DataviewListPreferences
         }
         [$level, $view] = $this->viewHolding($actor, $scope, $savedViewId);
         // Reading the structure keeps a person who lost access to it from changing its views.
-        $this->storage->readStructure($scope, (string) $view['structure_id'], $actor);
+        $this->structure($scope, (string) $view['structure_id'], $actor);
         $this->views->remove(self::listOf($scope, (string) $view['structure_id']), ViewConfigLevel::named($level), $savedViewId,
             $level === 'personal' ? $actor : null);
     }
@@ -644,7 +652,7 @@ final readonly class DataviewListPreferences
         }
         $level = ViewConfigLevel::named($level);
         // Reading the real structure enforces its access boundary.
-        $structureId = $this->storage->readStructure($scope, $this->structureId($structureId), $actor)->structureId;
+        $structureId = $this->structure($scope, $this->structureId($structureId), $actor)->structureId;
         if ($level === ViewConfigLevel::Shared) {
             $this->authorizer->assertAllowed($actor, self::SHARED_RIGHT);
         }
@@ -820,9 +828,9 @@ final readonly class DataviewListPreferences
         $sortDirection = $query['sort_direction'];
 
         return is_string($view['saved_view_id']) && preg_match(self::SAVED_VIEW_ID, $view['saved_view_id']) === 1
-            && is_string($view['structure_id']) && preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/', $view['structure_id']) === 1
+            && is_string($view['structure_id']) && preg_match(self::LIST_ID, $view['structure_id']) === 1
             && is_string($view['name']) && trim($view['name']) !== '' && mb_strlen($view['name']) <= self::NAME_MAX
-            && ($query['dataview_id'] === null || (is_string($query['dataview_id']) && preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}\.(?:table|cards|calendar|kanban|gantt|tree)$/', $query['dataview_id']) === 1))
+            && ($query['dataview_id'] === null || (is_string($query['dataview_id']) && preg_match(self::DATAVIEW_ID, $query['dataview_id']) === 1))
             && ($query['search'] === null || (is_string($query['search']) && strlen($query['search']) <= 100))
             && ($query['filter_field'] === null || (is_string($query['filter_field']) && preg_match('/^[a-z][a-z0-9_.-]{0,119}$/', $query['filter_field']) === 1))
             && ($query['filter_value'] === null || (is_string($query['filter_value']) && strlen($query['filter_value']) <= 1000))
@@ -859,7 +867,7 @@ final readonly class DataviewListPreferences
             || ($sortDirection !== null && ! in_array($sortDirection, ['asc', 'desc'], true))) {
             throw new InvalidArgumentException('dataview_list_saved_view_sort_invalid');
         }
-        $dataviewId = $this->nullableId($query['dataview_id'] ?? null, '/^workbench\.[a-z][a-z0-9_.:-]{0,109}\.(?:table|cards|calendar|kanban|gantt|tree)$/');
+        $dataviewId = $this->nullableId($query['dataview_id'] ?? null, self::DATAVIEW_ID);
         if ($dataviewId !== null && ! str_starts_with($dataviewId, $structure->structureId.'.')) {
             throw new InvalidArgumentException('dataview_list_saved_view_dataview_invalid');
         }
@@ -911,8 +919,25 @@ final readonly class DataviewListPreferences
 
     private function structureId(mixed $value): string
     {
+        if (is_string($value) && $this->schemas?->declared($value) === true) {
+            return $value;
+        }
+
         return $this->nullableId($value, '/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/')
             ?? throw new InvalidArgumentException('dataview_list_identity_invalid');
+    }
+
+    /**
+     * The list's structure, read as the person may read it: a workbench storage within the scope, or a schema a
+     * package declares (its fields as the list shows them). Reading it enforces the access boundary.
+     */
+    private function structure(string $scope, string $structureId, string $actor): StorageWorkbenchStructure
+    {
+        if ($this->schemas !== null && $this->schemas->declared($structureId)) {
+            return $this->schemas->structure($scope, $structureId, $actor);
+        }
+
+        return $this->storage->readStructure($scope, $structureId, $actor);
     }
 
     private function nullableId(mixed $value, string $pattern): ?string

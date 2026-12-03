@@ -1,0 +1,270 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larena\Storage\Admin;
+
+use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Admin\Contracts\RecordFilterOptionsGateway;
+use Larena\Admin\Record\AdminRecordLayoutStore;
+use Larena\Admin\Runtime\PropertyViewPort;
+use Larena\Property\Contracts\PropertyReferenceLabelResolver;
+use Larena\Property\Runtime\PropertyDisplayProjector;
+use Larena\Storage\Contracts\StorageRecordVersion;
+use Larena\Storage\Exceptions\StorageConflict;
+use Larena\Storage\Exceptions\StorageRejected;
+use Throwable;
+
+/**
+ * The property view port (simai.property-view-port) of a record of a schema a package declares
+ * ({@see StorageSchemaScreens}): the record panel a workbench record has ({@see StoragePropertyViewPort}) over
+ * VersionedStorage. The panel reads the declared fields in their groups (record.load, group.load), saves at the read
+ * revision (record.save, group.save), creates under the declared owner ref prefix (record.create) and moves a record to
+ * the archive (record.delete). The declared related lists are groups of the card, each listed by the related schema's
+ * own data view port ({@see StorageSchemaDataviewPort}) with its pointing field filtered to this record.
+ *
+ * `record.make_primary {collection, record_id, revision}`: «Сделать основным» of a schema that declares a main record,
+ * in one transaction with the main one until now (VersionedStorage::switchPrimary, B2).
+ *
+ * Rights are Storage's: storage.record.read to read, .update to edit, .create to create, .delete to archive. The record
+ * history (`record.history`) is not answered here (D-3 of larena/admin).
+ */
+final class StorageSchemaPropertyViewPort extends PropertyViewPort
+{
+    /** Where a related list of the card asks for its records: the Storage section's data view port. */
+    public const LIST_PORT = '/admin/storage/port';
+
+    public function __construct(
+        private StorageSchemaRecords $records,
+        AdminRecordLayoutStore $layouts,
+        ?PropertyDisplayProjector $projector = null,
+        ?PropertyReferenceLabelResolver $labels = null,
+        ?RecordFilterOptionsGateway $options = null,
+        private string $listPort = self::LIST_PORT,
+    ) {
+        parent::__construct($layouts, $projector, $labels, $options);
+    }
+
+    /** @param array<string,mixed> $payload @return array<string,mixed> */
+    public function raise(string $actor, string $scope, string $intent, array $payload): array
+    {
+        return $intent === 'record.make_primary' ? $this->makePrimary($actor, $scope, $payload) : parent::raise($actor, $scope, $intent, $payload);
+    }
+
+    /**
+     * record.make_primary: the record becomes the main one of its group at the revision the person saw.
+     *
+     * @param array<string,mixed> $payload @return array<string,mixed>
+     */
+    private function makePrimary(string $actor, string $scope, array $payload): array
+    {
+        $collection = $payload['collection'] ?? null;
+        $recordId = $payload['record_id'] ?? null;
+        $revision = $payload['revision'] ?? null;
+        if (!is_string($collection) || preg_match($this->collectionPattern(), $collection) !== 1
+            || !is_string($recordId) || preg_match($this->recordPattern(), $recordId) !== 1 || !is_int($revision)) {
+            return ['answer' => 'refused', 'reason' => 'record_invalid'];
+        }
+        $version = $this->version($actor, $collection, $recordId);
+        if ($version === null) {
+            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+        }
+        if (StorageSchemaRecords::archived($version) || !$this->records->may($actor, 'storage.record.update')) {
+            return ['answer' => 'refused', 'reason' => 'action_denied'];
+        }
+        if ($version->ref->revision !== $revision) {
+            return ['answer' => 'conflict', 'reason' => 'revision_moved', 'current_revision' => $version->ref->revision];
+        }
+        $receipt = $this->receipt(fn () => $this->records->makePrimary($version, $actor));
+        if (($receipt['status'] ?? null) !== 'ok') {
+            return ($receipt['reason_code'] ?? null) === $this->conflictReason()
+                ? ['answer' => 'conflict', 'reason' => 'revision_moved']
+                : ['answer' => 'refused', 'reason' => (string) ($receipt['reason_code'] ?? 'action_rejected')];
+        }
+        $read = $this->readObject($actor, $scope, $collection, $recordId);
+
+        return ['answer' => 'applied'] + (isset($read[1]['revision']) ? ['revision' => $read[1]['revision']] : []);
+    }
+
+    protected function collectionPattern(): string
+    {
+        return StorageSchemaScreens::SCHEMA_ID;
+    }
+
+    /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
+    protected function readObject(string $actor, string $scope, string $collection, string $recordId): array
+    {
+        if (!$this->records->declared($collection)) {
+            return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
+        }
+        try {
+            $structure = $this->records->structure($scope, $collection, $actor);
+            $version = $this->records->read($collection, $recordId, $actor);
+        } catch (AccessMutationRejected) {
+            return ['answer' => 'refused', 'reason' => 'access_denied'];
+        } catch (Throwable) {
+            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+        }
+        if ($version === null) {
+            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+        }
+        $active = !StorageSchemaRecords::archived($version);
+
+        return [
+            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
+            ['record_id' => $version->ref->recordId, 'revision' => $version->ref->revision,
+                'values' => array_intersect_key($version->values, array_flip(array_column($structure->fields, 'key'))),
+                'editable' => $active && $this->records->may($actor, 'storage.record.update'),
+                'deletable' => $active && $this->records->may($actor, 'storage.record.delete')],
+        ];
+    }
+
+    /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
+    protected function readCollection(string $actor, string $scope, string $collection): array
+    {
+        if (!$this->records->declared($collection)) {
+            return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
+        }
+        try {
+            $structure = $this->records->structure($scope, $collection, $actor);
+        } catch (Throwable) {
+            return ['answer' => 'refused', 'reason' => 'access_denied'];
+        }
+
+        return [
+            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
+            ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->records->may($actor, 'storage.record.create')],
+        ];
+    }
+
+    /** @param array<string,mixed> $values @return array<string,mixed> */
+    protected function createObject(string $actor, string $scope, string $collection, array $values): array
+    {
+        $created = null;
+        $receipt = $this->receipt(function () use ($collection, $values, $actor, &$created): void {
+            $created = $this->records->create($collection, $values, $actor);
+        });
+
+        return $created === null ? $receipt : $receipt + ['redirect' => ['record_id' => $created->ref()->recordId]];
+    }
+
+    /** @param array<string,mixed> $values @return array<string,mixed> */
+    protected function writeObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision, array $values): array
+    {
+        $version = $this->version($actor, $collection, $recordId);
+        if ($version === null) {
+            return ['status' => 'rejected', 'reason_code' => 'record_unknown'];
+        }
+        if ((string) $version->ref->revision !== (string) $revision) {
+            return ['status' => 'rejected', 'reason_code' => $this->conflictReason()];
+        }
+
+        return $this->receipt(fn () => $this->records->update($version, $values, $actor));
+    }
+
+    /** Deleting moves the record to the archive, as transition('delete') does. */
+    protected function deleteObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision): array
+    {
+        $version = $this->version($actor, $collection, $recordId);
+        if ($version === null) {
+            return ['status' => 'rejected', 'reason_code' => 'record_unknown'];
+        }
+        if ((string) $version->ref->revision !== (string) $revision) {
+            return ['status' => 'rejected', 'reason_code' => $this->conflictReason()];
+        }
+
+        return $this->receipt(fn () => $this->records->archive($version, $actor));
+    }
+
+    protected function deleteQuestion(): string
+    {
+        return $this->word('archive_confirm', 'Move this record to the archive? It can be restored from there.');
+    }
+
+    protected function conflictReason(): string
+    {
+        return 'storage_record_revision_conflict';
+    }
+
+    protected function sealedField(array $field): bool
+    {
+        return StorageEncryptedFields::isEncrypted($field);
+    }
+
+    protected function sealedHint(array $field): string
+    {
+        return StorageEncryptedFields::word('record_hint', 'Encrypted. Type a new value to replace it; an empty field keeps the one stored.');
+    }
+
+    /**
+     * The declared related lists: the records of another declared schema whose field holds this record's id, each
+     * listed by that schema's data view port.
+     *
+     * @return list<array{key:string,label:string,structure_id:string,field:string,port:string}>
+     */
+    protected function relatedGroups(string $actor, string $scope, string $collection, string $recordId): array
+    {
+        $groups = [];
+        foreach ($this->records->declared($collection) ? $this->records->screen($collection)['related'] : [] as $related) {
+            if (!$this->records->declared($related['schema_id'])) {
+                continue;
+            }
+            $label = is_string($related['label'] ?? null) ? $related['label'] : (string) $this->records->screen($related['schema_id'])['label'];
+            $groups[] = ['key' => 'related-'.substr(hash('sha256', $related['schema_id']."\0".$related['field']), 0, 12),
+                'label' => $this->records->words($label), 'structure_id' => $related['schema_id'], 'field' => $related['field'], 'port' => $this->listPort];
+        }
+
+        return $groups;
+    }
+
+    /** Where a record of a declared schema opens: the page the schema declares, with the record's card open. */
+    protected function relatedHref(string $collection, string $recordId): ?string
+    {
+        $page = $this->records->declared($collection) ? $this->records->screen($collection)['page'] : null;
+
+        return is_string($page) && preg_match('/^record-[0-9a-f]{32}$/', $recordId) === 1
+            ? $page.'?'.http_build_query(['record_id' => $recordId, 'record_mode' => 'view'], '', '&', PHP_QUERY_RFC3986).'#admin-record-view'
+            : null;
+    }
+
+    /** «Show all» of a related group: the related schema's page, its pointing field filtered to the record. */
+    protected function relatedListHref(string $collection, string $field, string $recordId): ?string
+    {
+        $page = $this->records->declared($collection) ? $this->records->screen($collection)['page'] : null;
+
+        return is_string($page) && preg_match('/^record-[0-9a-f]{32}$/', $recordId) === 1
+            ? $page.'?'.http_build_query(['filters' => self::relatedListFilters($field, $recordId)], '', '&', PHP_QUERY_RFC3986)
+            : null;
+    }
+
+    private function version(string $actor, string $collection, string $recordId): ?StorageRecordVersion
+    {
+        try {
+            return $this->records->read($collection, $recordId, $actor);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Runs one write; answers the receipt the panel reads {status: ok|rejected|unavailable, reason_code?}.
+     *
+     * @return array<string,mixed>
+     */
+    private function receipt(callable $write): array
+    {
+        try {
+            $write();
+
+            return ['status' => 'ok'];
+        } catch (StorageConflict $conflict) {
+            return ['status' => 'rejected', 'reason_code' => $conflict->reasonCode];
+        } catch (StorageRejected $rejected) {
+            return ['status' => 'rejected', 'reason_code' => $rejected->reasonCode];
+        } catch (AccessMutationRejected) {
+            return ['status' => 'rejected', 'reason_code' => 'access_denied'];
+        } catch (\InvalidArgumentException $invalid) {
+            return ['status' => 'rejected', 'reason_code' => preg_match('/^[a-z][a-z0-9_]{0,80}$/', $invalid->getMessage()) === 1 ? $invalid->getMessage() : 'values_invalid'];
+        }
+    }
+}

@@ -89,6 +89,26 @@ final class StorageSectionBindings
                 $app->make(StoragePropertyViewFileStore::class),
                 self::publicationActions($app),
             ));
+        // The schemas packages declare for the admin's lists and record cards (D-1 of larena-server-registration#22): one
+        // registry a package's provider fills after resolving it, the records through VersionedStorage, and the record
+        // panel over them. Their lists answer on the section's own data view port, by the schema id.
+        $app->singletonIf(StorageSchemaScreens::class);
+        $app->scopedIf(StorageSchemaRecords::class, static fn (Application $app): StorageSchemaRecords => new StorageSchemaRecords(
+            $app->make(StorageSchemaScreens::class),
+            $app->make(\Larena\Storage\Contracts\VersionedStorage::class),
+            $app->make(\Larena\Storage\Contracts\StorageRecordSearch::class),
+            $app->make(ActorOperationAuthorizer::class),
+            $app->bound('translator') ? $app->make(\Illuminate\Contracts\Translation\Translator::class) : null,
+        ));
+        $app->scopedIf(StorageSchemaPropertyViewPort::class, static fn (Application $app): StorageSchemaPropertyViewPort
+            => new StorageSchemaPropertyViewPort(
+                $app->make(StorageSchemaRecords::class),
+                $app->make(\Larena\Admin\Record\AdminRecordLayoutStore::class),
+                $app->make(\Larena\Property\Runtime\PropertyDisplayProjector::class),
+                $app->make(StorageReferenceLabelResolver::class),
+                $app->make(\Larena\Admin\Contracts\RecordFilterOptionsGateway::class),
+                '/'.trim((string) $app->make(ConfigRepository::class)->get('larena-admin.storage_section.uri', 'admin/storage'), '/').'/port',
+            ));
         // «Показать» of an encrypted field: Storage's own reveal (it checks storage.workbench.record.decrypt and audits
         // each reveal), within the person's scope.
         $app->scopedIf(StorageEncryptedFieldReveal::class, static fn (Application $app): StorageEncryptedFieldReveal
