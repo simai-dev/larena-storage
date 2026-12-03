@@ -33,6 +33,14 @@ interface VersionedStorage
     ): StorageWriteResult;
 
     /**
+     * Writes the record's next version when its current revision is still $expected (StorageConflict
+     * storage_record_revision_conflict otherwise). The Audit event `storage.record.updated` is written in the same
+     * transaction: when Audit refuses it, nothing of the write stays (StoragePersistenceFailed).
+     *
+     * $reason is why the change is made, as a person gave it: 1–500 characters after trimming, no control characters
+     * but a line break (StorageRejected storage_record_reason_invalid otherwise, before anything is written). It goes
+     * into the Audit event's payload as `reason`; null leaves the payload as it was.
+     *
      * @param array<string, mixed> $values
      */
     public function compareAndSwap(
@@ -42,9 +50,14 @@ interface VersionedStorage
         array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult;
 
     /**
+     * Archives (`delete`) or restores (`restore`) the record as its next version, as compareAndSwap() does: the
+     * expected revision is checked, the Audit event (`storage.record.deleted` / `.restored`) is written in the same
+     * transaction and carries $reason, read as compareAndSwap() reads it.
+     *
      * @param array<string, mixed> $values
      */
     public function transition(
@@ -55,6 +68,7 @@ interface VersionedStorage
         string $operation,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult;
 
     /**

@@ -130,6 +130,8 @@ Container::setInstance($container);
 (new ReflectionMethod(Facade::class, 'setFacadeApplication'))->invoke(null, $container);
 $container->instance('db', $capsule->getDatabaseManager());
 $container->instance('db.schema', $connection->getSchemaBuilder());
+// Filesystem's migrations write to the log (2026_12_02_000001 counts the public files); here it goes nowhere.
+$container->instance('log', new \Psr\Log\NullLogger());
 $routes = new RouteCollection();
 $routes->add((new Route(['GET'], '/media/{file}/{name}', []))->name('larena.filesystem.public'));
 $routes->refreshNameLookups();
