@@ -900,5 +900,7 @@ return [
     // The lists of schemas packages declare (StorageSchemaScreens).
     'schema_screens' => [
         'make_primary' => 'Сделать основным',
+        // The admin search's group of their records (D-5).
+        'search_group' => 'Записи разделов',
     ],
 ];
