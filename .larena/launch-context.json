@@ -462,7 +462,9 @@
     "tests/Unit/SpacePublishedReadVisibilityTest.php",
     "src/SitePage/SpaceRecordArea.php",
     "tests/Integration/SpaceRecordAreaTest.php",
-    "tests/Integration/SpaceAuthorPagesTest.php"
+    "tests/Integration/SpaceAuthorPagesTest.php",
+    "tests/Support/versioned-storage-fixture.php",
+    "tests/Integration/VersionedStorageChangeReasonTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

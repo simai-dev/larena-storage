@@ -50,6 +50,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
     // One purge runs in a single transaction; it matches the workbench scan limit.
     private const PURGE_LIMIT = 5000;
     private const PURGE_CHUNK = 500;
+    /** The longest reason of a change, in characters. */
+    public const CHANGE_REASON_MAX = 500;
 
     private SchemaDefinitionNormalizer $normalizer;
     private StorageSecurityEventSink $securityEvents;
@@ -210,10 +212,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
         #[\SensitiveParameter] array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         return $this->metrics->timeWrite(
             'update',
-            fn (): StorageWriteResult => $this->compareAndSwapVersion($ownerRef, $expected, $schema, $values, $actor, $correlationId),
+            fn (): StorageWriteResult => $this->compareAndSwapVersion($ownerRef, $expected, $schema, $values, $actor, $correlationId, $reason),
         );
     }
 
@@ -225,10 +228,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
         string $operation,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         return $this->metrics->timeWrite(
             $operation === 'delete' ? 'archive' : $operation,
-            fn (): StorageWriteResult => $this->transitionVersion($ownerRef, $expected, $schema, $values, $operation, $actor, $correlationId),
+            fn (): StorageWriteResult => $this->transitionVersion($ownerRef, $expected, $schema, $values, $operation, $actor, $correlationId, $reason),
         );
     }
 
@@ -464,9 +468,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
         #[\SensitiveParameter] array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
+        $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
@@ -478,6 +484,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             actor: $actor,
             correlationId: $this->correlationId($correlationId, 'storage-record'),
             operation: 'update',
+            reason: $reason,
         );
     }
 
@@ -489,12 +496,14 @@ final readonly class VersionedStorage implements VersionedStorageContract
         string $operation,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         if (!in_array($operation, ['delete', 'restore'], true)) {
             throw new InvalidArgumentException('storage_record_transition_invalid');
         }
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
+        $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
@@ -509,6 +518,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             actor: $actor,
             correlationId: $this->correlationId($correlationId, 'storage-record'),
             operation: $operation,
+            reason: $reason,
         );
     }
 
@@ -1074,6 +1084,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         string $actor,
         string $correlationId,
         string $operation,
+        ?string $reason = null,
     ): StorageWriteResult {
         try {
             return $this->database->transaction(function () use (
@@ -1084,6 +1095,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $actor,
                 $correlationId,
                 $operation,
+                $reason,
             ): StorageWriteResult {
                 // Shared, as in create: only the record's own head is taken for update.
                 $schemaHead = $this->database->table('larena_storage_schemas')
@@ -1192,7 +1204,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     'delete' => 'deleted',
                     'restore' => 'restored',
                     default => 'updated',
-                }, $record, $actor, $correlationId);
+                }, $record, $actor, $correlationId, $reason);
 
                 return new StorageWriteResult($record);
             });
@@ -1483,16 +1495,40 @@ final readonly class VersionedStorage implements VersionedStorageContract
         ));
     }
 
-    private function emitRecord(string $eventType, StorageRecordVersion $record, string $actor, string $correlationId): void
+    private function emitRecord(string $eventType, StorageRecordVersion $record, string $actor, string $correlationId, ?string $reason = null): void
     {
-        $this->emit($eventType, $actor, 'storage-record:' . $record->ref->recordId, $correlationId, [
+        $payload = [
             'schema_id' => $record->ref->schemaId,
             'schema_version' => $record->schema->version,
             'record_id' => $record->ref->recordId,
             'record_revision' => $record->ref->revision,
             'operation' => $record->operation,
             'field_count' => count($record->values),
-        ]);
+        ];
+        if ($reason !== null) {
+            $payload['reason'] = $reason;
+        }
+        $this->emit($eventType, $actor, 'storage-record:' . $record->ref->recordId, $correlationId, $payload);
+    }
+
+    /**
+     * Why a change is made, as a person gave it: trimmed, 1–500 characters, no control character but a line break.
+     * Null stays null (no reason given).
+     */
+    private function changeReason(?string $reason): ?string
+    {
+        if ($reason === null) {
+            return null;
+        }
+        $reason = trim(str_replace("\r\n", "\n", $reason));
+        if ($reason === ''
+            || preg_match('//u', $reason) !== 1
+            || mb_strlen($reason, 'UTF-8') > self::CHANGE_REASON_MAX
+            || preg_match('/[^\P{Cc}\n]/u', $reason) === 1) {
+            throw new StorageRejected('storage_record_reason_invalid');
+        }
+
+        return $reason;
     }
 
     /**
