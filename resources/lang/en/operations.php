@@ -50,6 +50,7 @@ return [
     'record_create' => 'Create content records',
     'record_read' => 'Read content records',
     'record_list' => 'List content records',
+    'record_history_read' => 'Read the history of content records',
     'record_update' => 'Update content records',
     'record_delete' => 'Delete content records',
     'record_restore' => 'Restore content records',

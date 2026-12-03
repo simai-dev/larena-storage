@@ -1161,6 +1161,9 @@ final class StorageServiceProvider extends ServiceProvider
             ['storage.record.delete', 'record_delete', 'delete', 'critical'],
             ['storage.record.restore', 'record_restore', 'restore', 'critical'],
             ['storage.record.purge', 'record_purge', 'delete', 'critical'],
+            // A record's saved versions, by a right of their own: a role may read the history without changing it
+            // (VersionedStorage::readRecordHistory()).
+            ['storage.record.history.read', 'record_history_read', 'read', 'high'],
             ['storage.workbench.structure.create', 'workbench_structure_create', 'create', 'critical'],
             ['storage.workbench.structure.read', 'workbench_structure_read', 'read', 'high'],
             ['storage.workbench.structure.list', 'workbench_structure_list', 'read', 'high'],

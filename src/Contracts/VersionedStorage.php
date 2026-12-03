@@ -8,6 +8,9 @@ use Illuminate\Database\ConnectionInterface;
 
 interface VersionedStorage
 {
+    /** The Access operation the history of a record is read by (readRecordHistory()). */
+    public const HISTORY_READ_OPERATION = 'storage.record.history.read';
+
     /** The most saved versions of a record a «keep» setting may ask for. */
     public const HISTORY_KEEP_LIMIT = 1000;
 
@@ -186,6 +189,22 @@ interface VersionedStorage
         StorageRecordListQuery $query,
         string $actor,
     ): StorageRecordListPage;
+
+    /**
+     * The saved versions of one record, newest first, a page at a time (B4 of larena-server-registration#22: the
+     * history of a client). Needs `storage.record.history.read` only: reading the history asks neither the right to
+     * change the record nor `storage.record.read`, so a role may be given the history without changes.
+     * $before is the revision the page starts below (null: from the current one), $limit 1–100; the page's `before`
+     * continues it. Values are as stored: an encrypted field stays its envelope. Each version's hash is checked.
+     * Refused with storage_record_history_invalid (a bad id, limit or before) or storage_record_unknown.
+     */
+    public function readRecordHistory(
+        string $schemaId,
+        string $recordId,
+        string $actor,
+        ?int $before = null,
+        int $limit = 20,
+    ): StorageRecordHistoryPage;
 
     /**
      * A locking projection is effective only inside an ambient database transaction.
