@@ -42,6 +42,12 @@ final readonly class StorageSchemaRecords
         return $this->screens->declared($schemaId);
     }
 
+    /** @return list<string> the declared schema ids */
+    public function schemaIds(): array
+    {
+        return $this->screens->schemaIds();
+    }
+
     /** @return array<string, mixed> the declaration; StorageRejected storage_schema_screen_unknown for another id */
     public function screen(string $schemaId): array
     {

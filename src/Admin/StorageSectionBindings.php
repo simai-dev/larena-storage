@@ -258,6 +258,8 @@ final class StorageSectionBindings
         if ($app->bound(AdminSearchRegistry::class)) {
             $search = $app->make(AdminSearchRegistry::class);
             $search->add(StorageRecordsSearchSource::class, before: CmsRecordsSearchSource::class);
+            // The records of the schemas packages declare (D-5), after the storages' records.
+            $search->add(\Larena\Storage\Admin\Search\StorageSchemaRecordsSearchSource::class, before: CmsRecordsSearchSource::class);
             $search->add(StoragesSearchSource::class, before: UsersSearchSource::class);
         }
         $app->make(ViewFactory::class)->composer('larena-storage::admin._state', StorageStateViewComposer::class);
