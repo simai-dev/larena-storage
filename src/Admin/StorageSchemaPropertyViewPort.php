@@ -26,6 +26,9 @@ use Throwable;
  * `record.make_primary {collection, record_id, revision}`: «Сделать основным» of a schema that declares a main record,
  * in one transaction with the main one until now (VersionedStorage::switchPrimary, B2).
  *
+ * A `reason` in the payload of a save, an archive or `record.make_primary` (D-4) goes to the change's Audit event;
+ * Storage refuses one that does not fit (storage_record_reason_invalid) before anything is written.
+ *
  * Rights are Storage's: storage.record.read to read, .update to edit, .create to create, .delete to archive. The record
  * history (`record.history`) is not answered here (D-3 of larena/admin).
  */
@@ -45,9 +48,18 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         parent::__construct($layouts, $projector, $labels, $options);
     }
 
+    /** The reason of the intent being answered (D-4): a save, an archive, «Сделать основным»; null for none. */
+    private ?string $reason = null;
+
     /** @param array<string,mixed> $payload @return array<string,mixed> */
     public function raise(string $actor, string $scope, string $intent, array $payload): array
     {
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
+        $this->reason = $reason;
+
         return $intent === 'record.make_primary' ? $this->makePrimary($actor, $scope, $payload) : parent::raise($actor, $scope, $intent, $payload);
     }
 
@@ -75,7 +87,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         if ($version->ref->revision !== $revision) {
             return ['answer' => 'conflict', 'reason' => 'revision_moved', 'current_revision' => $version->ref->revision];
         }
-        $receipt = $this->receipt(fn () => $this->records->makePrimary($version, $actor));
+        $receipt = $this->receipt(fn () => $this->records->makePrimary($version, $actor, $this->reason));
         if (($receipt['status'] ?? null) !== 'ok') {
             return ($receipt['reason_code'] ?? null) === $this->conflictReason()
                 ? ['answer' => 'conflict', 'reason' => 'revision_moved']
@@ -159,7 +171,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             return ['status' => 'rejected', 'reason_code' => $this->conflictReason()];
         }
 
-        return $this->receipt(fn () => $this->records->update($version, $values, $actor));
+        return $this->receipt(fn () => $this->records->update($version, $values, $actor, $this->reason));
     }
 
     /** Deleting moves the record to the archive, as transition('delete') does. */
@@ -173,7 +185,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             return ['status' => 'rejected', 'reason_code' => $this->conflictReason()];
         }
 
-        return $this->receipt(fn () => $this->records->archive($version, $actor));
+        return $this->receipt(fn () => $this->records->archive($version, $actor, $this->reason));
     }
 
     protected function deleteQuestion(): string

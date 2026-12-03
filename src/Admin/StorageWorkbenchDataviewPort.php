@@ -465,6 +465,10 @@ final readonly class StorageWorkbenchDataviewPort
         if ($total > 1000) {
             return ['answer' => 'refused', 'reason' => 'bulk_too_many'];
         }
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
         if ($total === 0) {
             return ['answer' => 'applied', 'count' => 0];
         }
@@ -498,7 +502,7 @@ final readonly class StorageWorkbenchDataviewPort
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.bulk_archive_matching', [
             'structure_id' => $structureId, 'confirmed' => '1', 'expected_count' => $total,
             'filters' => $filters, 'search' => trim($search) === '' ? null : trim($search),
-        ]);
+        ] + ($reason !== null ? ['reason' => $reason] : []));
 
         return match ($receipt['status'] ?? null) {
             'ok' => ['answer' => 'applied', 'count' => $total],
@@ -522,6 +526,10 @@ final readonly class StorageWorkbenchDataviewPort
             || !is_array($ids) || !array_is_list($ids) || $ids === [] || count($ids) > 100
             || !is_array($revisions) || array_is_list($revisions) || count($revisions) !== count($ids)) {
             return ['answer' => 'refused', 'reason' => 'selection_invalid'];
+        }
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
         }
         $expected = [];
         foreach ($ids as $id) {
@@ -558,7 +566,7 @@ final readonly class StorageWorkbenchDataviewPort
         }
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.bulk_archive', [
             'structure_id' => $structureId, 'confirmed' => '1', 'expected_revisions' => $expected,
-        ]);
+        ] + ($reason !== null ? ['reason' => $reason] : []));
         return match ($receipt['status'] ?? null) {
             'ok' => ['answer' => 'applied', 'count' => count($ids)],
             'denied' => ['answer' => 'refused', 'reason' => 'bulk_archive_denied'],
@@ -608,9 +616,13 @@ final readonly class StorageWorkbenchDataviewPort
         if ($action === 'edit') {
             return ['answer' => 'applied', 'record' => ['id' => $record->recordId, 'revision' => $record->revision]];
         }
+        $reason = DataviewListIntents::changeReason($payload);
+        if ($reason === false) {
+            return ['answer' => 'refused', 'reason' => 'reason_invalid'];
+        }
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.archive', [
             'structure_id' => $structureId, 'record_id' => $id, 'expected_revision' => $revision, 'confirmed' => '1',
-        ]);
+        ] + ($reason !== null ? ['reason' => $reason] : []));
 
         return match ($receipt['status'] ?? null) {
             // The answer carries the row as it now is: none, once archived out of the list (port 1.8.0).

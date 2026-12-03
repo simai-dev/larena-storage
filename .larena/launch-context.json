@@ -478,7 +478,9 @@
     "src/Admin/StorageSchemaRecords.php",
     "src/Admin/StorageSchemaDataviewPort.php",
     "src/Admin/StorageSchemaPropertyViewPort.php",
-    "tests/Admin/StorageSchemaScreensTest.php"
+    "tests/Admin/StorageSchemaScreensTest.php",
+    "src/Contracts/StorageWorkbenchChangeReason.php",
+    "tests/Admin/StorageChangeReasonTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

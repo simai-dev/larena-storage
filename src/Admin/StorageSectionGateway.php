@@ -28,6 +28,7 @@ use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageConflict;
+use Larena\Storage\Contracts\StorageWorkbenchChangeReason;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Presets\StoragePresets;
@@ -440,6 +441,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 in_array($exception->reasonCode, [StorageWorkbenchHistoryKeepPlan::PLAN_REQUIRED, StorageWorkbenchHistoryKeepPlan::PLAN_STALE], true) => $exception->reasonCode,
                 // A site page's or record's address refused: the panel says why in its own words.
                 str_starts_with($exception->reasonCode, 'site_page_'), str_starts_with($exception->reasonCode, 'site_record_') => $exception->reasonCode,
+                // A reason of an archive or a restore that does not fit (D-4): the page asks for another one.
+                in_array($exception->reasonCode, ['storage_record_reason_invalid', 'storage_record_reason_unavailable'], true) => $exception->reasonCode,
                 default => 'storage_workbench_action_rejected',
             }, $requestedScope);
         } catch (InvalidArgumentException|JsonException $exception) {
@@ -779,13 +782,12 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     {
         $this->assertConfirmed($payload);
         $structureId = $this->structureId($payload);
-        $record = $this->workbench->archiveRecord(
-            $scopeRef,
-            $structureId,
-            $this->recordId($payload['record_id'] ?? null),
-            $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX),
-            $actor,
-        );
+        $recordId = $this->recordId($payload['record_id'] ?? null);
+        $revision = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
+        $reason = $this->changeReason($payload);
+        $record = $this->workbench instanceof StorageWorkbenchChangeReason
+            ? $this->workbench->archiveRecord($scopeRef, $structureId, $recordId, $revision, $actor, null, $reason)
+            : $this->workbench->archiveRecord($scopeRef, $structureId, $recordId, $revision, $actor);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
     }
@@ -796,7 +798,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $this->assertConfirmed($payload);
         $normalized = $this->expectedRevisions($payload);
         $structureId = $this->structureId($payload);
-        $this->workbench->bulkArchive($scopeRef, $structureId, $normalized, $actor);
+        $this->bulkArchiveWith($scopeRef, $structureId, $normalized, $actor, $this->changeReason($payload));
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId];
     }
@@ -842,22 +844,54 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             throw new StorageConflict('storage_workbench_bulk_count_changed');
         }
         ksort($revisions, SORT_STRING);
-        $this->workbench->bulkArchive($scopeRef, $structureId, $revisions, $actor);
+        $this->bulkArchiveWith($scopeRef, $structureId, $revisions, $actor, $this->changeReason($payload));
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId];
+    }
+
+    /**
+     * Why the person archives or restores (D-4): the payload's `reason`, a string; none, or an empty one, is no reason.
+     * Storage checks it (StorageRejected storage_record_reason_invalid, before anything is written).
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function changeReason(array $payload): ?string
+    {
+        $reason = $payload['reason'] ?? null;
+        if ($reason !== null && !is_string($reason)) {
+            throw new StorageRejected('storage_record_reason_invalid');
+        }
+        if ($reason === null || trim($reason) === '') {
+            return null;
+        }
+        if (!$this->workbench instanceof StorageWorkbenchChangeReason) {
+            throw new StorageRejected('storage_record_reason_unavailable');
+        }
+
+        return $reason;
+    }
+
+    /** @param array<array-key, mixed> $revisions */
+    private function bulkArchiveWith(string $scopeRef, string $structureId, array $revisions, string $actor, ?string $reason): void
+    {
+        if ($this->workbench instanceof StorageWorkbenchChangeReason) {
+            $this->workbench->bulkArchive($scopeRef, $structureId, $revisions, $actor, null, $reason);
+
+            return;
+        }
+        $this->workbench->bulkArchive($scopeRef, $structureId, $revisions, $actor);
     }
 
     /** @param array<string, mixed> $payload @return array<string, string> */
     private function restoreRecord(string $actor, string $scopeRef, array $payload): array
     {
         $structureId = $this->structureId($payload);
-        $record = $this->workbench->restoreRecord(
-            $scopeRef,
-            $structureId,
-            $this->recordId($payload['record_id'] ?? null),
-            $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX),
-            $actor,
-        );
+        $recordId = $this->recordId($payload['record_id'] ?? null);
+        $revision = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
+        $reason = $this->changeReason($payload);
+        $record = $this->workbench instanceof StorageWorkbenchChangeReason
+            ? $this->workbench->restoreRecord($scopeRef, $structureId, $recordId, $revision, $actor, null, $reason)
+            : $this->workbench->restoreRecord($scopeRef, $structureId, $recordId, $revision, $actor);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
     }

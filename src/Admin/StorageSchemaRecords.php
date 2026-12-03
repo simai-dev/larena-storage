@@ -220,6 +220,21 @@ final readonly class StorageSchemaRecords
     }
 
     /**
+     * Moves the records to the archive at their read revisions in one transaction: one refused leaves every one as it
+     * was. Needs storage.record.delete.
+     *
+     * @param list<StorageRecordVersion> $versions
+     */
+    public function archiveAll(array $versions, string $actor, ?string $reason = null): void
+    {
+        $this->storage->connection()->transaction(function () use ($versions, $actor, $reason): void {
+            foreach ($versions as $version) {
+                $this->archive($version, $actor, $reason);
+            }
+        });
+    }
+
+    /**
      * «Сделать основным»: the record becomes the main one of its group (the declared `primary` field and group), in one
      * transaction with the main one until now (VersionedStorage::switchPrimary). Refused with
      * storage_schema_screen_primary_unavailable when the schema declares no main record, storage_record_primary_invalid

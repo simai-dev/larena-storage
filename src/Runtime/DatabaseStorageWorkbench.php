@@ -88,7 +88,7 @@ use Larena\Storage\View\StorageViewSync;
 use stdClass;
 use Throwable;
 
-final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar
+final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar
 {
     private const STRUCTURE_RESOURCE = 'storage.workbench.structure';
     private const RECORD_RESOURCE = 'storage.workbench.record';
@@ -2220,6 +2220,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         int $expectedRevision,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWorkbenchRecord {
         $this->assertRecordId($recordId);
         if ($expectedRevision < 1) {
@@ -2235,6 +2236,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $expectedRevision,
             $actor,
             $correlationId,
+            $reason,
         ): StorageWorkbenchRecord {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
@@ -2256,6 +2258,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 'delete',
                 $actor,
                 $correlationId,
+                $reason,
             )->version;
             $this->carryTranslations($structure, $recordId, $expectedRevision, $version->ref->revision, $actor, $correlationId);
             $this->keepHistory($structure, [$recordId], $actor, $correlationId);
@@ -2271,6 +2274,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         int $expectedRevision,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWorkbenchRecord {
         $this->assertRecordId($recordId);
         if ($expectedRevision < 1) {
@@ -2286,6 +2290,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $expectedRevision,
             $actor,
             $correlationId,
+            $reason,
         ): StorageWorkbenchRecord {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
@@ -2306,6 +2311,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 'restore',
                 $actor,
                 $correlationId,
+                $reason,
             )->version;
             $this->carryTranslations($structure, $recordId, $expectedRevision, $version->ref->revision, $actor, $correlationId);
             $this->keepHistory($structure, [$recordId], $actor, $correlationId);
@@ -2320,6 +2326,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         array $expectedRevisions,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): array {
         $this->assertStructureId($structureId);
         if ($expectedRevisions === [] || array_is_list($expectedRevisions) || count($expectedRevisions) > self::MAX_BULK) {
@@ -2340,6 +2347,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $expectedRevisions,
             $actor,
             $correlationId,
+            $reason,
         ): array {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
             $preflight = [];
@@ -2368,6 +2376,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                     'delete',
                     $actor,
                     $correlationId,
+                    $reason,
                 )->version;
                 $this->carryTranslations($structure, $recordId, $record->revision, $version->ref->revision, $actor, $correlationId);
                 $archived[] = $this->workbenchRecord($structure, $version);
