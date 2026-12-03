@@ -897,4 +897,8 @@ return [
         ],
         'demo_data' => 'Установить демо-данные: каталог решений со всеми типами полей и его разделы. Их можно удалить, как любое хранилище.',
     ],
+    // The lists of schemas packages declare (StorageSchemaScreens).
+    'schema_screens' => [
+        'make_primary' => 'Сделать основным',
+    ],
 ];

@@ -897,4 +897,8 @@ return [
         ],
         'demo_data' => 'Install demo data: a catalog of solutions with every field type, and its sections. They are deleted like any storage.',
     ],
+    // The lists of schemas packages declare (StorageSchemaScreens).
+    'schema_screens' => [
+        'make_primary' => 'Make main',
+    ],
 ];

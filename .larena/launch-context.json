@@ -472,7 +472,13 @@
     "src/Contracts/StorageRecordSearchQuery.php",
     "src/Contracts/StorageRecordSearchPage.php",
     "src/Runtime/DatabaseStorageRecordSearch.php",
-    "tests/Integration/StorageRecordSearchTest.php"
+    "tests/Integration/StorageRecordSearchTest.php",
+    "src/Admin/DataviewListIntents.php",
+    "src/Admin/StorageSchemaScreens.php",
+    "src/Admin/StorageSchemaRecords.php",
+    "src/Admin/StorageSchemaDataviewPort.php",
+    "src/Admin/StorageSchemaPropertyViewPort.php",
+    "tests/Admin/StorageSchemaScreensTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

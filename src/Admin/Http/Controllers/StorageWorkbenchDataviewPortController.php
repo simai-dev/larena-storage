@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Larena\Storage\Admin\Http\Controllers;
 
 use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Container\Container;
+use Larena\Storage\Admin\StorageSchemaDataviewPort;
+use Larena\Storage\Admin\StorageSchemaScreens;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,7 +23,8 @@ final readonly class StorageWorkbenchDataviewPortController
         'preferences.save',
     ];
 
-    public function __construct(private StorageWorkbenchDataviewPort $port, private Config $config) {}
+    public function __construct(private StorageWorkbenchDataviewPort $port, private Config $config,
+        private ?Container $app = null) {}
 
     public function __invoke(Request $request): JsonResponse
     {
@@ -35,13 +39,18 @@ final readonly class StorageWorkbenchDataviewPortController
         $payload = $request->input('payload');
         if (!$request->isJson() || strlen($request->getContent()) > 1_048_576
             || !is_string($scope) || preg_match('/^scope:[a-z][a-z0-9_.:-]{0,184}$/D', $scope) !== 1
-            || !is_string($structureId) || preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/D', $structureId) !== 1
+            || !is_string($structureId) || (preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/D', $structureId) !== 1
+                && preg_match(StorageSchemaScreens::SCHEMA_ID, $structureId) !== 1)
             || !is_string($intent) || !in_array($intent, self::INTENTS, true)
             || !is_array($payload) || ($payload !== [] && array_is_list($payload))) {
             return $this->response(['answer' => 'refused', 'reason' => 'port_request_invalid'], 422);
         }
         try {
-            $answer = $this->port->raise($actor, $scope, $structureId, $intent, $payload);
+            // A schema a package declares has the same list over its own records (StorageSchemaScreens).
+            $answer = str_starts_with($structureId, 'workbench.')
+                ? $this->port->raise($actor, $scope, $structureId, $intent, $payload)
+                : $this->schemaPort()?->raise($actor, $scope, $structureId, $intent, $payload)
+                    ?? ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
             if (!in_array($answer['answer'] ?? null, ['applied', 'conflict', 'refused', 'unavailable'], true)) {
                 throw new \UnexpectedValueException('storage_workbench_port_answer_invalid');
             }
@@ -52,6 +61,14 @@ final readonly class StorageWorkbenchDataviewPortController
             'applied' => 200, 'conflict' => 409, 'refused' => 422, default => 503,
         };
         return $this->response($answer, $status);
+    }
+
+    /** The declared schemas' list, built only for one of them; null where none is declared. */
+    private function schemaPort(): ?StorageSchemaDataviewPort
+    {
+        $app = $this->app ?? Container::getInstance();
+
+        return $app->bound(StorageSchemaScreens::class) ? $app->make(StorageSchemaDataviewPort::class) : null;
     }
 
     /** @param array<string,mixed> $answer */

@@ -1,0 +1,272 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larena\Storage\Admin;
+
+use Illuminate\Contracts\Translation\Translator;
+use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Storage\Contracts\StorageRecordSearch;
+use Larena\Storage\Contracts\StorageRecordSearchPage;
+use Larena\Storage\Contracts\StorageRecordSearchQuery;
+use Larena\Storage\Contracts\StorageRecordVersion;
+use Larena\Storage\Contracts\StorageSchemaVersion;
+use Larena\Storage\Contracts\StorageSchemaVersionRef;
+use Larena\Storage\Contracts\StorageWorkbenchStructure;
+use Larena\Storage\Contracts\StorageWriteResult;
+use Larena\Storage\Contracts\VersionedStorage;
+use Larena\Storage\Encryption\StorageEncryptionPolicy;
+use Larena\Storage\Exceptions\StorageRejected;
+use stdClass;
+use Throwable;
+
+/**
+ * The records of a schema a package declares ({@see StorageSchemaScreens}) as the admin's list and card read and write
+ * them: through VersionedStorage and StorageRecordSearch, with Storage's own rights (storage.record.list, .read,
+ * .create, .update, .delete). The schema reads as a StorageWorkbenchStructure of its declared fields, so the lists'
+ * saved views and column settings ({@see DataviewListPreferences}) keep it as they keep a workbench storage.
+ */
+final readonly class StorageSchemaRecords
+{
+    public function __construct(
+        private StorageSchemaScreens $screens,
+        private VersionedStorage $storage,
+        private StorageRecordSearch $search,
+        private ActorOperationAuthorizer $authorizer,
+        private ?Translator $translator = null,
+    ) {
+    }
+
+    public function declared(string $schemaId): bool
+    {
+        return $this->screens->declared($schemaId);
+    }
+
+    /** @return array<string, mixed> the declaration; StorageRejected storage_schema_screen_unknown for another id */
+    public function screen(string $schemaId): array
+    {
+        return $this->screens->screen($schemaId) ?? throw new StorageRejected('storage_schema_screen_unknown');
+    }
+
+    /** Whether the person may run this Storage operation (storage.record.update, …). */
+    public function may(string $actor, string $operation): bool
+    {
+        try {
+            $this->authorizer->assertAllowed($actor, $operation);
+
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /** The schema's current version, read from its head. */
+    public function schema(string $schemaId): StorageSchemaVersion
+    {
+        $head = $this->storage->connection()->table('larena_storage_schemas')->where('schema_id', $schemaId)->first();
+        if (!$head instanceof stdClass) {
+            throw new StorageRejected('storage_schema_screen_schema_unknown');
+        }
+
+        return $this->storage->schemaVersion(new StorageSchemaVersionRef($schemaId, (int) $head->current_version));
+    }
+
+    /**
+     * The declared schema as a list's structure: its declared fields (every field when none are declared), each with
+     * its label in the person's words, in the declared order. Needs storage.record.list.
+     */
+    public function structure(string $scope, string $schemaId, string $actor): StorageWorkbenchStructure
+    {
+        $screen = $this->screen($schemaId);
+        $this->authorizer->assertAllowed($actor, 'storage.record.list');
+        $schema = $this->schema($schemaId);
+        $byKey = [];
+        foreach ($schema->fields as $field) {
+            $byKey[(string) $field['key']] = $field;
+        }
+        $labels = is_array($screen['fields']) ? $screen['fields'] : array_combine(array_keys($byKey), array_keys($byKey));
+        $fields = [];
+        $position = 0;
+        foreach ($labels as $key => $label) {
+            $field = $byKey[$key] ?? null;
+            if ($field === null) {
+                // A declared field the schema no longer has is left out, as a removed column is.
+                continue;
+            }
+            $position += 10;
+            $fields[] = [
+                'key' => (string) $key,
+                'label' => $this->words((string) $label),
+                'position' => $position,
+                'type' => $field['type'] ?? 'string',
+                'type_version' => $field['type_version'] ?? 1,
+                'required' => ($field['required'] ?? false) === true,
+                'visibility' => $field['visibility'] ?? 'admin',
+                'constraints' => is_array($field['constraints'] ?? null) ? $field['constraints'] : [],
+                'localized' => ($field['localized'] ?? false) === true,
+            ] + (StorageEncryptionPolicy::isEncrypted($field) ? ['encrypted' => true] : []);
+        }
+
+        return new StorageWorkbenchStructure($schemaId, $scope, $schema->ref->version, $schema->ref, $this->words((string) $screen['label']),
+            $fields, $schema->definitionHash, $schema->createdAt, 'create', $schema->createdBy);
+    }
+
+    /**
+     * The fields the search box looks in: the declared ones, else the shown string and text fields that are not
+     * encrypted (at most 8).
+     *
+     * @param list<array<string, mixed>> $fields the structure's fields
+     * @return list<string>
+     */
+    public function searchFields(string $schemaId, array $fields): array
+    {
+        $declared = $this->screen($schemaId)['search'];
+        if (is_array($declared)) {
+            return $declared;
+        }
+        $keys = [];
+        foreach ($fields as $field) {
+            if (in_array($field['type'] ?? null, ['string', 'text'], true) && ($field['encrypted'] ?? false) !== true) {
+                $keys[] = (string) $field['key'];
+            }
+        }
+
+        return array_slice($keys, 0, 8);
+    }
+
+    /**
+     * The fields a person sorts by: the declared ones, else every shown field a list sorts by, and the time of creation.
+     *
+     * @param list<array<string, mixed>> $fields
+     * @return list<string>
+     */
+    public function sortable(string $schemaId, array $fields): array
+    {
+        $declared = $this->screen($schemaId)['sort'];
+        if (is_array($declared)) {
+            return $declared;
+        }
+        $keys = [];
+        foreach ($fields as $field) {
+            if (\Larena\Admin\Runtime\RecordFilterFields::sortable($field)) {
+                $keys[] = (string) $field['key'];
+            }
+        }
+        $keys[] = '_created_at';
+
+        return $keys;
+    }
+
+    public function search(StorageRecordSearchQuery $query, string $actor): StorageRecordSearchPage
+    {
+        return $this->search->search($query, $actor);
+    }
+
+    /** The record's current version (archived too), as stored; null when the schema has no such record. Needs storage.record.read. */
+    public function read(string $schemaId, string $recordId, string $actor): ?StorageRecordVersion
+    {
+        $owner = $this->storage->connection()->table('larena_storage_records')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->value('owner_ref');
+        if (!is_string($owner)) {
+            return null;
+        }
+        $version = $this->storage->readAdminCurrentVersion($schemaId, $owner, $actor);
+
+        return $version !== null && $version->ref->recordId === $recordId ? $version : null;
+    }
+
+    /** Archived: its current version was written by transition('delete'). */
+    public static function archived(StorageRecordVersion $version): bool
+    {
+        return $version->operation === 'delete';
+    }
+
+    /**
+     * Creates a record under the declared owner ref prefix (StorageRejected storage_schema_screen_create_unavailable
+     * without one). Needs storage.record.create.
+     *
+     * @param array<string, mixed> $values
+     */
+    public function create(string $schemaId, array $values, string $actor): StorageWriteResult
+    {
+        $prefix = $this->screen($schemaId)['owner_prefix'];
+        if (!is_string($prefix)) {
+            throw new StorageRejected('storage_schema_screen_create_unavailable');
+        }
+
+        return $this->storage->create($prefix.bin2hex(random_bytes(16)), $this->schema($schemaId)->ref, $values, $actor);
+    }
+
+    /**
+     * Writes the record's next version at its read revision: the given values over the stored ones, so a field the
+     * screen does not show keeps its value. Needs storage.record.update.
+     *
+     * @param array<string, mixed> $values
+     */
+    public function update(StorageRecordVersion $version, array $values, string $actor, ?string $reason = null): StorageWriteResult
+    {
+        $schema = $this->schema($version->ref->schemaId);
+        $known = array_flip(array_map(static fn (array $field): string => (string) $field['key'], $schema->fields));
+
+        return $this->storage->compareAndSwap($version->ownerRef, $version->ref, $schema->ref,
+            array_intersect_key(array_replace($version->values, $values), $known), $actor, null, $reason);
+    }
+
+    /** Moves the record to the archive at its read revision. Needs storage.record.delete. */
+    public function archive(StorageRecordVersion $version, string $actor, ?string $reason = null): StorageWriteResult
+    {
+        return $this->storage->transition($version->ownerRef, $version->ref, $this->schema($version->ref->schemaId)->ref,
+            $version->values, 'delete', $actor, null, $reason);
+    }
+
+    /**
+     * «Сделать основным»: the record becomes the main one of its group (the declared `primary` field and group), in one
+     * transaction with the main one until now (VersionedStorage::switchPrimary). Refused with
+     * storage_schema_screen_primary_unavailable when the schema declares no main record, storage_record_primary_invalid
+     * when the record is the main one already. Needs storage.record.update.
+     *
+     * @return list<StorageWriteResult>
+     */
+    public function makePrimary(StorageRecordVersion $to, string $actor, ?string $reason = null): array
+    {
+        $schemaId = $to->ref->schemaId;
+        $primary = $this->screen($schemaId)['primary'];
+        if (!is_array($primary)) {
+            throw new StorageRejected('storage_schema_screen_primary_unavailable');
+        }
+        $flag = (string) $primary['field'];
+        $group = is_string($primary['group'] ?? null) ? $primary['group'] : null;
+        if (($to->values[$flag] ?? false) === true) {
+            throw new StorageRejected('storage_record_primary_invalid');
+        }
+        // The main record of the group now: read by the group's value; switchPrimary checks it again under its lock.
+        $from = null;
+        $filters = $group === null ? [] : [$group => ['operator' => 'eq', 'value' => (string) ($to->values[$group] ?? '')]];
+        for ($page = 1; $page <= 10 && $from === null; $page++) {
+            $found = $this->search->search(new StorageRecordSearchQuery($schemaId, filters: $filters, page: $page, perPage: 100), $actor);
+            foreach ($found->records as $record) {
+                if (($record->values[$flag] ?? false) === true) {
+                    $from = $record->ref;
+                    break;
+                }
+            }
+            if ($page >= $found->pages()) {
+                break;
+            }
+        }
+
+        return $this->storage->switchPrimary($this->schema($schemaId)->ref, $flag, $from, $to->ref, $actor, $group, null, $reason);
+    }
+
+    /** A lang key in the person's words; anything else as it is. */
+    public function words(string $label): string
+    {
+        if ($this->translator !== null && preg_match('/^[a-z0-9_-]+::[a-z0-9_.-]+$/', $label) === 1) {
+            $text = $this->translator->get($label);
+
+            return is_string($text) && $text !== $label ? $text : $label;
+        }
+
+        return $label;
+    }
+}
