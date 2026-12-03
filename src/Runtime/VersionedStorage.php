@@ -13,6 +13,7 @@ use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
 use Larena\Storage\Contracts\StoragePublicProjection;
+use Larena\Storage\Contracts\StorageRecordHistoryPage;
 use Larena\Storage\Contracts\StorageRecordListItem;
 use Larena\Storage\Contracts\StorageRecordListPage;
 use Larena\Storage\Contracts\StorageRecordListQuery;
@@ -1048,6 +1049,54 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw $exception;
         } catch (QueryException $exception) {
             throw StoragePersistenceFailed::from($exception);
+        } catch (Throwable $exception) {
+            throw StoragePersistenceFailed::from($exception);
+        }
+    }
+
+    public function readRecordHistory(
+        string $schemaId,
+        string $recordId,
+        string $actor,
+        ?int $before = null,
+        int $limit = 20,
+    ): StorageRecordHistoryPage {
+        return $this->metrics->timeRead(fn (): StorageRecordHistoryPage => $this->recordHistory($schemaId, $recordId, $actor, $before, $limit));
+    }
+
+    private function recordHistory(string $schemaId, string $recordId, string $actor, ?int $before, int $limit): StorageRecordHistoryPage
+    {
+        $this->assertSchemaId($schemaId);
+        $this->assertActor($actor);
+        if (preg_match('/\Arecord-[a-f0-9]{32}\z/D', $recordId) !== 1 || $limit < 1 || $limit > 100
+            || ($before !== null && $before < 2)) {
+            throw new StorageRejected('storage_record_history_invalid');
+        }
+        $this->authorizer->assertAllowed($actor, self::HISTORY_READ_OPERATION);
+
+        try {
+            if (!$this->database->table('larena_storage_records')->where('schema_id', $schemaId)->where('record_id', $recordId)->exists()) {
+                throw new StorageRejected('storage_record_unknown');
+            }
+            $query = $this->database->table('larena_storage_record_versions')
+                ->where('schema_id', $schemaId)
+                ->where('record_id', $recordId)
+                ->orderByDesc('revision')
+                ->limit($limit + 1);
+            if ($before !== null) {
+                $query->where('revision', '<', $before);
+            }
+            /** @var list<stdClass> $rows */
+            $rows = $query->get()->all();
+            $more = count($rows) > $limit;
+            $versions = array_map($this->hydrateRecordVersion(...), array_slice($rows, 0, $limit));
+
+            return new StorageRecordHistoryPage(
+                $versions,
+                $more && $versions !== [] ? $versions[count($versions) - 1]->ref->revision : null,
+            );
+        } catch (StorageRejected $exception) {
+            throw $exception;
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
         }
