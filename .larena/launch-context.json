@@ -464,7 +464,8 @@
     "tests/Integration/SpaceRecordAreaTest.php",
     "tests/Integration/SpaceAuthorPagesTest.php",
     "tests/Support/versioned-storage-fixture.php",
-    "tests/Integration/VersionedStorageChangeReasonTest.php"
+    "tests/Integration/VersionedStorageChangeReasonTest.php",
+    "tests/Integration/VersionedStorageSwitchPrimaryTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
