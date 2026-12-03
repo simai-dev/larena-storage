@@ -1,0 +1,32 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larena\Storage\Contracts;
+
+/** A search of a package schema's current records (StorageRecordSearch). */
+final readonly class StorageRecordSearchQuery
+{
+    /**
+     * The lists are checked by the search (they may come from a request as they are).
+     *
+     * @param array<array-key, mixed> $textFields the fields $text is looked for in
+     * @param array<array-key, mixed> $filters by field: {operator, value} or {operator, values}
+     * @param array<array-key, mixed> $sort list of {field, direction}
+     * @param array<array-key, mixed> $sortable the fields (and `_created_at`) the caller lets a person sort by
+     * @param array<array-key, mixed>|null $recordIds only these records, when given
+     */
+    public function __construct(
+        public string $schemaId,
+        public ?string $text = null,
+        public array $textFields = [],
+        public array $filters = [],
+        public array $sort = [],
+        public array $sortable = [],
+        public int $page = 1,
+        public int $perPage = 20,
+        public bool $includeArchived = false,
+        public ?array $recordIds = null,
+    ) {
+    }
+}

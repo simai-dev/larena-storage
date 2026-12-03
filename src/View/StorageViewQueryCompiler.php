@@ -24,6 +24,8 @@ use WeakMap;
  *   StorageViewQuery picks the form. The витрина answers a
  *   search only while its search text holds exactly the structure's searchable
  *   fields; while it is being refilled the query compiles to null;
+ * - any_contains (optional, StorageRecordSearch): a lowercased part of the text in any of the named string columns,
+ *   one OR of the contains LIKEs above;
  * - archived records are left out unless asked for. There is no scope condition:
  *   a витрина holds the records of one scope (its table is named from the scoped
  *   schema id), and the records read for a page are checked against the scope;
@@ -71,7 +73,7 @@ final class StorageViewQueryCompiler
 
     /**
      * @param array<string, array<string, mixed>> $fields The structure's fields by key.
-     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool} $query
+     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string}} $query
      */
     public function compile(Connection $connection, StorageViewRegistration $view, array $fields, array $query, ?int $slotId = null): ?StorageViewQuery
     {
@@ -83,7 +85,7 @@ final class StorageViewQueryCompiler
      * rows of that slot of a site table.
      *
      * @param array<string, array<string, mixed>> $fields The structure's fields by key.
-     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool} $query
+     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string}} $query
      */
     public function compileLayout(Connection $connection, string $table, StorageViewLayout $layout, array $fields, array $query, ?int $slotId = null): ?StorageViewQuery
     {
@@ -184,6 +186,37 @@ final class StorageViewQueryCompiler
                 default => static fn (Builder $where): Builder => $where->where($name, match ($operator) {
                     'gt' => '>', 'gte' => '>=', 'lt' => '<', default => '<=',
                 }, $converted[0]),
+            };
+        }
+
+        // A part of the text in any of the named string fields (StorageRecordSearch): one OR of the lowercased LIKEs.
+        $anyContains = $query['any_contains'] ?? null;
+        if ($anyContains !== null) {
+            $value = $anyContains['value'];
+            $likes = [];
+            foreach ($anyContains['fields'] as $key) {
+                $type = (string) ($fields[$key]['type'] ?? '');
+                $column = $columns[$key] ?? null;
+                if ($column === null || $column->kind !== $type || $column->multiValued()
+                    || !in_array($type, self::STRING_KINDS, true) || $value === '') {
+                    return null;
+                }
+                $wrapped = $connection->getQueryGrammar()->wrap($alias . '.' . $column->column);
+                $likes[] = $mysql
+                    ? 'LOWER(' . $wrapped . ') COLLATE utf8mb4_bin LIKE ? ESCAPE \'' . self::ESCAPE . '\''
+                    : self::SQLITE_LOWER . '(' . $wrapped . ') LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
+            }
+            if ($likes === []) {
+                return null;
+            }
+            $needsLower = true;
+            $pattern = '%' . self::escapeLike($value) . '%';
+            $conditions[] = static function (Builder $where) use ($likes, $pattern): void {
+                $where->where(static function (Builder $any) use ($likes, $pattern): void {
+                    foreach ($likes as $like) {
+                        $any->orWhereRaw($like, [$pattern]);
+                    }
+                });
             };
         }
 

@@ -104,6 +104,8 @@ use Larena\Core\Site\SiteMapStore;
 use Larena\Storage\SitePage\SiteLanguageScheme;
 use Larena\Storage\Contracts\StorageWorkbench as StorageWorkbenchContract;
 use Larena\Storage\Contracts\VersionedStorage as VersionedStorageContract;
+use Larena\Storage\Contracts\StorageRecordSearch as StorageRecordSearchContract;
+use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Contracts\StorageSchemaEvolutionOwnerContext;
 use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
@@ -614,6 +616,23 @@ final class StorageServiceProvider extends ServiceProvider
         });
         $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
+        // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
+        $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(
+            $app->make(DatabaseManager::class)->connection(),
+            $app->make(PropertyTypeRegistry::class),
+            $app->make(ActorOperationAuthorizer::class),
+            $app->make(VersionedStorageContract::class),
+            $app->make(StorageViewSync::class),
+            $app->bound(StorageViewCounter::class) ? $app->make(StorageViewCounter::class) : null,
+            // A large schema's витрина is built by the queue; the queue is resolved only then.
+            static function (string $schemaId) use ($app): void {
+                if ($app->bound(JobTypeRegistry::class) && $app->bound(DurableQueueDispatcher::class) && $app->bound(QueueClock::class)) {
+                    $app->make(StorageViewRebuildQueue::class)->enqueue($schemaId);
+                }
+            },
+            DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
+            $app->make(StorageMetrics::class),
+        ));
 
         $this->app->singleton(DatabaseStorageSchemaEvolution::class, static function (Application $app): DatabaseStorageSchemaEvolution {
             /** @var DatabaseManager $database */
