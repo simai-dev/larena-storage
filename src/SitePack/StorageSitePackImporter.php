@@ -374,7 +374,7 @@ final class StorageSitePackImporter
     {
         $recordId = $lookup['ids'][(string) $record['id']] ?? throw new StorageRejected('storage_sitepack_plan_stale');
         if (isset($lookup['skipped'][(string) $record['id']])) {
-            // Demo content: the site has this page already; it stays as the person has it.
+            // addMissing: the site has this page already; it stays as the person has it.
             if (!$this->database->table(self::RECORDS)->where('schema_id', $schema->schemaId)->where('record_id', $recordId)->exists()) {
                 throw new StorageRejected('storage_sitepack_plan_stale');
             }
@@ -803,7 +803,7 @@ final class StorageSitePackImporter
         });
     }
 
-    /** Demo content leaves out its translations into a language the site does not declare (the plan's warning). */
+    /** An addMissing import leaves out its translations into a language the site does not declare (the plan's warning). */
     private function leftOut(string $locale): bool
     {
         $declared = $this->plan->options['declared_locales'] ?? null;

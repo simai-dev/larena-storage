@@ -448,6 +448,7 @@
     "src/SitePack/StorageSitePackIdMap.php",
     "tests/Support/storage-scenario-demo-fixture.php",
     "tests/Integration/StorageScenarioDemoContentTest.php",
+    "tests/Integration/StorageSitePackAddMissingTest.php",
     "scripts/build-scenario-demo-packs.php",
     "src/Licensing/StorageDataWrites.php",
     "tests/Admin/StorageDataWritesTest.php",

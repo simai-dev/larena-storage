@@ -707,6 +707,36 @@ import_assert(preg_match('/<form method="post" action="\/r\/plan"[^>]*>(?:(?!<\/
 $controller->plan($request($admin, '/admin/storage/sitepack/import/'.$runRef.'/plan', 'POST', ['target_structure_id' => 'people']), $runRef);
 import_assert($flash()['error'] === 'Настройки загрузки указаны неверно: проверьте ID и название.', 'A wrong storage id is refused in plain words.');
 
+// «Добавить к страницам сайта»: offered for a pack of the site pages, reaches Storage, kept on the page; not for other storages.
+import_assert(!str_contains($html, 'name="add_missing"'), '«Добавить к страницам сайта» is offered for a storage that is not the site pages.');
+[$keptPlanned, $keptRun] = [$storage->planned, $storage->runs[$runRef]];
+$pagesPlan = array_replace($storage->runs[$runRef]->plan->toArray(), ['structure' => ['source_id' => 'workbench.site_pages', 'target_id' => 'workbench.site_pages',
+    'kept' => false, 'merge' => true, 'label' => 'Страницы сайта', 'history_keep' => null, 'fields' => 4],
+    'errors' => [['code' => 'storage_sitepack_site_pages_not_empty', 'count' => 1, 'subject' => null]], 'options' => ['publication' => 'draft', 'copy' => false]]);
+$pagesForm = str_replace("\u{00A0}", ' ', $drawRun(['ref' => $runRef, 'state' => 'ready', 'plan' => $pagesPlan, 'plan_digest' => 'x', 'can_apply' => true],
+    ['run_path' => '/r', 'storage_path' => '/s', 'token' => 't', 'can_publish' => true, 'structures' => []]));
+import_assert(preg_match('/<form method="post" action="\/r\/plan"[^>]*>(?:(?!<\/form>).)*<sf-checkbox\b[^>]*name="add_missing"[^>]*value="1"/s', $pagesForm) === 1
+    && !preg_match('/<sf-checkbox\b[^>]*name="add_missing"[^>]*\bchecked\b/', $pagesForm)
+    && str_contains($pagesForm, 'Добавить к страницам сайта') && str_contains($pagesForm, 'Существующие страницы не меняются')
+    && str_contains($pagesForm, 'Не больше 1000 страниц.') && str_contains($pagesForm, 'отметьте «Добавить к страницам сайта» и проверьте снова'),
+    'A pack of the site pages offers «Добавить к страницам сайта» (an SF checkbox, off) in the choices form, and the refusal says how.');
+$controller->plan($request($admin, '/admin/storage/sitepack/import/'.$runRef.'/plan', 'POST', ['publication' => 'draft', 'add_missing' => '1', 'copy' => '1']), $runRef);
+$flash();
+import_assert($storage->planned->addsMissing() && !$storage->planned->copy && ($storage->planned->toArray()['add_missing'] ?? null) === true,
+    'The ticked «Добавить к страницам сайта» reaches Storage, without a copy.');
+$controller->plan($request($admin, '/admin/storage/sitepack/import/'.$runRef.'/plan', 'POST', ['publication' => 'draft']), $runRef);
+$flash();
+import_assert(!$storage->planned->addsMissing(), 'Without the tick the import is the strict restore.');
+$addingForm = str_replace("\u{00A0}", ' ', $drawRun(['ref' => $runRef, 'state' => 'ready', 'plan' => array_replace($pagesPlan, ['errors' => [],
+    'records' => ['total' => 4, 'keep' => 2, 'new' => 0, 'archived' => 0, 'skip' => 2, 'versions' => 4],
+    'replay' => ['run_ref' => 'storage-sitepack-'.str_repeat('9', 32), 'structure_id' => 'workbench.site_pages', 'imported_at' => '2026-10-20 10:00:00'],
+    'options' => ['publication' => 'draft', 'copy' => false, 'add_missing' => true]]), 'plan_digest' => 'x', 'can_apply' => true],
+    ['run_path' => '/r', 'storage_path' => '/s', 'token' => 't', 'can_publish' => true, 'structures' => []]));
+import_assert(preg_match('/<sf-checkbox\b[^>]*name="add_missing"[^>]*\bchecked\b/', $addingForm) === 1 && str_contains($addingForm, 'Уже есть на сайте и останутся как есть: 2')
+    && !str_contains($addingForm, 'data-larena-sitepack-import-replay') && !str_contains($addingForm, 'Загрузить копией'),
+    'Adding keeps the tick, says how many pages stay, and offers no copy for a pack imported before.');
+[$storage->planned, $storage->runs[$runRef]] = [$keptPlanned, $keptRun];
+
 // «Загрузить» is bound to the digest of the plan the person saw.
 $digest = (string) $storage->runs[$runRef]->planDigest;
 $html = $controller->show($request($admin, '/admin/storage/sitepack/import/'.$runRef), $runRef)->render();
