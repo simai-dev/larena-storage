@@ -483,7 +483,13 @@
     "src/Contracts/StorageWorkbenchChangeReason.php",
     "src/Admin/Search/StorageSchemaRecordsSearchSource.php",
     "tests/Admin/StorageChangeReasonTest.php",
-    "tests/Admin/StorageSchemaRecordsSearchTest.php"
+    "tests/Admin/StorageSchemaRecordsSearchTest.php",
+    "config/features.php",
+    "src/SitePage/DynamicNodeResolver.php",
+    "src/SitePage/DynamicNodeRoute.php",
+    "src/SitePage/NodeContext.php",
+    "src/SitePage/SiteDynamicNodes.php",
+    "tests/Unit/SiteDynamicNodeRouteTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

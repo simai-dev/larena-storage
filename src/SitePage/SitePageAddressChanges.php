@@ -51,6 +51,9 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
     /** @var array<string, list<array{site: string, locale: string, address: ?string}>> a page's addresses before a move, by record */
     private array $beforeMove = [];
 
+    /** @var array<string, array<string, array{address: string, last: bool}>> a record's addresses under dynamic nodes before its publication */
+    private array $beforeNodes = [];
+
     /**
      * @param Closure(): SitePageAddressCache $cache the request's
      * @param Closure(): SiteRedirects $redirects
@@ -68,6 +71,8 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         private readonly ?SiteLanguageFolders $folders = null,
         private readonly ?SiteLanguages $languages = null,
         private readonly ?SiteRecordAddresses $records = null,
+        // The dynamic nodes (feature storage.site_dynamic_nodes): off, nothing more is read or written.
+        private readonly ?DynamicNodeResolver $nodes = null,
     ) {
     }
 
@@ -76,6 +81,9 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         $why = $this->rules->whyNotPublish($schemaId, $recordId, $scopeRef, $locale, $revision);
         if ($why !== null) {
             throw new PublicationRejected($why);
+        }
+        if ($this->nodes?->isParamSource($schemaId, $scopeRef, $locale) === true) {
+            $this->beforeNodes[self::key($schemaId, $recordId, $scopeRef, $locale)] = $this->nodes->addressesOf($schemaId, $scopeRef, $locale, $recordId);
         }
         if ($this->records?->isRecordOf($schemaId, $scopeRef) === true) {
             $this->beforePublication[self::key($schemaId, $recordId, $scopeRef, $locale)] = $this->records->addressOf($schemaId, $scopeRef, $locale, $recordId);
@@ -90,6 +98,7 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
 
     public function publicationChanged(PublicationState $state, int $projectionVersion): void
     {
+        $this->nodeAddressesChanged($state);
         if ($this->records?->isRecordOf($state->schemaId, $state->scopeRef) === true) {
             $this->recordChanged($state);
 
@@ -110,6 +119,29 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         }
         // What stands below moved with it, or went with it, whichever transition this was.
         $this->notify($state->schemaId, $state->scopeRef, $state->locale, $this->tree->descendants($state->schemaId, $state->recordId, self::NOTIFY_LIMIT));
+    }
+
+    /**
+     * A record that a dynamic node's address names moved with its publication (its slug changed): under each node its old
+     * address leads to the new one, that address alone where nothing stands below it, else with what is below.
+     */
+    private function nodeAddressesChanged(PublicationState $state): void
+    {
+        $key = self::key($state->schemaId, $state->recordId, $state->scopeRef, $state->locale);
+        if ($this->nodes === null || !array_key_exists($key, $this->beforeNodes)) {
+            return;
+        }
+        $before = $this->beforeNodes[$key];
+        unset($this->beforeNodes[$key]);
+        $after = $state->isPublished() ? $this->nodes->addressesOf($state->schemaId, $state->scopeRef, $state->locale, $state->recordId) : [];
+        foreach ($before as $place => $was) {
+            $now = $after[$place] ?? null;
+            if ($now !== null && $now['address'] !== $was['address']) {
+                [$actor, $correlationId] = $this->lastWriter($state);
+                $this->follow($state->scopeRef, $state->locale, $was['address'], $now['address'], $actor, $correlationId,
+                    $was['last'] ? SiteRedirectPath::MATCH_EXACT : SiteRedirectPath::MATCH_PREFIX);
+            }
+        }
     }
 
     /** A record's address moved with its publication: its old one leads to the new one, that address alone. */

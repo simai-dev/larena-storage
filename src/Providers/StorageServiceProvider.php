@@ -22,6 +22,8 @@ use Larena\Storage\SitePage\SitePageAddressCache;
 use Larena\Storage\SitePage\SitePageAddressChanges;
 use Larena\Storage\SitePage\SiteRecordAddresses;
 use Larena\Storage\SitePage\SiteRecordValidator;
+use Larena\Storage\SitePage\DynamicNodeResolver;
+use Larena\Storage\SitePage\SiteDynamicNodes;
 use Larena\Storage\Presets\StoragePresets;
 use Larena\Storage\SitePage\SitePageAddresses;
 use Larena\Storage\SitePage\SitePagePlacement;
@@ -418,6 +420,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(DatabaseStorageWorkbench::class),
             static fn (string $actor): string => $app->make(ScopeMembershipQueryScopeProvider::class)->scopeForActor($actor),
             $app->bound('translator') ? $app->make('translator') : null,
+            $app->make(\Larena\Storage\SitePage\SiteDynamicNodes::class),
         ));
         $this->app->singleton(SiteFirstRunContributor::class, static fn (Application $app): SiteFirstRunContributor => new SiteFirstRunContributor(
             $app->make(StarterSite::class),
@@ -845,6 +848,10 @@ final class StorageServiceProvider extends ServiceProvider
     {
         $this->app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class)->seal();
         $this->registerRecordCounter();
+        // Storage's features (config/features.php); the product chooses them (core's FeatureSet).
+        if ($this->app->bound(\Larena\Core\Features\FeatureSet::class)) {
+            $this->app->make(\Larena\Core\Features\FeatureSet::class)->declare('larena/storage', require __DIR__ . '/../../config/features.php');
+        }
         // A space set up on a page (access's SpaceSetup, stage «Э1+»): its pages change who reads them, so a search
         // index rewrites them (address epoch up, observer told). Read by name: an access without the event sends none.
         if ($this->app->bound('events')) {
@@ -1005,6 +1012,25 @@ final class StorageServiceProvider extends ServiceProvider
         ));
         $this->app->singleton(SitePageAddresses::class);
         $this->app->singleton(SitePagePlacement::class);
+        // The dynamic nodes of the structure (feature storage.site_dynamic_nodes): the product keeps the feature and the
+        // installation turns it on (LARENA_SITE_DYNAMIC_NODES); asked each time, so a test or a command may turn it on.
+        $this->app->singleton(SiteDynamicNodes::class, static fn (Application $app): SiteDynamicNodes => new SiteDynamicNodes(static function () use ($app): bool {
+            if ($app->bound(\Larena\Core\Features\FeatureSet::class) && !$app->make(\Larena\Core\Features\FeatureSet::class)->on(SiteDynamicNodes::FEATURE)) {
+                return false;
+            }
+            $configured = $app->bound('config') ? $app->make('config')->get(SiteDynamicNodes::CONFIG_KEY) : null;
+            $value = $configured ?? getenv(SiteDynamicNodes::ENVIRONMENT);
+
+            return filter_var($value === false ? false : $value, FILTER_VALIDATE_BOOL);
+        }));
+        $this->app->singleton(DynamicNodeResolver::class, static fn (Application $app): DynamicNodeResolver => new DynamicNodeResolver(
+            $app->make(SiteDynamicNodes::class),
+            $app->make(SitePageTree::class),
+            $app->make(SitePageAddresses::class),
+            $app->make(DatabaseReadContracts::class),
+            static fn (): DatabaseStorageWorkbench => $app->make(DatabaseStorageWorkbench::class),
+            $app->bound(PropertyTypeRegistry::class) ? $app->make(PropertyTypeRegistry::class) : null,
+        ));
         $this->app->singleton(SiteRecordAddresses::class, static fn (Application $app): SiteRecordAddresses => new SiteRecordAddresses(
             $app->make(SitePageTree::class),
             $app->make(SitePageAddresses::class),
@@ -1071,6 +1097,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SiteRecordAddresses::class),
             // A page made with its parent is placed by its own write (stage «Э1»).
             static fn (): RecordRelations => $app->make(RecordRelations::class),
+            $app->make(DynamicNodeResolver::class),
         ));
         $this->app->bind(SiteLanguageStructure::class, static fn (Application $app): SiteLanguageStructure => new SiteLanguageScheme(
             $app->make(SitePageTree::class),
@@ -1095,6 +1122,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(SiteLanguageFolders::class) ? $app->make(SiteLanguageFolders::class) : null,
             $app->bound(SiteLanguages::class) ? $app->make(SiteLanguages::class) : null,
             $app->make(SiteRecordAddresses::class),
+            $app->make(DynamicNodeResolver::class),
         ));
     }
 

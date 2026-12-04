@@ -12,6 +12,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
 use Larena\Storage\Runtime\StarterStructureRoles;
+use Larena\Storage\SitePage\SiteDynamicNodes;
 use Larena\Storage\SitePage\SitePageSeo;
 
 /**
@@ -78,6 +79,8 @@ final readonly class SitePagesStorage
         'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
         'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks', 'records_storage' => 'Gives out records of', 'visible_in_menu' => 'Show in menus',
         'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
+        'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_route' => 'Address tail template',
+        'node_params' => 'Template parameters', 'node_layouts' => 'Layouts by state',
     ];
 
     /** @param Closure(string): string $scopeForActor The scope the person works in, the one the storage section lists. */
@@ -86,6 +89,8 @@ final readonly class SitePagesStorage
         private DatabaseStorageWorkbench $workbench,
         private Closure $scopeForActor,
         private ?Translator $translator = null,
+        // The dynamic nodes (feature storage.site_dynamic_nodes): on, the pages get the node fields.
+        private ?SiteDynamicNodes $nodes = null,
     ) {
     }
 
@@ -149,7 +154,7 @@ final readonly class SitePagesStorage
                 $added = [];
                 // A storage of records with addresses gets only what it shares with pages: the fields for search engines.
                 $wanted = $storage['records'] ? $this->seoFields($last)
-                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50)];
+                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50), ...$this->nodeFields($last + 100)];
                 foreach ($wanted as $field) {
                     if (!in_array($field['key'], $present, true)) {
                         $added[] = $field;
@@ -273,6 +278,32 @@ final readonly class SitePagesStorage
         ];
     }
 
+    /**
+     * A dynamic node's fields (SiteDynamicNodes), only while the feature is on: its kind, its tail template and its
+     * parameters' sources in the storage's own forms; the layouts of its states are edited block by block, as a page's
+     * blocks are, so the forms do not show them. None is translated: a node is one in every language.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function nodeFields(int $afterPosition, ?string $locale = null): array
+    {
+        if ($this->nodes?->enabled() !== true) {
+            return [];
+        }
+        $field = fn (string $key, int $index, string $type, array $more = []): array => $more + ['key' => $key, 'label' => $this->word($key, $locale),
+            'position' => $afterPosition + $index * 10, 'type' => $type, 'type_version' => $type === 'string' ? 2 : 1, 'required' => false, 'visibility' => 'public', 'constraints' => []];
+
+        return [
+            $field(SiteDynamicNodes::KIND_FIELD, 1, 'choice', ['constraints' => ['options' => [
+                ['value' => SiteDynamicNodes::KIND_STATIC, 'label' => $this->word('node_kind_static', $locale)],
+                ['value' => SiteDynamicNodes::KIND_DYNAMIC, 'label' => $this->word('node_kind_dynamic', $locale)],
+            ]]]),
+            $field(SiteDynamicNodes::ROUTE_FIELD, 2, 'string', ['constraints' => ['max_length' => 191]]),
+            $field(SiteDynamicNodes::PARAMS_FIELD, 3, 'text'),
+            $field(SiteDynamicNodes::LAYOUTS_FIELD, 4, 'text', ['hidden' => true]),
+        ];
+    }
+
     /** @return array<string, mixed> */
     private function menuField(int $position, ?string $locale = null): array
     {
@@ -316,6 +347,7 @@ final readonly class SitePagesStorage
             $this->recordsField(90, $locale),
             $this->menuField(100, $locale),
             ...$this->seoFields(100, $locale),
+            ...$this->nodeFields(150, $locale),
         ]];
     }
 

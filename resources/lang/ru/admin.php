@@ -893,6 +893,8 @@ return [
             'slug' => 'Адрес', 'title' => 'Название', 'order_index' => 'Порядок', 'target' => 'Цель', 'description' => 'Описание',
             'content_mode' => 'Форма содержимого', 'body' => 'Текст', 'blocks' => 'Блоки',
             'content_mode_text' => 'Текст', 'content_mode_blocks' => 'Блоки',
+            'node_kind' => 'Тип узла', 'node_kind_static' => 'Статический', 'node_kind_dynamic' => 'Динамический', 'node_route' => 'Шаблон хвоста адреса',
+            'node_params' => 'Параметры шаблона', 'node_layouts' => 'Макеты состояний',
         ],
         'site_redirects' => 'Переадресации',
         // The fields of each site's redirects storage (SiteRedirectsStorage) and their options.

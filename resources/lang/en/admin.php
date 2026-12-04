@@ -893,6 +893,8 @@ return [
             'slug' => 'Address', 'title' => 'Title', 'order_index' => 'Order', 'target' => 'Target', 'description' => 'Description',
             'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
             'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks',
+            'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_route' => 'Address tail template',
+            'node_params' => 'Template parameters', 'node_layouts' => 'Layouts by state',
         ],
         'site_redirects' => 'Redirects',
         // The fields of each site's redirects storage (SiteRedirectsStorage) and their options.
