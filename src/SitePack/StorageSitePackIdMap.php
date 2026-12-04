@@ -11,14 +11,14 @@ use Larena\Storage\Contracts\StorageSitePackRun;
 /** Reads an import's id map for one chunk of records: the targets of the pack's records, references, users and files. */
 final class StorageSitePackIdMap
 {
-    /** The id map action of a pack page a demo content import keeps as the site has it (StorageSitePackPlanner). */
+    /** The id map action of a pack page an addMissing import keeps as the site has it (StorageSitePackPlanner). */
     public const string SKIP = 'skip';
 
     /**
      * @param list<string> $internal records of the pack
      * @param list<string> $external records of other storages
      * @return array{internal: array<string, string>, external: array<string, string>, skipped: array<string, true>}
-     *         `skipped`: the pack's pages a demo content import keeps as the site has them (id map action `skip`)
+     *         `skipped`: the pack's pages an addMissing import keeps as the site has them (id map action `skip`)
      */
     public static function lookup(StorageSitePackRuns $runs, string $runRef, array $internal, array $external): array
     {

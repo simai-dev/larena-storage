@@ -20,13 +20,14 @@ use Larena\Storage\Exceptions\StorageRejected;
  * - `declaredLocales`: the locales the target site declares; null asks the application (the site's locales).
  * - `transferDomains`: «Перенести домены»: add the domains the pack carries to the target site. Off by default,
  *   because a new place usually has other domains.
- * - `addMissing`: a scenario's demo content (StorageScenarioDemoContent), never a person's restore: the pack's site
- *   pages go into a site that is already in use, as a merge that only adds. A page the site has already (the same
- *   record id, or a page at the same address) is kept as it is and reported skipped; nothing is overwritten,
- *   published over or deleted, and the same pack applied again adds nothing. Off, the import is the strict restore
- *   (a used site is refused, `storage_sitepack_site_pages_not_empty`; a pack imported before is `already_imported`).
- *   Only the scenario binding sets it: the admin import page and larena:storage:sitepack-import never do. It needs a
- *   pack of the site pages and cannot go with `copy`.
+ * - `addMissing`: «Добавить к страницам сайта»: the pack's site pages go into a site that is already in use, as a
+ *   merge that only adds. A page the site has already (the same record id, or a page at the same address) is kept as
+ *   it is and reported skipped; nothing is overwritten, published over or deleted, and the same pack applied again
+ *   adds nothing. Off (the default), the import is the strict restore (a used site is refused,
+ *   `storage_sitepack_site_pages_not_empty`; a pack imported before is `already_imported`). A person sets it on the
+ *   admin import page or with `larena:storage:sitepack:import --add-missing`, a scenario's demo content
+ *   (StorageScenarioDemoContent) always; the rights and the plan's checks are the same as for any import. It needs a
+ *   pack of the site pages, at most StorageSitePackPlanner::ADD_MISSING_LIMIT pages, and cannot go with `copy`.
  */
 final readonly class StorageSitePackImportOptions
 {
@@ -89,7 +90,7 @@ final readonly class StorageSitePackImportOptions
         $this->declaredLocales = $locales;
     }
 
-    /** Whether this is a scenario's demo content: a merge that only adds (see the class comment). */
+    /** Whether the import adds to the site pages: a merge that only adds (see the class comment). */
     public function addsMissing(): bool
     {
         return $this->addMissing;

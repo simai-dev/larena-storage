@@ -24,6 +24,11 @@ use Larena\Storage\Exceptions\StorageRejected;
  *   … --copy             gives every record a new id (and imports a pack this site already has again)
  *   … --target=workbench.items_copy  the structure id to import into
  *   … --with-domains     adds the domains the pack carries to the site (a domain another site holds refuses the plan)
+ *   … --add-missing      adds a pack of the site pages to a site that has pages already: a page the site has (the same
+ *                        record id, or a page at the same address) stays as it is and is counted skipped, every other
+ *                        page is added as a draft; nothing is overwritten, published over or deleted, and the same pack
+ *                        imported again adds nothing. At most 1000 pages; not with --copy. Without it a site with pages
+ *                        refuses the pack (storage_sitepack_site_pages_not_empty).
  *
  * A plan with errors is printed and nothing is imported.
  */
@@ -38,7 +43,8 @@ final class StorageSitePackImportCommand extends Command
         {--publication=draft : draft (every record unpublished) or keep (the pack\'s publication states)}
         {--copy : Give every record a new id}
         {--target= : The structure id to import into}
-        {--with-domains : Add the domains the pack carries to the site}';
+        {--with-domains : Add the domains the pack carries to the site}
+        {--add-missing : Add the pack\'s pages to a site that has pages: keep every page it has, add the rest}';
 
     protected $description = 'Import a Larena Storage structure with its records, translations, relations and files from a SitePack archive.';
 
@@ -59,6 +65,11 @@ final class StorageSitePackImportCommand extends Command
 
             return self::INVALID;
         }
+        if ((bool) $this->option('add-missing') && (bool) $this->option('copy')) {
+            $this->error('--add-missing keeps the pages the site has and adds the rest; --copy gives every record a new id. Choose one.');
+
+            return self::INVALID;
+        }
         if (!is_file($archive)) {
             $this->error('No archive at ' . $archive . '.');
 
@@ -73,6 +84,7 @@ final class StorageSitePackImportCommand extends Command
                 (bool) $this->option('copy'),
                 null,
                 (bool) $this->option('with-domains'),
+                (bool) $this->option('add-missing'),
             );
             $run = $sitePack->receive($scope, $archive, $actor);
             $run = $sitePack->plan($run->runRef, $options, $actor, null, false);

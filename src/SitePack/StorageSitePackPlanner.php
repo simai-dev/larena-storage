@@ -54,14 +54,15 @@ use Throwable;
  * written); any other page refuses it (`storage_sitepack_site_pages_not_empty`). A role the target schema plays
  * already is `already_bound`, never bound twice.
  *
- * A scenario's demo content (`addMissing`, StorageSitePackImportOptions) is the same merge into a site in use, but it
+ * An import that adds to the site pages (`addMissing`, StorageSitePackImportOptions: a person's choice on the admin
+ * page or `--add-missing` of the command, and a scenario's demo content) is the same merge into a site in use, but it
  * only adds: a pack page is `skip` in the id map (kept as the site has it, its target the site's page) when the site
  * pages hold its record id already, or a page at its address (its slug under its parent, by the current slugs, the
  * pack's tree against the site's); every other page is added, a child of a skipped page under the site's own page.
  * The untouched starter Home page is still replaced when it is the only page; with any other page nothing is
  * replaced and no page refuses the plan; a pack imported before is no error (its pages are skipped). It needs a pack
  * of the site pages (`storage_sitepack_add_missing_unsupported`) and at most ADD_MISSING_LIMIT pages
- * (`storage_sitepack_add_missing_too_large`): it is demo content, not a site. Its translations into a language the
+ * (`storage_sitepack_add_missing_too_large`): it adds pages, it does not restore a site. Its translations into a language the
  * site does not declare are left out (warning `locale_left_out`) instead of refusing it.
  */
 final class StorageSitePackPlanner
@@ -79,7 +80,7 @@ final class StorageSitePackPlanner
     public const string ADD_MISSING_UNSUPPORTED = 'storage_sitepack_add_missing_unsupported';
     public const string ADD_MISSING_TOO_LARGE = 'storage_sitepack_add_missing_too_large';
 
-    /** The most pages a scenario's demo pack may carry. */
+    /** The most pages a pack imported with `addMissing` may carry. */
     public const int ADD_MISSING_LIMIT = 1000;
 
     /** The tree relation of the site pages (StarterSite binds the role with it). */
@@ -184,7 +185,7 @@ final class StorageSitePackPlanner
             );
         }
 
-        // --- Records, first pass: their ids; the pages a merge replaces; for demo content, the pages it keeps. ---
+        // --- Records, first pass: their ids; the pages a merge replaces; with addMissing, the pages it keeps. ---
         $adds = $options->addsMissing();
         if ($adds && !$merge) {
             $this->error(self::ADD_MISSING_UNSUPPORTED, $sourceId);
@@ -224,7 +225,7 @@ final class StorageSitePackPlanner
         sort($locales, SORT_STRING);
         foreach ($locales as $locale) {
             if (!in_array($locale, $declared, true)) {
-                // Demo content in a language the site does not have is left out; a restore needs every language.
+                // An addMissing import in a language the site does not have is left out; a restore needs every language.
                 $adds ? $this->warning('locale_left_out', $locale) : $this->error('locale_not_declared', $locale);
             }
         }
@@ -394,7 +395,7 @@ final class StorageSitePackPlanner
 
     /**
      * The records a merge replaces: none when the target holds none, the starter site's Home page when it is the only
-     * record and untouched. Any other record refuses the plan: a site in use is not merged into. Demo content
+     * record and untouched. Any other record refuses the plan: a site in use is not merged into. An addMissing import
      * ($addsMissing) is merged into a site in use: then nothing is replaced and nothing refuses it.
      *
      * @return list<string> the replaced record ids
@@ -419,7 +420,7 @@ final class StorageSitePackPlanner
     }
 
     /**
-     * Demo content: the pack pages the site has already, each with the site's page that keeps it. The same record id
+     * addMissing: the pack pages the site has already, each with the site's page that keeps it. The same record id
      * among the site pages, else a page at the same address: the slugs from the top down, by the current (shared)
      * slugs, the pack's tree against the site's. The replaced starter Home page is not counted: it goes.
      *
@@ -783,7 +784,7 @@ final class StorageSitePackPlanner
 
     /**
      * Decides each record id: kept when no record of the installation holds it, else (or with copy) a new one; for
-     * demo content, a page the site has already is `skip`, its target the site's page ($kept).
+     * addMissing, a page the site has already is `skip`, its target the site's page ($kept).
      *
      * @param array<string, string> $kept pack record id => the site's record id that keeps it
      * @return array<string, int>

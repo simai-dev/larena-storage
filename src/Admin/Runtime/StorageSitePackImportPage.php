@@ -36,7 +36,8 @@ final readonly class StorageSitePackImportPage
     ];
     /** Plan issue codes whose subject names something a person recognises (a language, a storage ID, a role). */
     private const array SUBJECTS = ['locale_not_declared', 'already_imported', 'structure_id_taken', 'role_unknown', 'role_binding_skipped',
-        'encrypted_values_omitted', 'encrypted_values_decrypted', 'storage_sitepack_site_pages_fields_missing', 'storage_sitepack_site_pages_scope_mismatch', 'site_domain_taken'];
+        'encrypted_values_omitted', 'encrypted_values_decrypted', 'storage_sitepack_site_pages_fields_missing', 'storage_sitepack_site_pages_scope_mismatch', 'site_domain_taken',
+        'locale_left_out', 'storage_sitepack_add_missing_too_large'];
     /** The value of a reference choice that leaves the storage of the same ID. */
     public const string SAME_ID = '__same__';
 
@@ -211,9 +212,11 @@ final readonly class StorageSitePackImportPage
         $path = $context['run_path'];
         $token = $context['token'];
         $codes = array_column($errors, 'code');
+        $addsMissing = ($options['add_missing'] ?? false) === true;
 
         $parts = [];
-        if ($replay !== null) {
+        // Adding to the site's pages imports a pack again by design: the pages it brought before are skipped, no copy.
+        if ($replay !== null && !$addsMissing) {
             $copyFields = $this->optionFields($options) + ['copy' => '1'];
             $parts[] = new AdminElement('div', ['data-larena-sitepack-import-replay' => null], [
                 AdminSfElement::alert($this->text('replay', [
@@ -247,7 +250,7 @@ final readonly class StorageSitePackImportPage
             self::row('records', $this->copy('records'), $this->text('records_text', [
                 'total' => self::number(self::at($records, 'total')), 'keep' => self::number(self::at($records, 'keep')),
                 'new' => self::number(self::at($records, 'new')), 'archived' => self::number(self::at($records, 'archived')),
-            ])),
+            ]).(array_key_exists('skip', $records) ? '. '.$this->text('records_skipped', ['count' => self::number(self::at($records, 'skip'))]) : '')),
             self::row('languages', $this->copy('languages'), $locales === [] ? $this->copy('languages_none') : implode(', ', $locales)
                 .($localeErrors === [] ? '' : ' — '.$this->text('languages_missing', ['locales' => implode(', ', array_filter(array_column($localeErrors, 'subject')))]))),
             self::row('files', $this->copy('files'), self::at($files, 'total') === 0 ? $this->copy('files_none') : $this->text('files_text', [
@@ -334,6 +337,14 @@ final readonly class StorageSitePackImportPage
                     new AdminText(' '.$this->copy('domains_transfer')),
                 ]),
                 new AdminElement('p', [], $this->copy('domains_transfer_hint')),
+            ]);
+        }
+        // «Добавить к страницам сайта»: for a pack of the site pages into a site that has pages; off, a used site refuses it.
+        if (($structure['merge'] ?? false) === true && ($options['copy'] ?? false) !== true) {
+            $form[] = new AdminElement('fieldset', ['data-larena-sitepack-import-add-missing' => null], [
+                new AdminElement('legend', [], $this->copy('add_missing_legend')),
+                AdminControls::checkboxNode('sitepack-import-add-missing', 'add_missing', $this->copy('add_missing'), '1', $addsMissing),
+                new AdminElement('p', [], $this->copy('add_missing_hint')),
             ]);
         }
         $form[] = AdminControls::submitNode($this->copy('replan'), 'secondary');

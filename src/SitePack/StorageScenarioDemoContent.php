@@ -24,8 +24,9 @@ use Larena\Storage\FirstRun\StarterSite;
  * nothing, and a second scenario adds its pages beside the first one's. The import run audits itself
  * (`storage.sitepack.import_*`, with `add_missing` and `records_skipped`).
  *
- * The strict restore of a whole site stays as it was: a person's import (the admin page, the command) never sets
- * `addMissing`, so a used site still refuses it.
+ * The strict restore of a whole site stays as it was: a person's import (the admin page, the command) sets
+ * `addMissing` only when the person chooses it («Добавить к страницам сайта», `--add-missing`), so by default a used
+ * site still refuses it.
  */
 final readonly class StorageScenarioDemoContent implements SiteScenarioDemoContent
 {

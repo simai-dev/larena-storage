@@ -98,9 +98,9 @@ final readonly class StorageSitePackImports
 
     /**
      * Plans the run again with what the person chose: the storage's id and name, the publication, a local storage
-     * for each storage of the source site, a copy.
+     * for each storage of the source site, a copy, the domains, adding the pack's pages to the site's pages.
      *
-     * @param array{target_structure_id?: ?string, target_label?: ?string, publication?: string, reference_targets?: array<string, string>, copy?: bool, transfer_domains?: bool} $choices
+     * @param array{target_structure_id?: ?string, target_label?: ?string, publication?: string, reference_targets?: array<string, string>, copy?: bool, transfer_domains?: bool, add_missing?: bool} $choices
      * @return array{run: array<string, mixed>|null, reason: string|null}
      */
     public function plan(string $actor, string $runRef, array $choices, ?string $correlationId = null): array
@@ -114,6 +114,7 @@ final readonly class StorageSitePackImports
                 $choices['copy'] ?? false,
                 null,
                 $choices['transfer_domains'] ?? false,
+                $choices['add_missing'] ?? false,
             );
 
             return $this->inline($actor, $this->sitePack->plan($runRef, $options, $actor, $correlationId));
