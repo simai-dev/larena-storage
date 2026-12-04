@@ -32,6 +32,8 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
         // The tree's edges (Closure(): RecordRelations): a page made with its parent asked to place it gets its edge
         // in the write's own transaction. Without it, the caller places the page as before.
         private ?Closure $relations = null,
+        // The dynamic nodes (feature storage.site_dynamic_nodes): off, a page's write checks nothing more.
+        private ?DynamicNodeResolver $nodes = null,
     ) {
     }
 
@@ -45,6 +47,10 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
         $seo = SitePageSeo::whyNot($write->values);
         if ($seo !== null) {
             throw new StorageRejected($seo);
+        }
+        // A dynamic node's template, sources and layouts, in their stored form.
+        if ($this->nodes?->enabled() === true && array_intersect_key($write->values, array_flip(SiteDynamicNodes::FIELDS)) !== []) {
+            $write = $write->withValues($this->nodes->checkedValues($write->scopeRef, $write->values));
         }
         // «Выдаёт записи»: a storage the site can give out, and no other page's.
         $storage = $write->values[SiteRecordAddresses::SECTION_FIELD] ?? null;
