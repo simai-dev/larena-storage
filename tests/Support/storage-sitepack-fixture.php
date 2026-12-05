@@ -307,13 +307,13 @@ function sitePackScenario(Connection $connection, StorageViewDdl $ddl, string $l
         // r3: a parent in the same storage, relations inside and out.
         $r3 = $workbench->createRecord($scope, 'workbench.items', ['title' => 'Three', 'parent' => $r1->recordId, 'author' => $authorOne->recordId], $actor);
         foreach ([
-            ['section', 'tree', $r1->recordId, 1, 0],
-            ['see_also', 'reference', $authorTwo->recordId, 0, 5],
-        ] as [$key, $kind, $to, $depth, $order]) {
+            ['section', 'tree', $r1->recordId, 1, 0, 'restrict'],
+            ['see_also', 'reference', $authorTwo->recordId, 0, 5, 'detach'],
+        ] as [$key, $kind, $to, $depth, $order, $policy]) {
             $connection->table('larena_storage_record_relations')->insert([
                 'relation_id' => $key . ':' . $r3->recordId . ':' . $to, 'relation_key' => $key, 'schema_id' => $schemaId,
                 'from_record_id' => $r3->recordId, 'to_record_id' => $to, 'kind' => $kind, 'tree_child_key' => null,
-                'path' => null, 'depth' => $depth, 'order_index' => $order, 'delete_policy' => 'restrict', 'status' => 'active',
+                'path' => null, 'depth' => $depth, 'order_index' => $order, 'delete_policy' => $policy, 'status' => 'active',
                 'created_by' => $actor, 'correlation_id' => 'corr-relation', 'created_at' => '2026-10-22 08:00:00', 'updated_at' => '2026-10-22 08:00:00',
             ]);
         }
@@ -417,8 +417,8 @@ function sitePackScenario(Connection $connection, StorageViewDdl $ddl, string $l
         ] && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/', (string) $first['publication'][0]['published_at']) === 1, $label . ': the publication states are off: ' . json_encode($first['publication']));
         storageViewExpect($byId[$r2->recordId]['state'] === 'archived' && array_column($byId[$r2->recordId]['versions'], 'revision') === [2], $label . ': the archived record is off');
         storageViewExpect($byId[$r3->recordId]['relations'] === [
-            ['relation_key' => 'section', 'kind' => 'tree', 'to' => $r1->recordId, 'order_index' => 0, 'depth' => 1],
-            ['relation_key' => 'see_also', 'kind' => 'reference', 'to' => $authorTwo->recordId, 'order_index' => 5, 'depth' => 0],
+            ['relation_key' => 'section', 'kind' => 'tree', 'to' => $r1->recordId, 'order_index' => 0, 'depth' => 1, 'delete_policy' => 'restrict'],
+            ['relation_key' => 'see_also', 'kind' => 'reference', 'to' => $authorTwo->recordId, 'order_index' => 5, 'depth' => 0, 'delete_policy' => 'detach'],
         ], $label . ': the relations are off: ' . json_encode($byId[$r3->recordId]['relations']));
         storageViewExpect(array_column($byId[$r4->recordId]['versions'], 'revision') === [3] && $byId[$r4->recordId]['versions'][0]['values'] === ['cover' => $fileTwo, 'title' => 'Four'],
             $label . ': history was not excluded');
