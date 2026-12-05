@@ -161,7 +161,8 @@ final class SiteNodeTemplate
     /**
      * The template as saving the node stores it: each parameter before the record bound to its field's key, the field
      * found by the bound key, else by key or label (letter case aside). A parameter named as its field's key stays as it
-     * is. Null when the template is not one or a parameter names no field of the storage.
+     * is; empty when the node has no template. Null when the template is not one or a parameter names no field of the
+     * storage.
      *
      * @param list<array<string, mixed>> $fields the storage's field descriptors
      */
@@ -172,7 +173,8 @@ final class SiteNodeTemplate
             return null;
         }
         if (!is_string($template) || trim($template) === '') {
-            return is_string($template) ? $template : null;
+            // No template: the records stand right under the node, nothing to bind.
+            return '';
         }
         $segments = [];
         $last = array_key_last($parsed);

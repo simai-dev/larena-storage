@@ -35,7 +35,7 @@ assert(SiteNodeTemplate::bound('/{section}/{news?}/', $fields) === '{section}/{n
 assert(SiteNodeTemplate::bound('{раздел:section?}/{новость?}', $fields) === '{раздел:section?}/{новость?}');
 assert(SiteNodeTemplate::bound('{year?}/{news?}', $fields) === null);
 assert(SiteNodeTemplate::bound('{раздел:rubric?}/{news?}', $fields) === null);
-assert(SiteNodeTemplate::bound(null, $fields) === null && SiteNodeTemplate::bound('', $fields) === '');
+assert(SiteNodeTemplate::bound(null, $fields) === '' && SiteNodeTemplate::bound('', $fields) === '');
 assert(SiteNodeTemplate::parse('{раздел:section?}/{новость?}') === ['раздел' => 'section', 'новость' => null]);
 assert(SiteNodeTemplate::parse('{раздел?}/{новость:slug}') === null);
 assert(SiteNodeTemplate::fieldsOf('{раздел:section?}/{новость?}', $fields) === ['раздел' => 'section']);
