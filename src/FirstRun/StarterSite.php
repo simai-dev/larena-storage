@@ -144,11 +144,12 @@ final readonly class StarterSite
     }
 
     /**
-     * The values of a new site's Home page in its language.
+     * The values of a new site's Home page in its language. The first site's Home starts a draft and asks to be
+     * published; another site's is published at once (NewSiteStorages) and only asks to be edited.
      *
      * @return array<string, int|string>
      */
-    public static function homeValues(string $siteName, string $locale): array
+    public static function homeValues(string $siteName, string $locale, bool $published = false): array
     {
         $name = trim($siteName);
         $russian = $locale === 'ru';
@@ -158,9 +159,12 @@ final readonly class StarterSite
             'title' => $russian ? 'Главная' : 'Home',
             'order_index' => 0,
             'target' => '/',
-            'description' => $russian
-                ? 'Добро пожаловать на сайт «' . $name . '». Отредактируйте и опубликуйте эту страницу.'
-                : 'Welcome to ' . $name . '. Edit and publish this page.',
+            'description' => match (true) {
+                $russian && $published => 'Добро пожаловать на сайт «' . $name . '». Отредактируйте эту страницу.',
+                $russian => 'Добро пожаловать на сайт «' . $name . '». Отредактируйте и опубликуйте эту страницу.',
+                $published => 'Welcome to ' . $name . '. Edit this page.',
+                default => 'Welcome to ' . $name . '. Edit and publish this page.',
+            },
         ];
     }
 

@@ -93,14 +93,21 @@ final readonly class StorageSectionController
     ) {
     }
 
+    /** The service storages the list hides until asked for: a site's «Структура» (FirstRun's SitePagesStorage::STRUCTURE_ID). */
+    private const SERVICE_STRUCTURES = ['workbench.site_pages'];
+
     public function index(Request $request): View|Response
     {
         $showArchived = $request->query('archived') === '1';
+        // A site's «Структура» (its pages) is a service storage, edited in «Структура» of the site: hidden here until
+        // asked for (larena-specs docs/project-management/site-architecture/site-model-agreed.md §2).
+        $showService = $request->query('service') === '1';
         $state = $this->snapshot($request, ['include_archived_structures' => $showArchived]);
         $structures = [];
         foreach (is_array($state['structures'] ?? null) ? $state['structures'] : [] as $structure) {
             if (is_array($structure) && is_string($structure['structure_id'] ?? null)
-                && ($showArchived || ($structure['archived'] ?? false) !== true)) {
+                && ($showArchived || ($structure['archived'] ?? false) !== true)
+                && ($showService || !in_array($structure['structure_id'], self::SERVICE_STRUCTURES, true))) {
                 $structures[] = $structure;
             }
         }
@@ -198,6 +205,10 @@ final readonly class StorageSectionController
                     'text' => $this->copy($showArchived ? 'hide_archive' : 'show_archive'),
                     'href' => $base.($showArchived ? '' : '?archived=1'),
                     'attributes' => ['data-larena-storage-archive-toggle' => '', 'data-larena-toolbar-action' => 'archive', 'data-larena-toolbar-icon' => 'inventory_2'],
+                ], [
+                    'text' => $this->copy($showService ? 'hide_service' : 'show_service'),
+                    'href' => $base.(($query = http_build_query(array_filter(['archived' => $showArchived ? '1' : null, 'service' => $showService ? null : '1']))) !== '' ? '?'.$query : ''),
+                    'attributes' => ['data-larena-storage-service-toggle' => '', 'data-larena-toolbar-action' => 'service', 'data-larena-toolbar-icon' => 'settings'],
                 ], ...$this->sitePackImportAction($state)],
             )),
         ]);
