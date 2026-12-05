@@ -32,7 +32,7 @@ final readonly class RecordTreeParents
      */
     public function of(array $recordIds): array
     {
-        $recordIds = array_slice(array_values(array_unique(array_filter($recordIds, static fn (mixed $id): bool => is_string($id) && $id !== ''))), 0, self::LIMIT);
+        $recordIds = array_slice(array_values(array_unique(array_filter($recordIds, static fn (string $id): bool => $id !== ''))), 0, self::LIMIT);
         $places = [];
         foreach ($recordIds as $recordId) {
             $places[$recordId] = ['parent' => null, 'order' => 0];

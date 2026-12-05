@@ -381,6 +381,8 @@
     "src/SitePage/SiteRecordAddresses.php",
     "src/SitePage/SiteRecordValidator.php",
     "tests/Unit/SiteRecordRoleTest.php",
+    "src/SitePage/SiteNodeTemplate.php",
+    "tests/Unit/SiteNodeTemplateTest.php",
     "src/SitePage/SitePageMenu.php",
     "src/SitePage/SitePageSeo.php",
     "src/Compatibility/Rest/SiteReadApiHandlers.php",

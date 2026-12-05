@@ -57,6 +57,16 @@ final readonly class SitePagesStorage
     /** «Выдаёт записи»: the storage whose records have their addresses under this page (sites plan, step 5.7). */
     public const RECORDS_FIELD = 'records_storage';
 
+    /** «Тип узла»: static or dynamic (SiteNodeTemplate); a node without one is dynamic when it gives out records. */
+    public const KIND_FIELD = 'node_kind';
+
+    /** «Шаблон адреса»: the tail of a dynamic node's address, `{раздел?}/{новость?}` (SiteNodeTemplate). */
+    public const TEMPLATE_FIELD = 'node_template';
+
+    public const KIND_STATIC = 'static';
+
+    public const KIND_DYNAMIC = 'dynamic';
+
     /** «Показывать в меню»: a page with no such value shows (SitePageMenu). */
     public const MENU_FIELD = 'visible_in_menu';
 
@@ -77,6 +87,7 @@ final readonly class SitePagesStorage
         'slug' => 'Address', 'title' => 'Title', 'order_index' => 'Order', 'target' => 'Target', 'description' => 'Description',
         'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
         'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks', 'records_storage' => 'Gives out records of', 'visible_in_menu' => 'Show in menus',
+        'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template',
         'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
     ];
 
@@ -149,7 +160,7 @@ final readonly class SitePagesStorage
                 $added = [];
                 // A storage of records with addresses gets only what it shares with pages: the fields for search engines.
                 $wanted = $storage['records'] ? $this->seoFields($last)
-                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50)];
+                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50), ...$this->nodeFields($last + 90)];
                 foreach ($wanted as $field) {
                     if (!in_array($field['key'], $present, true)) {
                         $added[] = $field;
@@ -273,6 +284,24 @@ final readonly class SitePagesStorage
         ];
     }
 
+    /**
+     * A node's kind and the template of its address's tail (SiteNodeTemplate): both optional, shared by the languages.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function nodeFields(int $afterPosition, ?string $locale = null): array
+    {
+        return [
+            ['key' => self::KIND_FIELD, 'label' => $this->word(self::KIND_FIELD, $locale), 'position' => $afterPosition + 10, 'type' => 'choice', 'type_version' => 1,
+                'required' => false, 'visibility' => 'public', 'constraints' => ['options' => [
+                    ['value' => self::KIND_STATIC, 'label' => $this->word('node_kind_static', $locale)],
+                    ['value' => self::KIND_DYNAMIC, 'label' => $this->word('node_kind_dynamic', $locale)],
+                ]]],
+            ['key' => self::TEMPLATE_FIELD, 'label' => $this->word(self::TEMPLATE_FIELD, $locale), 'position' => $afterPosition + 20, 'type' => 'string', 'type_version' => 2,
+                'required' => false, 'visibility' => 'public', 'constraints' => ['max_length' => 500]],
+        ];
+    }
+
     /** @return array<string, mixed> */
     private function menuField(int $position, ?string $locale = null): array
     {
@@ -316,6 +345,7 @@ final readonly class SitePagesStorage
             $this->recordsField(90, $locale),
             $this->menuField(100, $locale),
             ...$this->seoFields(100, $locale),
+            ...$this->nodeFields(140, $locale),
         ]];
     }
 

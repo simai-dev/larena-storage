@@ -127,10 +127,13 @@ $connection = $capsule->getConnection();
 $container = new Container();
 Container::setInstance($container);
 // Run with an application's vendor (Laravel's validation there), the safe file service's refusals need its validator.
-if (class_exists(\Illuminate\Validation\Factory::class) && class_exists(\Illuminate\Translation\Translator::class)) {
-    $container->instance('translator', new \Illuminate\Translation\Translator(new \Illuminate\Translation\ArrayLoader(), 'en'));
-    $container->singleton('validator', static fn (Container $app): \Illuminate\Validation\Factory => new \Illuminate\Validation\Factory($app->make('translator'), $app));
-    \Illuminate\Support\Facades\Facade::setFacadeApplication($container);
+// The classes are named as strings: the package's own install has neither, and its analysis must not ask for them.
+$validation = 'Illuminate\\Validation\\Factory';
+$translation = 'Illuminate\\Translation\\Translator';
+$loader = 'Illuminate\\Translation\\ArrayLoader';
+if (class_exists($validation) && class_exists($translation) && class_exists($loader)) {
+    $container->instance('translator', new $translation(new $loader(), 'en'));
+    $container->singleton('validator', static fn (Container $app): object => new $validation($app->make('translator'), $app));
 }
 // The facades of the safe file service (DB) read this container.
 (new ReflectionMethod(Facade::class, 'setFacadeApplication'))->invoke(null, $container);

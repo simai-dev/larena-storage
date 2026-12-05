@@ -29,6 +29,12 @@ namespace Larena\Monitoring\Runtime {
             {
                 $this->sources[$package] = $yamlPath;
             }
+
+            /** @return array<string, string> */
+            public function sources(): array
+            {
+                return $this->sources;
+            }
         }
     }
 }
