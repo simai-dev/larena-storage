@@ -17,6 +17,7 @@
   ],
   "allowed_files": [
     "src/SitePage/SpaceAreaRecordAuthorizer.php",
+    "src/Runtime/RecordTreeParents.php",
     "database/migrations/2026_10_30_000001_create_larena_storage_site_address_epochs_table.php",
     "src/Contracts/RecordTreeListener.php",
     "src/Contracts/SitePageAddressObserver.php",
