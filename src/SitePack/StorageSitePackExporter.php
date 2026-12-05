@@ -682,10 +682,10 @@ final class StorageSitePackExporter
     }
 
     /**
-     * The active outgoing relations of the records.
+     * The active outgoing relations of the records, each with its delete policy (Storage Standard: a pack keeps it).
      *
      * @param list<string> $recordIds
-     * @return array<string, list<array{relation_key: string, kind: string, to: string, order_index: int, depth: int}>>
+     * @return array<string, list<array{relation_key: string, kind: string, to: string, order_index: int, depth: int, delete_policy: string}>>
      */
     private function relations(array $recordIds): array
     {
@@ -698,7 +698,7 @@ final class StorageSitePackExporter
             ->orderBy('from_record_id')
             ->orderBy('relation_key')
             ->orderBy('to_record_id')
-            ->get(['from_record_id', 'relation_key', 'kind', 'to_record_id', 'order_index', 'depth']);
+            ->get(['from_record_id', 'relation_key', 'kind', 'to_record_id', 'order_index', 'depth', 'delete_policy']);
         $relations = [];
         foreach ($rows as $row) {
             $relations[(string) $row->from_record_id][] = [
@@ -707,6 +707,7 @@ final class StorageSitePackExporter
                 'to' => (string) $row->to_record_id,
                 'order_index' => (int) $row->order_index,
                 'depth' => (int) $row->depth,
+                'delete_policy' => (string) $row->delete_policy,
             ];
         }
 

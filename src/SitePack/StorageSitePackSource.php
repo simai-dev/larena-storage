@@ -350,7 +350,8 @@ final class StorageSitePackSource
                 || !is_string($relation['kind'] ?? null) || preg_match('/\A[a-z][a-z0-9_]{0,15}\z/D', $relation['kind']) !== 1
                 || !is_string($relation['to'] ?? null) || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $relation['to']) !== 1
                 || !is_int($relation['order_index'] ?? null) || !is_int($relation['depth'] ?? null)
-                || $relation['depth'] < 0 || $relation['depth'] > 64) {
+                || $relation['depth'] < 0 || $relation['depth'] > 64
+                || (array_key_exists('delete_policy', $relation) && !in_array($relation['delete_policy'], ['restrict', 'cascade', 'detach'], true))) {
                 throw new StorageRejected('storage_sitepack_record_invalid');
             }
         }
