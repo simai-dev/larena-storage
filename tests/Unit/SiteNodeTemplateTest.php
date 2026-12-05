@@ -28,11 +28,21 @@ assert(SiteNodeTemplate::whyNot(['node_kind' => 'static', 'records_storage' => '
 assert(SiteNodeTemplate::whyNot(['node_template' => '{a?}']) === SiteNodeTemplate::KIND_CONFLICT);
 assert(SiteNodeTemplate::whyNot(['records_storage' => 'workbench.news', 'node_template' => '{a}/b']) === SiteNodeTemplate::TEMPLATE_INVALID);
 
-// The parameters before the record name the storage's fields, by key or by label.
+// Saving binds each parameter before the record to its field's key, found by key or label; an address is read by the key.
 $fields = [['key' => 'slug', 'label' => 'Address'], ['key' => 'section', 'label' => 'Раздел']];
-assert(SiteNodeTemplate::fieldsOf(['раздел', 'новость'], $fields) === ['раздел' => 'section']);
-assert(SiteNodeTemplate::fieldsOf(['section', 'news'], $fields) === ['section' => 'section']);
-assert(SiteNodeTemplate::fieldsOf(['news'], $fields) === []);
-assert(SiteNodeTemplate::fieldsOf(['year', 'news'], $fields) === null);
+assert(SiteNodeTemplate::bound('{раздел?}/{новость?}', $fields) === '{раздел:section?}/{новость?}');
+assert(SiteNodeTemplate::bound('/{section}/{news?}/', $fields) === '{section}/{news?}');
+assert(SiteNodeTemplate::bound('{раздел:section?}/{новость?}', $fields) === '{раздел:section?}/{новость?}');
+assert(SiteNodeTemplate::bound('{year?}/{news?}', $fields) === null);
+assert(SiteNodeTemplate::bound('{раздел:rubric?}/{news?}', $fields) === null);
+assert(SiteNodeTemplate::bound(null, $fields) === null && SiteNodeTemplate::bound('', $fields) === '');
+assert(SiteNodeTemplate::parse('{раздел:section?}/{новость?}') === ['раздел' => 'section', 'новость' => null]);
+assert(SiteNodeTemplate::parse('{раздел?}/{новость:slug}') === null);
+assert(SiteNodeTemplate::fieldsOf('{раздел:section?}/{новость?}', $fields) === ['раздел' => 'section']);
+assert(SiteNodeTemplate::fieldsOf('{section}/{news}', $fields) === ['section' => 'section']);
+assert(SiteNodeTemplate::fieldsOf('{news}', $fields) === []);
+assert(SiteNodeTemplate::fieldsOf('{раздел?}/{новость?}', $fields) === null);
+$renamed = [['key' => 'slug', 'label' => 'Address'], ['key' => 'section', 'label' => 'Рубрика']];
+assert(SiteNodeTemplate::fieldsOf('{раздел:section?}/{новость?}', $renamed) === ['раздел' => 'section']);
 
 echo "Site node template tests passed.\n";

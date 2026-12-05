@@ -71,12 +71,31 @@ final readonly class SiteRecordAddresses
             return $why;
         }
 
-        return $this->templateOf($site, $storage, $values[SiteNodeTemplate::TEMPLATE_FIELD] ?? null) === null ? SiteNodeTemplate::TEMPLATE_FIELD_UNKNOWN : null;
+        return $this->boundTemplate($values, $site) === null ? SiteNodeTemplate::TEMPLATE_FIELD_UNKNOWN : null;
     }
 
     /**
-     * A node's template against its storage: its parameters, the record's last, and the field each one before it names.
-     * Null when it is not a template or names a field the storage lacks.
+     * A node's template as it is saved on this site: each parameter bound to the key of the field it names, found by key
+     * or label (SiteNodeTemplate::bound()), so a field's label renamed later leaves the addresses alone. The template as
+     * it is when the node gives out no storage of the site; null when a parameter names no field of its storage.
+     *
+     * @param array<string, mixed> $values
+     */
+    public function boundTemplate(array $values, string $site): mixed
+    {
+        $template = $values[SiteNodeTemplate::TEMPLATE_FIELD] ?? null;
+        $storage = SiteNodeTemplate::storage($values);
+        if ($storage === null || !isset($this->storages($site)[$storage])) {
+            return $template;
+        }
+
+        return SiteNodeTemplate::bound($template, $this->fieldsOf($site, $storage));
+    }
+
+    /**
+     * A node's template against its storage: its parameters, the record's last, and the field each one before it names,
+     * by the field's key only (SiteNodeTemplate::fieldsOf()). Null when it is not a template or names a field the storage
+     * lacks.
      *
      * @return array{parameters: list<string>, fields: array<string, string>}|null
      */
@@ -86,7 +105,7 @@ final readonly class SiteRecordAddresses
         if ($parameters === null) {
             return null;
         }
-        $fields = count($parameters) === 1 ? [] : SiteNodeTemplate::fieldsOf($parameters, $this->fieldsOf($site, $structureId));
+        $fields = count($parameters) === 1 ? [] : SiteNodeTemplate::fieldsOf($template, $this->fieldsOf($site, $structureId));
 
         return $fields === null ? null : ['parameters' => $parameters, 'fields' => $fields];
     }
