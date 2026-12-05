@@ -289,7 +289,7 @@ try {
     $providerRecorder = new StorageMetricsRecorder();
     $app->instance(Metrics::class, $providerRecorder);
     (new StorageServiceProvider($app))->register();
-    $sources = $app->make(MetricCatalog::class)->sources;
+    $sources = $app->make(MetricCatalog::class)->sources();
     storageViewExpect(($sources[StorageMetrics::PACKAGE] ?? null) === StorageMetrics::catalogPath() && is_file(StorageMetrics::catalogPath()), 'the provider did not declare monitoring.yaml');
     $app->make(StorageMetrics::class)->write('create', 'ok', 2.0);
     storageViewExpect($providerRecorder->lines() === ['storage.write operation=create&outcome=ok'], 'the provider recorder did not reach the bound Metrics');

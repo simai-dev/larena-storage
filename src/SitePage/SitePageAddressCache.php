@@ -30,17 +30,21 @@ final class SitePageAddressCache
 
     public const TTL_SECONDS = 2_592_000;
 
-    private const PREFIX = 'larena-storage.site-pages.';
+    /** The maps hold the nodes' states too: maps stored before them are not read. */
+    private const PREFIX = 'larena-storage.site-nodes.';
 
     private const ADDRESSES = 'a';
 
     private const RECORDS = 'r';
 
-    /** Records with addresses (SiteRecordAddresses): address => "schema\nrecord\nsection page". */
+    /** Records with addresses (SiteRecordAddresses): address => "schema\nrecord\nsection page\nparameters". */
     private const ITEMS = 'x';
 
     /** Records with addresses: record => address. */
     private const ITEM_ADDRESSES = 'y';
+
+    /** The states of dynamic nodes, a shorter tail by their template: address => "node\nparameters". */
+    private const STATES = 's';
 
     /** @var array<string, string> by site */
     private array $generations = [];
@@ -48,7 +52,7 @@ final class SitePageAddressCache
     /** @var array<string, array<string, string>> by part */
     private array $parts = [];
 
-    /** @var array<string, array{0: array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: array<string, string>}> whole maps read here, by site and language */
+    /** @var array<string, array{0: array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: array<string, string>, 4: array<string, string>}> whole maps read here, by site and language */
     private array $maps = [];
 
     public function __construct(
@@ -75,13 +79,30 @@ final class SitePageAddressCache
     /**
      * The record with an address there, or null.
      *
-     * @return array{schema: string, record: string, section: string}|null
+     * @return array{schema: string, record: string, section: string, parameters: array<string, string>}|null
      */
     public function itemAt(string $site, string $locale, string $address): ?array
     {
         $entry = $this->entry($site, $locale, self::ITEMS, $address);
 
         return $entry === null ? null : self::item($entry);
+    }
+
+    /**
+     * The dynamic node whose template answers an address with no record at it, and the parameters the address gives, or
+     * null (SiteRecordAddresses::states()).
+     *
+     * @return array{section: string, parameters: array<string, string>}|null
+     */
+    public function stateAt(string $site, string $locale, string $address): ?array
+    {
+        $entry = $this->entry($site, $locale, self::STATES, $address);
+        if ($entry === null) {
+            return null;
+        }
+        [$section, $parameters] = array_pad(explode("\n", $entry, 2), 2, '');
+
+        return ['section' => $section, 'parameters' => self::parameters($parameters)];
     }
 
     /** A record's address in a language, or null when it is not reachable there. */
@@ -93,7 +114,7 @@ final class SitePageAddressCache
     /**
      * Every reachable record with an address in a language: address => what it is. For what lists them all (the sitemap).
      *
-     * @return array<string, array{schema: string, record: string, section: string}>
+     * @return array<string, array{schema: string, record: string, section: string, parameters: array<string, string>}>
      */
     public function allItems(string $site, string $locale): array
     {
@@ -110,12 +131,20 @@ final class SitePageAddressCache
         return $this->every($site, $locale, self::RECORDS, 1);
     }
 
-    /** @return array{schema: string, record: string, section: string} */
+    /** @return array{schema: string, record: string, section: string, parameters: array<string, string>} */
     private static function item(string $entry): array
     {
-        [$schema, $record, $section] = array_pad(explode("\n", $entry, 3), 3, '');
+        [$schema, $record, $section, $parameters] = array_pad(explode("\n", $entry, 4), 4, '');
 
-        return ['schema' => $schema, 'record' => $record, 'section' => $section];
+        return ['schema' => $schema, 'record' => $record, 'section' => $section, 'parameters' => self::parameters($parameters)];
+    }
+
+    /** @return array<string, string> */
+    private static function parameters(string $json): array
+    {
+        $decoded = $json === '' ? null : json_decode($json, true);
+
+        return is_array($decoded) ? array_map('strval', array_filter($decoded, 'is_scalar')) : [];
     }
 
     /** @return array<string, string> one kind of the map, whole */
@@ -197,7 +226,7 @@ final class SitePageAddressCache
             $stored = $this->stored($site, $locale, $kind, $shard);
             if ($stored === null) {
                 $whole = $this->map($site, $locale)[match ($kind) {
-                    self::ADDRESSES => 0, self::RECORDS => 1, self::ITEMS => 2, default => 3,
+                    self::ADDRESSES => 0, self::RECORDS => 1, self::ITEMS => 2, self::STATES => 4, default => 3,
                 }];
 
                 return $whole[$key] ?? null;
@@ -244,7 +273,7 @@ final class SitePageAddressCache
         return $found;
     }
 
-    /** @return array{0: array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: array<string, string>} address => page, page => address, address => record, record => address */
+    /** @return array{0: array<string, string>, 1: array<string, string>, 2: array<string, string>, 3: array<string, string>, 4: array<string, string>} address => page, page => address, address => record, record => address, address => node's state */
     private function map(string $site, string $locale): array
     {
         $key = $site . "\n" . $locale;
@@ -257,16 +286,19 @@ final class SitePageAddressCache
         $addresses = $schemaId === null ? [] : $this->addresses->build($schemaId, $site, $locale);
         $records = array_flip($addresses);
         // A page at the address of a record wins: a collision is refused when published, and an old one must not hide a page.
-        $items = $schemaId === null || $this->items === null ? [] : array_diff_key($this->items->build($schemaId, $site, $locale, $records), $addresses);
+        // So does a page at the address of a node's state (an exact address is stronger than a template), and a record.
+        $built = $schemaId === null || $this->items === null ? ['items' => [], 'states' => []] : $this->items->states($schemaId, $site, $locale, $records);
+        $items = array_diff_key($built['items'], $addresses);
+        $states = array_diff_key($built['states'], $addresses, $items);
         $itemAddresses = [];
         foreach ($items as $address => $entry) {
             $itemAddresses[self::item($entry)['record']] = (string) $address;
         }
         if ($this->cache !== null && $this->tree->connection()->transactionLevel() === 0) {
-            $this->store(self::PREFIX . $generation . '.' . $site . '.' . $locale, $addresses, $records, $items, $itemAddresses);
+            $this->store(self::PREFIX . $generation . '.' . $site . '.' . $locale, $addresses, $records, $items, $itemAddresses, $states);
         }
 
-        return $this->maps[$key] = [$addresses, $records, $items, $itemAddresses];
+        return $this->maps[$key] = [$addresses, $records, $items, $itemAddresses, $states];
     }
 
     /**
@@ -274,11 +306,12 @@ final class SitePageAddressCache
      * @param array<string, string> $records
      * @param array<string, string> $items
      * @param array<string, string> $itemAddresses
+     * @param array<string, string> $states
      */
-    private function store(string $scope, array $addresses, array $records, array $items, array $itemAddresses): void
+    private function store(string $scope, array $addresses, array $records, array $items, array $itemAddresses, array $states): void
     {
         $entries = [];
-        foreach ([self::ADDRESSES => $addresses, self::RECORDS => $records, self::ITEMS => $items, self::ITEM_ADDRESSES => $itemAddresses] as $kind => $map) {
+        foreach ([self::ADDRESSES => $addresses, self::RECORDS => $records, self::ITEMS => $items, self::ITEM_ADDRESSES => $itemAddresses, self::STATES => $states] as $kind => $map) {
             foreach ($map as $key => $value) {
                 $entries[$scope . '.' . $kind . (crc32((string) $key) % self::SHARDS)][(string) $key] = $value;
             }

@@ -56,6 +56,17 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
                 }
             }
         }
+        // A node's kind, its storage and the template of its address's tail agree (SiteNodeTemplate); a language's own
+        // values hold none of them.
+        if ($write->locale === null) {
+            $why = SiteNodeTemplate::whyNot($write->values);
+            foreach ($why === null && $this->records !== null ? $this->tree->sitesOf($write->schemaId) : [] as $site) {
+                $why ??= $this->records?->whyNotNode($write->values, $site);
+            }
+            if ($why !== null) {
+                throw new StorageRejected($why);
+            }
+        }
         $slug = $write->values[SitePagePath::SLUG_FIELD] ?? null;
         // A value of the wrong kind is the field types' to refuse, with their own reason.
         if (!is_string($slug)) {
