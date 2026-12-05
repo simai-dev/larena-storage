@@ -216,6 +216,7 @@
     "src/Contracts/StructureRoleRecordWrite.php",
     "src/Contracts/RequestSiteScope.php",
     "src/Console/Commands/StorageSiteRedirectsCommand.php",
+    "src/Console/Commands/StorageSiteStructuresCommand.php",
     "tests/Integration/SiteRedirectsTest.php",
     "tests/Integration/StorageWorkbenchProviderBindingTest.php",
     "tests/Unit/StarterStructureRolesIdempotencyTest.php",

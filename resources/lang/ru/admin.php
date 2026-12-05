@@ -733,6 +733,8 @@ return [
         'no_archived_storages' => 'В архиве хранилищ нет.',
         'show_archive' => 'Показать архив',
         'hide_archive' => 'Скрыть архив',
+        'show_service' => 'Показать служебные',
+        'hide_service' => 'Скрыть служебные',
         'archive_view' => 'Архив записей',
         'export_csv' => 'Экспорт CSV (видимые колонки)',
         'back_to_records' => 'К записям',
@@ -884,7 +886,7 @@ return [
         ],
     ],
     'first_run' => [
-        'site_pages' => 'Страницы сайта',
+        'site_pages' => 'Структура',
         // The page content fields the site pages get (SitePagesStorage::CONTENT_FIELDS) and content_mode's options.
         'site_page_fields' => [
             'seo_title' => 'Заголовок окна', 'seo_description' => 'Описание для поисковиков', 'canonical' => 'Канонический адрес', 'noindex' => 'Не показывать поисковикам',

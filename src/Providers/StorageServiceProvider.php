@@ -12,6 +12,7 @@ use Larena\Storage\Console\Commands\StorageBenchCommand;
 use Larena\Storage\Console\Commands\StorageDemoCommand;
 use Larena\Storage\Console\Commands\StorageSitePagesAdoptCommand;
 use Larena\Storage\Console\Commands\StorageSiteRedirectsCommand;
+use Larena\Storage\Console\Commands\StorageSiteStructuresCommand;
 use Larena\Core\Contracts\SiteBindings;
 use Larena\Storage\Contracts\RequestSiteScope;
 use Larena\Storage\Contracts\StructureRoleChoice;
@@ -446,6 +447,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(StarterStructureRoles::class),
             $app->make(SitePagesStorage::class),
             $app->make(SiteRedirectsStorage::class),
+            $app->make(PublicationLifecycle::class),
         ));
         $this->registerSiteRedirects();
         $this->registerSitePages();
@@ -897,6 +899,7 @@ final class StorageServiceProvider extends ServiceProvider
                 StorageDemoCommand::class,
                 StorageSitePagesAdoptCommand::class,
                 StorageSiteRedirectsCommand::class,
+                StorageSiteStructuresCommand::class,
                 DocumentPortReceiptSweepCommand::class,
             ]);
             $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {

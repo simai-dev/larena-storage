@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\FirstRun;
 
 use Illuminate\Database\ConnectionInterface;
+use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StructureRoleRegistry;
 use Larena\Storage\Enums\RoleLifecycle;
@@ -14,7 +15,8 @@ use Larena\Storage\SiteRedirect\SiteRedirectsStorage;
 
 /**
  * The storages of a new site («Создать сайт», larena-specs docs/architecture/2026-10-29-sites-work-plan.md, step 2.9):
- * its «Страницы сайта» with a Home page as a draft, and its «Переадресации».
+ * its «Страницы сайта» with a published Home page, so the site opens at `/` at once (larena-specs
+ * docs/project-management/site-architecture/answers-layout-and-sites.md §4, block 1), and its «Переадресации».
  *
  * The first site's pages are the schema `site.pages`, adopted in place (SitePagesStorage), and there is one such schema
  * per installation. Every other site's pages are an ordinary storage with its own schema, bound to the pages role in that
@@ -36,6 +38,7 @@ final readonly class NewSiteStorages
         private StarterStructureRoles $starterRoles,
         private SitePagesStorage $pages,
         private SiteRedirectsStorage $redirects,
+        private ?PublicationLifecycle $publications = null,
     ) {
     }
 
@@ -71,7 +74,9 @@ final readonly class NewSiteStorages
         }
         $home = null;
         if (!$this->database->table(self::RECORDS)->where('schema_id', $schemaId)->exists()) {
-            $home = $this->workbench->createRecord($dataScope, SitePagesStorage::STRUCTURE_ID, StarterSite::homeValues($siteName, $locale), $actor)->recordId;
+            $written = $this->workbench->createRecord($dataScope, SitePagesStorage::STRUCTURE_ID, StarterSite::homeValues($siteName, $locale, true), $actor);
+            $home = $written->recordId;
+            $this->publications?->publish($schemaId, $home, $siteRef, $locale, $written->revision, $actor, $correlationId);
         }
         foreach ($this->redirects->create($actor, $siteRef, $locale, $correlationId)['sites'] as $receipt) {
             if ($receipt['state'] === SiteRedirectsStorage::REFUSED) {

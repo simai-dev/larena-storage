@@ -49,7 +49,7 @@ final readonly class SitePagesStorage
 
     public const LABEL_KEY = 'larena-storage::admin.first_run.site_pages';
 
-    public const DEFAULT_LABEL = 'Site pages';
+    public const DEFAULT_LABEL = 'Structure';
 
     /** The page content fields, in the order they are added. */
     public const CONTENT_FIELDS = ['content_mode', 'body', 'blocks'];

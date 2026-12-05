@@ -240,7 +240,7 @@ try {
     storageViewExpect(json_encode($published->calls) === json_encode([[SITE_PAGES_ACTOR, $home, 'ru']]), 'the first run did not publish the Home page in the language chosen');
     storageViewExpect($contributor->state() === FirstRunContributor::STATE_INITIALIZED, 'the adopted site pages do not read as initialized');
     $structure = $workbench->readStructure(SITE_PAGES_SCOPE, SitePagesStorage::STRUCTURE_ID, SITE_PAGES_ACTOR);
-    storageViewExpect($structure->adopted() && $structure->schema->schemaId === StarterSite::SCHEMA_ID && $structure->label === 'Страницы сайта'
+    storageViewExpect($structure->adopted() && $structure->schema->schemaId === StarterSite::SCHEMA_ID && $structure->label === 'Структура'
         && $structure->recordOwnerPrefix === SitePagesStorage::OWNER_REF_PREFIX && $structure->recordOwnerField === 'slug',
         'the first run did not adopt the site pages as «Страницы сайта»');
     $listed = array_map(static fn ($item): string => $item->structureId, $workbench->listStructures(SITE_PAGES_SCOPE, SITE_PAGES_ACTOR));
@@ -310,7 +310,7 @@ try {
     $before = sitePagesCounts($connection);
     [$status, $receipt] = sitePagesCommand($pages, ['--actor' => SITE_PAGES_ACTOR, '--dry-run' => true]);
     storageViewExpect($status === 0 && $receipt['status'] === 'planned' && $receipt['state'] === 'ready' && $receipt['records'] === 1
-        && $receipt['structure_id'] === SitePagesStorage::STRUCTURE_ID && $receipt['label'] === 'Site pages'
+        && $receipt['structure_id'] === SitePagesStorage::STRUCTURE_ID && $receipt['label'] === 'Structure'
         && $receipt['writes'] === ['schema_versions' => 2, 'structures' => 1, 'record_versions' => 0]
         && $receipt['content_fields'] === SitePagesStorage::CONTENT_FIELDS, 'the dry run does not plan the adoption and the content fields');
     storageViewExpect(sitePagesCounts($connection) === $before && $before['structures'] === 0, 'the dry run wrote');
@@ -324,7 +324,7 @@ try {
     storageViewExpect(array_keys(sitePagesContentFields($workbench)) === SitePagesStorage::CONTENT_FIELDS, 'the adopted pages lack the content fields');
     $read = $workbench->readRecord(SITE_PAGES_SCOPE, SitePagesStorage::STRUCTURE_ID, $home, SITE_PAGES_ACTOR);
     storageViewExpect($read->values['title'] === 'Home' && $read->state === 'active', 'the adopted Home page does not read with its id');
-    storageViewExpect($workbench->readStructure(SITE_PAGES_SCOPE, SitePagesStorage::STRUCTURE_ID, SITE_PAGES_ACTOR)->label === 'Страницы сайта',
+    storageViewExpect($workbench->readStructure(SITE_PAGES_SCOPE, SitePagesStorage::STRUCTURE_ID, SITE_PAGES_ACTOR)->label === 'Структура',
         'the storage is not named in the asked language');
     [$status, $receipt] = sitePagesCommand($pages, ['--actor' => SITE_PAGES_ACTOR]);
     storageViewExpect($status === 0 && $receipt['state'] === DatabaseStorageWorkbench::ALREADY_ADOPTED && sitePagesCounts($connection) === $after,

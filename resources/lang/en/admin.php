@@ -733,6 +733,8 @@ return [
         'no_archived_storages' => 'No archived storages.',
         'show_archive' => 'Show archive',
         'hide_archive' => 'Hide archive',
+        'show_service' => 'Show service storages',
+        'hide_service' => 'Hide service storages',
         'archive_view' => 'Record archive',
         'export_csv' => 'Export CSV (visible columns)',
         'back_to_records' => 'Back to records',
@@ -884,7 +886,7 @@ return [
         ],
     ],
     'first_run' => [
-        'site_pages' => 'Site pages',
+        'site_pages' => 'Structure',
         // The page content fields the site pages get (SitePagesStorage::CONTENT_FIELDS) and content_mode's options.
         'site_page_fields' => [
             'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
