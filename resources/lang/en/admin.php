@@ -895,7 +895,7 @@ return [
             'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
             'visible_in_menu' => 'Show in menus',
             'records_storage' => 'Gives out records of',
-            'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template',
+            'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template', 'node_states' => 'States',
             'slug' => 'Address', 'title' => 'Title', 'order_index' => 'Order', 'target' => 'Target', 'description' => 'Description',
             'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
             'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks',

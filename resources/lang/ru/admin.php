@@ -895,7 +895,7 @@ return [
             'seo_title' => 'Заголовок окна', 'seo_description' => 'Описание для поисковиков', 'canonical' => 'Канонический адрес', 'noindex' => 'Не показывать поисковикам',
             'visible_in_menu' => 'Показывать в меню',
             'records_storage' => 'Выдаёт записи',
-            'node_kind' => 'Тип узла', 'node_kind_static' => 'Статический', 'node_kind_dynamic' => 'Динамический', 'node_template' => 'Шаблон адреса',
+            'node_kind' => 'Тип узла', 'node_kind_static' => 'Статический', 'node_kind_dynamic' => 'Динамический', 'node_template' => 'Шаблон адреса', 'node_states' => 'Состояния',
             'slug' => 'Адрес', 'title' => 'Название', 'order_index' => 'Порядок', 'target' => 'Цель', 'description' => 'Описание',
             'content_mode' => 'Форма содержимого', 'body' => 'Текст', 'blocks' => 'Блоки',
             'content_mode_text' => 'Текст', 'content_mode_blocks' => 'Блоки',

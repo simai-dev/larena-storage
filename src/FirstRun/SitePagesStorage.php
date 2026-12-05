@@ -63,6 +63,13 @@ final readonly class SitePagesStorage
     /** «Шаблон адреса»: the tail of a dynamic node's address, `{раздел?}/{новость?}` (SiteNodeTemplate). */
     public const TEMPLATE_FIELD = 'node_template';
 
+    /**
+     * «Состояния»: a dynamic node's states, each with its own content and layout (model of the site, block 5; the site
+     * architect's correction 2026-12-05): content@1 of `larena.state` blocks, `{state, template?, blocks}` (Layout's
+     * PageContentStates). The node's `blocks` stay its own content only.
+     */
+    public const STATES_FIELD = 'node_states';
+
     public const KIND_STATIC = 'static';
 
     public const KIND_DYNAMIC = 'dynamic';
@@ -87,7 +94,7 @@ final readonly class SitePagesStorage
         'slug' => 'Address', 'title' => 'Title', 'order_index' => 'Order', 'target' => 'Target', 'description' => 'Description',
         'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
         'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks', 'records_storage' => 'Gives out records of', 'visible_in_menu' => 'Show in menus',
-        'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template',
+        'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template', 'node_states' => 'States',
         'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
     ];
 
@@ -285,7 +292,8 @@ final readonly class SitePagesStorage
     }
 
     /**
-     * A node's kind and the template of its address's tail (SiteNodeTemplate): both optional, shared by the languages.
+     * A node's kind and the template of its address's tail (SiteNodeTemplate): both optional, shared by the languages;
+     * and its states (STATES_FIELD), per language as its blocks are.
      *
      * @return list<array<string, mixed>>
      */
@@ -299,6 +307,8 @@ final readonly class SitePagesStorage
                 ]]],
             ['key' => self::TEMPLATE_FIELD, 'label' => $this->word(self::TEMPLATE_FIELD, $locale), 'position' => $afterPosition + 20, 'type' => 'string', 'type_version' => 2,
                 'required' => false, 'visibility' => 'public', 'constraints' => ['max_length' => 500]],
+            ['key' => self::STATES_FIELD, 'label' => $this->word(self::STATES_FIELD, $locale), 'position' => $afterPosition + 30, 'type' => 'content', 'type_version' => 1,
+                'required' => false, 'visibility' => 'public', 'localized' => true, 'constraints' => []],
         ];
     }
 
