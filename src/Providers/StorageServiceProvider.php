@@ -1039,6 +1039,9 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(StructureRoleChoice::class) ? $app->make(StructureRoleChoice::class) : null,
             $app->make(SiteRecordAddresses::class),
         ));
+        $this->app->singleton(\Larena\Storage\Runtime\RecordTreeParents::class, static fn (Application $app): \Larena\Storage\Runtime\RecordTreeParents => new \Larena\Storage\Runtime\RecordTreeParents(
+            $app->make(DatabaseManager::class)->connection(),
+        ));
         $this->app->scoped(\Larena\Storage\SitePage\SitePageMenu::class, static fn (Application $app): \Larena\Storage\SitePage\SitePageMenu => new \Larena\Storage\SitePage\SitePageMenu(
             $app->make(SitePageAddressCache::class),
             $app->make(SitePageTree::class),

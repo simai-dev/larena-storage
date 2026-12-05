@@ -126,6 +126,12 @@ $connection = $capsule->getConnection();
 // The application the safe file service reaches through Laravel's helpers: the database, words and the public address.
 $container = new Container();
 Container::setInstance($container);
+// Run with an application's vendor (Laravel's validation there), the safe file service's refusals need its validator.
+if (class_exists(\Illuminate\Validation\Factory::class) && class_exists(\Illuminate\Translation\Translator::class)) {
+    $container->instance('translator', new \Illuminate\Translation\Translator(new \Illuminate\Translation\ArrayLoader(), 'en'));
+    $container->singleton('validator', static fn (Container $app): \Illuminate\Validation\Factory => new \Illuminate\Validation\Factory($app->make('translator'), $app));
+    \Illuminate\Support\Facades\Facade::setFacadeApplication($container);
+}
 // The facades of the safe file service (DB) read this container.
 (new ReflectionMethod(Facade::class, 'setFacadeApplication'))->invoke(null, $container);
 $container->instance('db', $capsule->getDatabaseManager());
