@@ -93,8 +93,8 @@ final readonly class StorageSectionController
     ) {
     }
 
-    /** The service storages the list hides until asked for: a site's «Структура» (FirstRun's SitePagesStorage::STRUCTURE_ID). */
-    private const SERVICE_STRUCTURES = ['workbench.site_pages'];
+    /** The service storages the list hides until asked for: a site's «Структура» and its redirects. */
+    private const SERVICE_STRUCTURES = \Larena\Storage\Admin\StorageSectionGateway::SERVICE_STRUCTURES;
 
     public function index(Request $request): View|Response
     {

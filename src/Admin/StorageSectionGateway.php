@@ -47,6 +47,13 @@ use Throwable;
  */
 final readonly class StorageSectionGateway implements StorageWorkbenchGateway, StorageStructureSearch, StorageRecordSearch, \Larena\Admin\Contracts\StorageMenuStructures, StorageRecordsCreatedReader
 {
+    /**
+     * The service storages: a site's «Структура» (its pages, FirstRun's SitePagesStorage) and its redirects
+     * (SiteRedirectsStorage), edited in «Сайт» (navigation A, chunk 1). The section's list hides them until asked for;
+     * the admin menu does not draw them as rows of «Данные».
+     */
+    public const SERVICE_STRUCTURES = ['workbench.site_pages', 'workbench.site_redirects'];
+
     public const SURFACE = 'storage_section';
 
     /**
@@ -263,7 +270,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $listed = [];
         foreach (($state['status'] ?? null) === 'ok' && is_array($state['structures'] ?? null) ? $state['structures'] : [] as $structure) {
             if (($structure['archived'] ?? false) !== true && is_string($structure['structure_id'] ?? null)) {
-                $listed[] = ['structure_id' => $structure['structure_id'], 'label' => (string) ($structure['label'] ?? $structure['structure_id'])];
+                $listed[] = ['structure_id' => $structure['structure_id'], 'label' => (string) ($structure['label'] ?? $structure['structure_id'])]
+                    + (in_array($structure['structure_id'], self::SERVICE_STRUCTURES, true) ? ['service' => true] : []);
             }
         }
 
