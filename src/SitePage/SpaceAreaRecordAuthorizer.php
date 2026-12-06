@@ -32,6 +32,8 @@ final readonly class SpaceAreaRecordAuthorizer implements ActorOperationAuthoriz
     public function assertAllowed(string $actor, string $operation): void
     {
         $narrowed = self::NARROWED[$operation] ?? null;
-        $this->inner->assertAllowed($actor, $narrowed !== null && $this->area->isLimited($actor) ? $narrowed : $operation);
+        // Limited for this very operation: a site's reader who is a space's author reads the whole site but writes the
+        // space only, so the write is asked as the workbench's narrowed one and kept in the space (Stands, 1.7.55).
+        $this->inner->assertAllowed($actor, $narrowed !== null && $this->area->isLimited($actor, $narrowed) ? $narrowed : $operation);
     }
 }
