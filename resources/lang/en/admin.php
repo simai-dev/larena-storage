@@ -777,6 +777,9 @@ return [
         'purge_records_text' => 'The selected records are deleted and cannot be restored.',
         'storage_archived_notice' => 'This storage is archived: records can be viewed but not changed.',
         'count_approximate' => 'About ~:count records found.',
+        // The search box's hint: the fields it looks in (owner remark 07.12, T3).
+        'search_two' => ':first or :second',
+        'search_more' => ':first, :second and other fields',
         'count_exactly' => 'Count exactly',
         // The chart under a storage's records: new records per day (SIMAI Chart, sf-chart-line).
         'created_chart' => [
