@@ -113,6 +113,7 @@
     ],
     "scripts": {
         "test": [
+            "php tests/Support/own-sources-guard.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AccessScopedStorageRuntimeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryStorageRuntimeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/LaravelDatabaseStorageAdapterContractTest.php",
@@ -149,8 +150,8 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackImportTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackImportMySqlTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackSitePagesTest.php",
-        "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageScenarioDemoContentTest.php",
-        "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackAddMissingTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageScenarioDemoContentTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackAddMissingTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageFieldEncryptionTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageFieldEncryptionMySqlTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageFieldEncryptionRunTest.php",

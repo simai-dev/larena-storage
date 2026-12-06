@@ -492,7 +492,10 @@
     "src/Runtime/SchemaOperationHandlers.php",
     "tests/Support/storage-operation-runtime.php",
     "tests/Integration/StorageDeclaredOperationsTest.php",
-    "tests/Integration/WorkbenchSchemaOperationsTest.php"
+    "tests/Integration/WorkbenchSchemaOperationsTest.php",
+    "tests/Support/own-sources.php",
+    "tests/Support/own-sources-guard.php",
+    "tests/Support/structure-role-schema.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
