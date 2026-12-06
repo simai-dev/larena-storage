@@ -213,46 +213,86 @@ final readonly class SiteRecordAddresses
         if ($nodes === []) {
             return ['items' => [], 'states' => []];
         }
-        $source = $this->sourceLanguage($site, $locale);
-        $sourcePages = null;
         $storages = $this->storages($site);
+        $sourcePages = null;
         $held = [];
         $states = [];
         foreach ($nodes as $sectionId => $node) {
-            $structureId = $node['storage'];
-            $schemaId = $storages[$structureId]['schema'] ?? null;
-            $address = $pages[$sectionId] ?? null;
-            if ($address === null && $source !== null) {
-                $sourcePages ??= array_flip($this->addresses->build($pagesSchema, $site, $source));
-                $address = $sourcePages[$sectionId] ?? null;
-            }
-            $template = $schemaId === null ? null : $this->templateOf($site, $structureId, $node['template']);
-            if ($schemaId === null || $address === null || $template === null) {
-                continue;
-            }
-            $depth = strlen($address);
-            $after = null;
-            do {
-                $heads = $this->read->publishedHeadPage($schemaId, $site, $locale, self::CHUNK, $after);
-                foreach ($heads === [] ? [] : $this->placed($schemaId, $heads, $locale, $template) as $recordId => $placed) {
-                    $at = $address;
-                    $parameters = [];
-                    foreach ($placed as $name => $value) {
-                        $at = SitePagePath::under($at, $value);
-                        $parameters[$name] = $value;
-                        $json = json_encode($parameters, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-                        if (count($parameters) < count($placed)) {
-                            $states[$at][$depth][$sectionId] = $sectionId . "\n" . $json;
-                        } else {
-                            $held[$at][$depth][] = $schemaId . "\n" . $recordId . "\n" . $sectionId . "\n" . $json;
-                        }
+            foreach ($this->placedUnder($pagesSchema, $site, $locale, $pages, $sectionId, $node, $storages, $sourcePages) as [$schemaId, $recordId, $address, $placed]) {
+                $depth = strlen($address);
+                $at = $address;
+                $parameters = [];
+                foreach ($placed as $name => $value) {
+                    $at = SitePagePath::under($at, $value);
+                    $parameters[$name] = $value;
+                    $json = json_encode($parameters, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    if (count($parameters) < count($placed)) {
+                        $states[$at][$depth][$sectionId] = $sectionId . "\n" . $json;
+                    } else {
+                        $held[$at][$depth][] = $schemaId . "\n" . $recordId . "\n" . $sectionId . "\n" . $json;
                     }
                 }
-                $after = $heads === [] ? null : $heads[array_key_last($heads)]['record_id'];
-            } while (count($heads) === self::CHUNK);
+            }
         }
 
         return ['items' => self::longest($held), 'states' => self::longest(array_map(static fn (array $byDepth): array => array_map('array_values', $byDepth), $states))];
+    }
+
+    /**
+     * Where a dynamic node's records would stand in a language, record => address, before a page or a node with a longer
+     * address takes the address (SitePageAddressCache::closedOf()). Empty for a node that gives out nothing there.
+     *
+     * @param array<string, string> $pages the site's pages in that language, record => address
+     * @return array<string, string>
+     */
+    public function placedOf(string $pagesSchema, string $site, string $locale, array $pages, string $sectionId): array
+    {
+        $node = $this->nodesOf($pagesSchema, $site, $locale)[$sectionId] ?? null;
+        $placedAt = [];
+        $sourcePages = null;
+        foreach ($node === null ? [] : $this->placedUnder($pagesSchema, $site, $locale, $pages, $sectionId, $node, $this->storages($site), $sourcePages) as [, $recordId, $address, $placed]) {
+            $at = $address;
+            foreach ($placed as $value) {
+                $at = SitePagePath::under($at, $value);
+            }
+            $placedAt[$recordId] = $at;
+        }
+
+        return $placedAt;
+    }
+
+    /**
+     * A node's published records in a language with the segments its template gives them, under the node's address: a
+     * page out only in the source language stands in for it, as its children do there.
+     *
+     * @param array<string, string> $pages
+     * @param array{storage: string, template: mixed} $node
+     * @param array<string, array{schema: string, label: string}> $storages the site's (storages())
+     * @param array<string, string>|null $sourcePages the pages in the source language, address => record, read once when needed
+     * @return \Generator<int, array{0: string, 1: string, 2: string, 3: array<string, string>}>
+     */
+    private function placedUnder(string $pagesSchema, string $site, string $locale, array $pages, string $sectionId, array $node, array $storages, ?array &$sourcePages): \Generator
+    {
+        $structureId = $node['storage'];
+        $schemaId = $storages[$structureId]['schema'] ?? null;
+        $address = $pages[$sectionId] ?? null;
+        $source = $address === null ? $this->sourceLanguage($site, $locale) : null;
+        if ($source !== null) {
+            $sourcePages ??= array_flip($this->addresses->build($pagesSchema, $site, $source));
+            $address = $sourcePages[$sectionId] ?? null;
+        }
+        $template = $schemaId === null ? null : $this->templateOf($site, $structureId, $node['template']);
+        if ($schemaId === null || $address === null || $template === null) {
+            return;
+        }
+        $after = null;
+        do {
+            $heads = $this->read->publishedHeadPage($schemaId, $site, $locale, self::CHUNK, $after);
+            foreach ($heads === [] ? [] : $this->placed($schemaId, $heads, $locale, $template) as $recordId => $placed) {
+                yield [$schemaId, (string) $recordId, $address, $placed];
+            }
+            $after = $heads === [] ? null : $heads[array_key_last($heads)]['record_id'];
+        } while (count($heads) === self::CHUNK);
     }
 
     /**
