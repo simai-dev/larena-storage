@@ -1534,6 +1534,8 @@ final readonly class StorageSectionController
             $reason === 'storage_workbench_revision_conflict' => $recordWrite ? 'notice_record_conflict' : 'notice_conflict',
             $reason === 'storage_workbench_records_unconvertible' => 'notice_unconvertible',
             $reason === 'storage_workbench_field_options_invalid' => 'notice_options_invalid',
+            // A storage a site's role holds is not deleted: it says what to do first (the site architect, 2026-12-06).
+            $reason === 'storage_workbench_structure_role_bound' => 'notice_purge_role_bound',
             // A list still being built: a permanent deletion waits for the lists of the storages that point here.
             $reason === StorageSectionGateway::VIEW_NOT_READY => in_array($action, ['record.purge', 'structure.purge'], true)
                 ? 'notice_related_list_not_ready' : 'notice_list_not_ready',

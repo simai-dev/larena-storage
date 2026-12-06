@@ -437,6 +437,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 in_array($exception->reasonCode, self::FIELD_OPTION_REASONS, true) => $exception->reasonCode,
                 in_array($exception->reasonCode, self::ENCRYPTION_REASONS, true) => $exception->reasonCode,
                 in_array($exception->reasonCode, ['storage_role_binding_published', 'storage_binding_unknown'], true) => $exception->reasonCode,
+                // A permanent deletion of a storage a site's role holds: the page says to unbind it first.
+                $exception->reasonCode === 'storage_workbench_structure_role_bound' => $exception->reasonCode,
                 // Lowering «Хранить изменений» without the plan, or on a plan that moved: the panel asks again.
                 in_array($exception->reasonCode, [StorageWorkbenchHistoryKeepPlan::PLAN_REQUIRED, StorageWorkbenchHistoryKeepPlan::PLAN_STALE], true) => $exception->reasonCode,
                 // A site page's or record's address refused: the panel says why in its own words.
