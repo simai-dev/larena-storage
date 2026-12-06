@@ -805,6 +805,8 @@ return [
         'notice_structure_archive' => 'Хранилище перенесено в архив.',
         'notice_structure_restore' => 'Хранилище восстановлено.',
         'notice_structure_purge' => 'Хранилище удалено навсегда.',
+        'notice_structure_unbind_role' => 'Хранилище отвязано от роли на этом сайте.',
+        'notice_purge_role_bound' => 'Хранилище нельзя удалить навсегда, пока оно привязано к роли сайта. Сначала отвяжите хранилище от сайта.',
         'notice_record_create' => 'Запись создана.',
         'notice_record_update' => 'Запись сохранена.',
         'notice_record_archive' => 'Запись перемещена в архив.',

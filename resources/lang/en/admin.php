@@ -805,6 +805,8 @@ return [
         'notice_structure_archive' => 'The storage is in the archive.',
         'notice_structure_restore' => 'The storage is restored.',
         'notice_structure_purge' => 'The storage is deleted permanently.',
+        'notice_structure_unbind_role' => 'The storage is unbound from the role on this site.',
+        'notice_purge_role_bound' => 'The storage cannot be deleted permanently while it is bound to a role of a site. Unbind it from the site first.',
         'notice_record_create' => 'The record is created.',
         'notice_record_update' => 'The record is saved.',
         'notice_record_archive' => 'The record is in the archive.',
