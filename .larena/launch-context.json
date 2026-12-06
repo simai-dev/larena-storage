@@ -487,7 +487,12 @@
     "src/Contracts/StorageWorkbenchChangeReason.php",
     "src/Admin/Search/StorageSchemaRecordsSearchSource.php",
     "tests/Admin/StorageChangeReasonTest.php",
-    "tests/Admin/StorageSchemaRecordsSearchTest.php"
+    "tests/Admin/StorageSchemaRecordsSearchTest.php",
+    "src/Runtime/WorkbenchOperationHandlers.php",
+    "src/Runtime/SchemaOperationHandlers.php",
+    "tests/Support/storage-operation-runtime.php",
+    "tests/Integration/StorageDeclaredOperationsTest.php",
+    "tests/Integration/WorkbenchSchemaOperationsTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

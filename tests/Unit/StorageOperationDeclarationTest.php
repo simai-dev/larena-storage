@@ -15,7 +15,7 @@ use Larena\Storage\Registry\StorageOperationProvider;
 $provider = new StorageOperationProvider();
 $operations = $provider->operations();
 
-larena_storage_role_assert(count($operations) === 34, 'waves A to E, batch 7 D2, the relation delete, the public list, the storage export and import and the encryption explain declare thirty-four operations, got ' . count($operations));
+larena_storage_role_assert(count($operations) === 46, 'waves A to E, batch 7 D2, the relation delete, the public list, the storage export and import, the encryption explain and the twelve of the TZ-against-code slice declare forty-six operations, got ' . count($operations));
 
 $names = array_map(static fn (array $o): string => $o['declaration']->name, $operations);
 sort($names);
@@ -39,7 +39,12 @@ larena_storage_role_assert($names === [
     'storage.read.published_projection',
     'storage.read.resolve_key',
     'storage.record.create',
+    'storage.record.delete',
+    'storage.record.restore',
     'storage.record.update',
+    'storage.record_list.explain',
+    'storage.record_list.query',
+    'storage.record_list.read',
     'storage.relation.define',
     'storage.relation.delete_record',
     'storage.relation.explain',
@@ -49,8 +54,15 @@ larena_storage_role_assert($names === [
     'storage.role.list_structures',
     'storage.role.register',
     'storage.role.validate_structure',
+    'storage.schema.diff',
+    'storage.schema.register',
+    'storage.schema.validate',
+    'storage.schema_migration.dry_run',
     'storage.sitepack.export',
     'storage.sitepack.import',
+    'storage.structure.archive',
+    'storage.structure.purge',
+    'storage.structure.restore',
     'storage.tree.ancestors',
     'storage.tree.children',
     'storage.tree.move',
@@ -68,6 +80,8 @@ foreach ($operations as $operation) {
             'storage.handler.record',
             'storage.handler.sitepack',
             'storage.handler.encryption',
+            'storage.handler.workbench',
+            'storage.handler.schema',
         ], true),
         $operation['declaration']->name . ' binds to a storage handler',
     );
@@ -83,10 +97,10 @@ $registry = DeclaredOperationRegistry::fromProviders([new CoreOperationProvider(
 // which is core's business and not Storage's. The claim that matters is that the
 // two catalogues compose into one without either losing an entry.
 $coreCount = count($registry->list('larena/core'));
-larena_storage_role_assert(count($registry->list('larena/storage')) === 34, 'storage declares 34 operations');
+larena_storage_role_assert(count($registry->list('larena/storage')) === 46, 'storage declares 46 operations');
 larena_storage_role_assert($coreCount >= 22, 'core contributes at least the operations Batch 3 declared, got ' . $coreCount);
 larena_storage_role_assert(
-    count($registry->list()) === $coreCount + 34,
+    count($registry->list()) === $coreCount + 46,
     'one catalogue holds both packages with nothing lost',
 );
 
@@ -141,10 +155,19 @@ larena_storage_role_assert(
         'storage.relation.read',
         'storage.role.manage',
         'storage.role.read',
+        'storage.schema.create',
+        'storage.schema_migration.diff',
         'storage.sitepack.export',
         'storage.sitepack.import',
+        'storage.workbench.record.archive',
+        'storage.workbench.record.list',
+        'storage.workbench.record.read',
+        'storage.workbench.record.restore',
+        'storage.workbench.structure.archive',
+        'storage.workbench.structure.purge',
+        'storage.workbench.structure.restore',
     ],
-    'waves A to E use twelve access codes, batch 7 D2 adds record create and update, the storage export and import their own: ' . implode(', ', array_keys($scopes)),
+    'waves A to E use twelve access codes, batch 7 D2 adds record create and update, the storage export and import their own, the TZ-against-code slice the schema and workbench codes its actions already asked: ' . implode(', ', array_keys($scopes)),
 );
 
 // Publish, unpublish, schedule and archive are four separate access codes, which is
@@ -173,6 +196,21 @@ foreach (['storage.tree.children', 'storage.tree.ancestors', 'storage.relation.r
     $declaration = $registry->describe($read);
     larena_storage_role_assert($declaration->isRead(), $read . ' is a read');
     larena_storage_role_assert($declaration->auditEvent === null);
+}
+
+// The TZ-against-code slice: a structure purge removes records for good, so it is irreversible and always asks; a
+// schema registration cannot be taken back, so it asks too; archive and restore are reversible changes.
+$purge = $registry->describe('storage.structure.purge');
+larena_storage_role_assert($purge->riskClass === OperationRiskClass::Irreversible && $purge->reversible === false);
+larena_storage_role_assert((new \Larena\Core\Runtime\RiskClassConfirmationPolicy())->requiresConfirmation($purge));
+larena_storage_role_assert((new \Larena\Core\Runtime\RiskClassConfirmationPolicy())->requiresConfirmation($registry->describe('storage.schema.register')));
+foreach (['storage.record.delete', 'storage.record.restore', 'storage.structure.archive', 'storage.structure.restore'] as $change) {
+    $declaration = $registry->describe($change);
+    larena_storage_role_assert($declaration->riskClass === OperationRiskClass::Change && $declaration->reversible, $change . ' is a reversible change');
+    larena_storage_role_assert($declaration->receiptSchema !== null, $change . ' declares its proposal receipt');
+}
+foreach (['storage.record_list.query', 'storage.record_list.read', 'storage.record_list.explain', 'storage.schema.validate', 'storage.schema.diff', 'storage.schema_migration.dry_run'] as $read) {
+    larena_storage_role_assert($registry->describe($read)->isRead(), $read . ' is a read');
 }
 
 echo "Storage operation declarations passed.\n";
