@@ -133,11 +133,12 @@ final class SitePageAddressCache
 
     /**
      * A dynamic node's records that the site does not open in a language because something else answers at their
-     * address (block 2, step 2; site architect, 2026-12-05): a page there, or a record of a node with a longer address
-     * (П-10: the longer address wins). By the address of what takes them, the page's or the node's => how many records it
-     * closes. A record that shares its address with another of the node's own is not counted: nothing else took it.
+     * address (block 2, step 2; site architect, 2026-12-05 and 2026-12-06): a page at that very address (rule 7, a static
+     * page inside a dynamic node), or a record of a node with a longer address (П-10: the longer address wins). By the
+     * address of what takes them: how many records it closes and whether it is a page (`page`) or a node (`node`). A
+     * record that shares its address with another of the node's own is not counted: nothing else took it.
      *
-     * @return array<string, int>
+     * @return array<string, array{count: int, by: 'page'|'node'}>
      */
     public function closedOf(string $site, string $locale, string $nodeId): array
     {
@@ -154,13 +155,20 @@ final class SitePageAddressCache
         $items = $this->every($site, $locale, self::ITEMS, 2);
         $closed = [];
         foreach ($placed as $at) {
-            $by = $byAddress[$at] ?? (isset($items[$at]) ? self::item($items[$at])['section'] : null);
-            if ($by !== null && $by !== $nodeId) {
-                $address = $pages[$by] ?? $by;
-                $closed[$address] = ($closed[$address] ?? 0) + 1;
+            if (isset($byAddress[$at])) {
+                [$by, $kind] = [$byAddress[$at], 'page'];
+            } elseif (isset($items[$at])) {
+                [$by, $kind] = [self::item($items[$at])['section'], 'node'];
+            } else {
+                continue;
             }
+            if ($by === $nodeId) {
+                continue;
+            }
+            $address = $pages[$by] ?? $by;
+            $closed[$address] = ['count' => ($closed[$address]['count'] ?? 0) + 1, 'by' => $kind];
         }
-        arsort($closed);
+        uasort($closed, static fn (array $a, array $b): int => $b['count'] <=> $a['count']);
 
         return $closed;
     }
