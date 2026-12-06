@@ -94,3 +94,25 @@ operations:
   - code: content.item.update
     risk: high
     audit: always
+  # The workbench codes the registry operations of the TZ-against-code slice name (2026-12-06).
+  - code: storage.workbench.record.list
+    risk: high
+    audit: denial
+  - code: storage.workbench.record.read
+    risk: high
+    audit: denial
+  - code: storage.workbench.record.archive
+    risk: critical
+    audit: always
+  - code: storage.workbench.record.restore
+    risk: critical
+    audit: always
+  - code: storage.workbench.structure.archive
+    risk: critical
+    audit: always
+  - code: storage.workbench.structure.restore
+    risk: critical
+    audit: always
+  - code: storage.workbench.structure.purge
+    risk: critical
+    audit: always

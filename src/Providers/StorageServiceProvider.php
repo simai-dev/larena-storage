@@ -150,6 +150,8 @@ use Larena\Storage\Runtime\PublishedKeyUniqueness;
 use Larena\Storage\Runtime\PublishedRecordsArePublic;
 use Larena\Storage\Runtime\ReadContractOperationHandlers;
 use Larena\Storage\Runtime\RecordOperationHandlers;
+use Larena\Storage\Runtime\SchemaOperationHandlers;
+use Larena\Storage\Runtime\WorkbenchOperationHandlers;
 use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
 use Larena\Core\Runtime\OperationHandlerCatalog;
@@ -491,6 +493,8 @@ final class StorageServiceProvider extends ServiceProvider
                     'storage.handler.record' => RecordOperationHandlers::class,
                     'storage.handler.sitepack' => StorageSitePackOperationHandlers::class,
                     'storage.handler.encryption' => StorageEncryptionOperationHandlers::class,
+                    'storage.handler.workbench' => WorkbenchOperationHandlers::class,
+                    'storage.handler.schema' => SchemaOperationHandlers::class,
                 ] as $ref => $class) {
                     if (!$catalog->has($ref)) {
                         $catalog->register($ref, static fn (): OperationHandler => $app->make($class));

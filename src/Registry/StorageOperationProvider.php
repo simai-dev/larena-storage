@@ -15,7 +15,9 @@ use Larena\Storage\Runtime\PublicationOperationHandlers;
 use Larena\Storage\Runtime\ReadContractOperationHandlers;
 use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\Runtime\RelationOperationHandlers;
+use Larena\Storage\Runtime\SchemaOperationHandlers;
 use Larena\Storage\Runtime\StructureRoleOperationHandlers;
+use Larena\Storage\Runtime\WorkbenchOperationHandlers;
 use Larena\Storage\SitePack\StorageSitePackOperationHandlers;
 
 /**
@@ -79,6 +81,8 @@ final class StorageOperationProvider implements OperationProvider
             ...RecordOperationHandlers::descriptors(),
             ...StorageSitePackOperationHandlers::descriptors(),
             ...StorageEncryptionOperationHandlers::descriptors(),
+            ...WorkbenchOperationHandlers::descriptors(),
+            ...SchemaOperationHandlers::descriptors(),
         ];
     }
 
@@ -118,6 +122,14 @@ final class StorageOperationProvider implements OperationProvider
 
         foreach (array_keys(StorageEncryptionOperationHandlers::descriptors()) as $name) {
             $refs[$name] = 'storage.handler.encryption';
+        }
+
+        foreach (array_keys(WorkbenchOperationHandlers::descriptors()) as $name) {
+            $refs[$name] = 'storage.handler.workbench';
+        }
+
+        foreach (array_keys(SchemaOperationHandlers::descriptors()) as $name) {
+            $refs[$name] = 'storage.handler.schema';
         }
 
         return $refs;

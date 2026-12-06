@@ -2699,3 +2699,771 @@ operations:
             type: 'object'
             additionalProperties: true
       required: []
+  # The TZ-against-code slice (2026-12-06): actions the code already had under another name, declared under the
+  # names of the TZ. Each calls the workbench or storage method the admin calls, with its access code and audit event.
+  - name: 'storage.record_list.query'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.workbench.record.list'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        filters:
+          type: 'object'
+          additionalProperties: true
+        search:
+          type: 'string'
+          maxLength: 200
+        sort:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: true
+        limit:
+          type: 'integer'
+          minimum: 1
+          maximum: 100
+        continuation:
+          type: 'string'
+          maxLength: 2048
+        include_archived:
+          type: 'boolean'
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        records:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: true
+        continuation:
+          type:
+            - 'string'
+            - 'null'
+          maxLength: 2048
+        matched_count:
+          type: 'integer'
+        count_exact:
+          type: 'boolean'
+      required:
+        - 'records'
+        - 'continuation'
+        - 'matched_count'
+        - 'count_exact'
+  - name: 'storage.record_list.read'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.workbench.record.read'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        record_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 39
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'record_id'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: true
+      required:
+        - 'record'
+  - name: 'storage.record_list.explain'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.workbench.record.list'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+    output:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        structure_id:
+          type: 'string'
+          maxLength: 120
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        source:
+          type: 'string'
+          enum:
+            - 'view'
+        path:
+          type: 'string'
+          enum:
+            - 'view'
+            - 'view_build_first'
+        view_state:
+          type:
+            - 'string'
+            - 'null'
+          maxLength: 16
+        fields:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: true
+      required:
+        - 'structure_id'
+        - 'schema_id'
+        - 'source'
+        - 'path'
+        - 'fields'
+  - name: 'storage.record.delete'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.workbench.record.archive'
+    audit_event: 'storage.record.deleted'
+    idempotency_key: 'record_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        record_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 39
+        expected_revision:
+          type: 'integer'
+          minimum: 1
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'record_id'
+        - 'expected_revision'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            structure_id:
+              type: 'string'
+              maxLength: 120
+            scope_ref:
+              type: 'string'
+              maxLength: 191
+            record_id:
+              type: 'string'
+              maxLength: 39
+            revision:
+              type: 'integer'
+            state:
+              type: 'string'
+              maxLength: 16
+          required:
+            - 'structure_id'
+            - 'scope_ref'
+            - 'record_id'
+            - 'revision'
+            - 'state'
+      required:
+        - 'record'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.record.restore'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.workbench.record.restore'
+    audit_event: 'storage.record.restored'
+    idempotency_key: 'record_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        record_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 39
+        expected_revision:
+          type: 'integer'
+          minimum: 1
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'record_id'
+        - 'expected_revision'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            structure_id:
+              type: 'string'
+              maxLength: 120
+            scope_ref:
+              type: 'string'
+              maxLength: 191
+            record_id:
+              type: 'string'
+              maxLength: 39
+            revision:
+              type: 'integer'
+            state:
+              type: 'string'
+              maxLength: 16
+          required:
+            - 'structure_id'
+            - 'scope_ref'
+            - 'record_id'
+            - 'revision'
+            - 'state'
+      required:
+        - 'record'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.structure.archive'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.workbench.structure.archive'
+    audit_event: 'storage.workbench.structure.archived'
+    idempotency_key: 'structure_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        expected_version:
+          type: 'integer'
+          minimum: 1
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'expected_version'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        structure:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            structure_id:
+              type: 'string'
+              maxLength: 120
+            scope_ref:
+              type: 'string'
+              maxLength: 191
+            version:
+              type: 'integer'
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            archived:
+              type: 'boolean'
+          required:
+            - 'structure_id'
+            - 'scope_ref'
+            - 'version'
+            - 'schema_id'
+            - 'archived'
+      required:
+        - 'structure'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.structure.restore'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.workbench.structure.restore'
+    audit_event: 'storage.workbench.structure.restored'
+    idempotency_key: 'structure_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        expected_version:
+          type: 'integer'
+          minimum: 1
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'expected_version'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        structure:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            structure_id:
+              type: 'string'
+              maxLength: 120
+            scope_ref:
+              type: 'string'
+              maxLength: 191
+            version:
+              type: 'integer'
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            archived:
+              type: 'boolean'
+          required:
+            - 'structure_id'
+            - 'scope_ref'
+            - 'version'
+            - 'schema_id'
+            - 'archived'
+      required:
+        - 'structure'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.structure.purge'
+    execution_mode: 'sync'
+    risk: 'irreversible'
+    reversible: false
+    access_scope: 'storage.workbench.structure.purge'
+    audit_event: 'storage.workbench.structure.purged'
+    idempotency_key: 'structure_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        scope_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+        structure_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        expected_version:
+          type: 'integer'
+          minimum: 1
+      required:
+        - 'scope_ref'
+        - 'structure_id'
+        - 'expected_version'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        purged:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            structure_id:
+              type: 'string'
+              maxLength: 120
+            scope_ref:
+              type: 'string'
+              maxLength: 191
+            record_count:
+              type: 'integer'
+            version_count:
+              type: 'integer'
+            structure_purged:
+              type: 'boolean'
+          required:
+            - 'structure_id'
+            - 'scope_ref'
+            - 'record_count'
+            - 'version_count'
+            - 'structure_purged'
+      required:
+        - 'purged'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.schema.register'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: false
+    access_scope: 'storage.schema.create'
+    audit_event: 'storage.schema.created'
+    idempotency_key: 'definition'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        definition:
+          type: 'object'
+          additionalProperties: true
+      required:
+        - 'definition'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            schema_version:
+              type: 'integer'
+            owner_package:
+              type: 'string'
+              maxLength: 120
+            field_count:
+              type: 'integer'
+            definition_hash:
+              type: 'string'
+              maxLength: 128
+          required:
+            - 'schema_id'
+            - 'schema_version'
+            - 'owner_package'
+            - 'field_count'
+            - 'definition_hash'
+      required:
+        - 'schema'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  - name: 'storage.schema.validate'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.schema.create'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        definition:
+          type: 'object'
+          additionalProperties: true
+      required:
+        - 'definition'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        valid:
+          type: 'boolean'
+        reason_code:
+          type:
+            - 'string'
+            - 'null'
+          maxLength: 120
+        schema_id:
+          type:
+            - 'string'
+            - 'null'
+          maxLength: 120
+        field_count:
+          type: 'integer'
+      required:
+        - 'valid'
+        - 'reason_code'
+        - 'schema_id'
+        - 'field_count'
+  - name: 'storage.schema.diff'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.schema_migration.diff'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        schema_version:
+          type: 'integer'
+          minimum: 1
+        definition:
+          type: 'object'
+          additionalProperties: true
+      required:
+        - 'schema_id'
+        - 'schema_version'
+        - 'definition'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        source_version:
+          type: 'integer'
+        target_version:
+          type: 'integer'
+        compatible:
+          type: 'boolean'
+        compatibility_class:
+          type: 'string'
+          maxLength: 64
+        added_optional_field_count:
+          type: 'integer'
+        record_count:
+          type: 'integer'
+        reason_codes:
+          type: 'array'
+          items:
+            type: 'string'
+            maxLength: 120
+      required:
+        - 'schema_id'
+        - 'source_version'
+        - 'target_version'
+        - 'compatible'
+        - 'compatibility_class'
+        - 'added_optional_field_count'
+        - 'record_count'
+        - 'reason_codes'
+  - name: 'storage.schema_migration.dry_run'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.schema_migration.diff'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          minLength: 1
+          maxLength: 120
+        schema_version:
+          type: 'integer'
+          minimum: 1
+        definition:
+          type: 'object'
+          additionalProperties: true
+      required:
+        - 'schema_id'
+        - 'schema_version'
+        - 'definition'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        source_version:
+          type: 'integer'
+        target_version:
+          type: 'integer'
+        compatible:
+          type: 'boolean'
+        compatibility_class:
+          type: 'string'
+          maxLength: 64
+        added_optional_field_count:
+          type: 'integer'
+        record_count:
+          type: 'integer'
+        reason_codes:
+          type: 'array'
+          items:
+            type: 'string'
+            maxLength: 120
+      required:
+        - 'schema_id'
+        - 'source_version'
+        - 'target_version'
+        - 'compatible'
+        - 'compatibility_class'
+        - 'added_optional_field_count'
+        - 'record_count'
+        - 'reason_codes'
