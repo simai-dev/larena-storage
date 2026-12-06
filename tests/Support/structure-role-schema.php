@@ -9,7 +9,10 @@ declare(strict_types=1);
  * application is tried first, the same way larena/access does for its own
  * cross-package tests.
  */
+require_once __DIR__ . '/own-sources.php';
+
 (static function (): void {
+    larena_storage_prefer_own_sources();
     if (class_exists(\Larena\Core\Registry\DeclaredOperationRegistry::class, true)
         && class_exists(\Larena\Storage\Runtime\DatabaseStructureRoleRegistry::class, true)
         && class_exists(\Symfony\Component\Yaml\Yaml::class, true)) {
@@ -34,8 +37,11 @@ declare(strict_types=1);
         }
 
         require_once $autoload;
+        larena_storage_prefer_own_sources();
         if (class_exists(\Larena\Core\Registry\DeclaredOperationRegistry::class, true)
             && class_exists(\Larena\Storage\Runtime\DatabaseStructureRoleRegistry::class, true)) {
+            larena_storage_assert_own_sources(\Larena\Storage\Runtime\DatabaseStructureRoleRegistry::class);
+
             return;
         }
     }
