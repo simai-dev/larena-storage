@@ -131,6 +131,40 @@ final class SitePageAddressCache
         return $this->every($site, $locale, self::RECORDS, 1);
     }
 
+    /**
+     * A dynamic node's records that the site does not open in a language because something else answers at their
+     * address (block 2, step 2; site architect, 2026-12-05): a page there, or a record of a node with a longer address
+     * (П-10: the longer address wins). By the address of what takes them, the page's or the node's => how many records it
+     * closes. A record that shares its address with another of the node's own is not counted: nothing else took it.
+     *
+     * @return array<string, int>
+     */
+    public function closedOf(string $site, string $locale, string $nodeId): array
+    {
+        $schemaId = $this->tree->schemaOf($site);
+        if ($schemaId === null || $this->items === null) {
+            return [];
+        }
+        $pages = $this->all($site, $locale);
+        $placed = $this->items->placedOf($schemaId, $site, $locale, $pages, $nodeId);
+        if ($placed === []) {
+            return [];
+        }
+        $byAddress = array_flip($pages);
+        $items = $this->every($site, $locale, self::ITEMS, 2);
+        $closed = [];
+        foreach ($placed as $at) {
+            $by = $byAddress[$at] ?? (isset($items[$at]) ? self::item($items[$at])['section'] : null);
+            if ($by !== null && $by !== $nodeId) {
+                $address = $pages[$by] ?? $by;
+                $closed[$address] = ($closed[$address] ?? 0) + 1;
+            }
+        }
+        arsort($closed);
+
+        return $closed;
+    }
+
     /** @return array{schema: string, record: string, section: string, parameters: array<string, string>} */
     private static function item(string $entry): array
     {
