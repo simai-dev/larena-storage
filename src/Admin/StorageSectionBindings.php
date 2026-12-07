@@ -51,6 +51,16 @@ final class StorageSectionBindings
         }
     }
 
+    /** «Сохранить» publishes, or null where the composition has no publication or registry. */
+    public static function publishOnSave(\Illuminate\Contracts\Container\Container $app): ?StoragePublishOnSave
+    {
+        try {
+            return $app->make(StoragePublishOnSave::class);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     /** larena/admin is installed: the classes the section is built on can be loaded. */
     public static function adminInstalled(): bool
     {
@@ -147,6 +157,15 @@ final class StorageSectionBindings
             $app->make(\Illuminate\Contracts\Translation\Translator::class),
         ));
         $app->scopedIf(StorageSectionPublicationActions::class);
+        // «Сохранить» publishes for whoever may (owner decision 2026-12-07), and what waits to go out.
+        $app->scopedIf(StoragePublishOnSave::class, static fn (Application $app): StoragePublishOnSave => StoragePublishOnSave::over(
+            $app->make(StorageSectionPublication::class),
+            $app->make(\Larena\Admin\Runtime\StructureEditorOperations::class),
+            $app->bound(\Larena\Storage\Contracts\PublicationReview::class) ? $app->make(\Larena\Storage\Contracts\PublicationReview::class) : null,
+            $app->bound(\Larena\Storage\SitePage\SitePageRules::class) ? $app->make(\Larena\Storage\SitePage\SitePageRules::class) : null,
+        ));
+        $app->scopedIf(StoragePublicationQueue::class, static fn (Application $app): StoragePublicationQueue
+            => new StoragePublicationQueue($app->make(\Illuminate\Database\DatabaseManager::class)->connection()));
         // «Шифрование» on a storage's settings page: the key's state from Storage's health and explain, never key material.
         $app->scopedIf(StorageEncryptionKeyStatus::class, static fn (Application $app): StorageEncryptionKeyStatus
             => new StorageEncryptionKeyStatus(

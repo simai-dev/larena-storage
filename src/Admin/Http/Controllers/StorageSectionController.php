@@ -28,7 +28,9 @@ use Larena\Storage\Admin\StorageRecordsCreatedReader;
 use Larena\Storage\Admin\StorageSectionGateway;
 use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Admin\StorageSectionPublicationActions;
+use Larena\Storage\Admin\StoragePublishOnSave;
 use Larena\Storage\Admin\StorageSitePackExports;
+use Larena\Storage\Admin\StorageSearchHint;
 use Larena\Storage\Admin\StorageSortHint;
 use Larena\Admin\Assets\AdminProductAssetManifest;
 use Larena\Admin\Runtime\AdminControls;
@@ -385,6 +387,7 @@ final readonly class StorageSectionController
                     // from the address; no other query field), so the list declares the call it sends first.
                     firstQuery: is_string($state['scope_ref'] ?? null) && $state['scope_ref'] !== '' ? $this->firstQuery($request) : null,
                     portFields: ['scope_ref' => is_string($state['scope_ref'] ?? null) ? $state['scope_ref'] : '', 'structure_id' => $structure],
+                    searchText: (new StorageSearchHint($this->translator))->of($fields, $titleKey),
                 ));
         }
 
@@ -835,6 +838,8 @@ final readonly class StorageSectionController
                         ? ['_token' => $token, 'action' => 'record.revert', 'payload[record_id]' => $recordId,
                             'payload[expected_revision]' => (string) $revision, 'payload[from_revision]' => (string) $revisionItem['revision']]
                         : null,
+                    // «Вернуть» in one step, asked first (piece 5а): an admin that does not know the question ignores it.
+                    'confirm' => str_replace(':when', self::when((string) ($revisionItem['updated_at'] ?? '')), $this->copy('restore_version_question')),
                 ];
             }
             $values = is_array($current['values'] ?? null) ? $current['values'] : [];
@@ -1512,6 +1517,12 @@ final readonly class StorageSectionController
                 return $redirect->with('status', $this->fieldChanges()->started($this->current($request, $structure)));
             }
 
+            // A record of a storage the site publishes: out at once, scheduled, or sent to «Изменения к публикации».
+            $publication = is_array($receipt['redirect'] ?? null) ? ($receipt['redirect']['publication'] ?? null) : null;
+            if (in_array($action, ['record.update', 'record.revert'], true) && in_array($publication, [StoragePublishOnSave::PUBLISHED, StoragePublishOnSave::SCHEDULED, StoragePublishOnSave::SENT, StoragePublishOnSave::SAVED], true)) {
+                $done = 'notice_record_'.$publication;
+            }
+
             return $redirect->with('status', (string) $this->translator->get('larena-storage::admin.section.'.$done));
         }
         $reason = is_string($receipt['reason_code'] ?? null) ? $receipt['reason_code'] : '';
@@ -1533,6 +1544,7 @@ final readonly class StorageSectionController
             $status === 'denied' => 'notice_denied',
             $reason === 'storage_workbench_revision_conflict' => $recordWrite ? 'notice_record_conflict' : 'notice_conflict',
             $reason === 'storage_workbench_records_unconvertible' => 'notice_unconvertible',
+            $reason === StoragePublishOnSave::REFUSED => 'notice_publication_refused',
             $reason === 'storage_workbench_field_options_invalid' => 'notice_options_invalid',
             // A storage a site's role holds is not deleted: it says what to do first (the site architect, 2026-12-06).
             $reason === 'storage_workbench_structure_role_bound' => 'notice_purge_role_bound',

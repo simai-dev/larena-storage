@@ -333,6 +333,8 @@
     "tests/Integration/StorageCreatedPerDayTest.php",
     "src/Admin/StorageStructurePropertyViewPort.php",
     "src/Admin/View/StorageStateViewComposer.php",
+    "tests/Admin/StorageSearchHintTest.php",
+    "src/Admin/StorageSearchHint.php",
     "tests/Admin/StorageBackgroundJobsTest.php",
     "tests/Admin/StorageBladeThinHostRatchetTest.php",
     "tests/Admin/StorageFieldChangeStateTest.php",
@@ -495,7 +497,11 @@
     "tests/Integration/WorkbenchSchemaOperationsTest.php",
     "tests/Support/own-sources.php",
     "tests/Support/own-sources-guard.php",
-    "tests/Support/structure-role-schema.php"
+    "tests/Support/structure-role-schema.php",
+    "src/Contracts/PublicationReview.php",
+    "tests/Integration/StoragePublishOnSaveTest.php",
+    "src/Admin/StoragePublicationQueue.php",
+    "src/Admin/StoragePublishOnSave.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

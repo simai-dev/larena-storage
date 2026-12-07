@@ -12,6 +12,12 @@ return [
         'confirm_bulk_unpublish' => 'Снять с публикации выбранные записи (:count) на языке :locale?',
         'notice_record_publish' => 'Запись опубликована (:locale).',
         'notice_record_unpublish' => 'Запись снята с публикации (:locale).',
+        'notice_record_published' => 'Сохранено и опубликовано.',
+        'notice_record_scheduled' => 'Сохранено; будет опубликовано в назначенное время.',
+        'notice_record_sent' => 'Отправлено на публикацию: изменения появятся на сайте после проверки.',
+        'notice_record_saved' => 'Сохранено. Запись снята с сайта и остаётся снятой.',
+        'notice_publication_refused' => 'Изменения нельзя опубликовать.',
+        'notice_record_held' => 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия.',
         'import_csv' => 'Импорт CSV',
         'import' => [
             'title' => 'Импорт из CSV',
@@ -437,6 +443,7 @@ return [
         'versions' => 'История версий',
         'restore_version' => 'Вернуть',
         'restore_version_hint' => 'Значения этой версии станут текущими; нынешние останутся в истории',
+        'restore_version_question' => 'Вернуть версию от :when? Текущая останется в истории.',
         'operation_create' => 'создание',
         'operation_update' => 'изменение',
         'operation_archive' => 'в архив',
@@ -777,6 +784,9 @@ return [
         'purge_records_text' => 'Выбранные записи будут удалены без возможности восстановления.',
         'storage_archived_notice' => 'Хранилище в архиве: записи можно просматривать, но не менять.',
         'count_approximate' => 'Найдено примерно ~:count записей.',
+        // The search box's hint: the fields it looks in (owner remark 07.12, T3).
+        'search_two' => ':first или :second',
+        'search_more' => ':first, :second и другие поля',
         'count_exactly' => 'Посчитать точно',
         // The chart under a storage's records: new records per day (SIMAI Chart, sf-chart-line).
         'created_chart' => [
