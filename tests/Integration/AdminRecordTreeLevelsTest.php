@@ -14,7 +14,7 @@ use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
 // A tree bigger than one tree() read (the admin's «Страницы» past the first 500, Сверка 1.7.58): a record past the
 // limit with the records above it, a level a page at a time with which records have records under them, how many
 // records the structure holds, a record's ancestors by its edge's path, and how many live records stand under a record. The rows are tree()'s: the current head,
-// the values at the schema's current version.
+// the values at the schema's current version; and a search anywhere in the tree, page №600 of a section included.
 
 function tree_levels_expect(bool $condition, string $message): void
 {
@@ -167,9 +167,54 @@ try {
         && $reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', '') === 0
         && $reader->liveCountBelow('other.schema', 'site_tree_parent', 'actor:admin', 'home') === 0, 'nothing live below a leaf, a record not there or another structure');
 
+    // (5) A search anywhere in a tree past any tree() read: 600 pages under «Big», page №600 found by part of its title,
+    // case aside; by its slug; the current head only (not an older revision's title); an archived page not found; a
+    // page of another structure not found; page by page with whether more follow; % and _ are letters.
+    $made(40, 'big', 'home', 'home/big');
+    foreach (range(1, 600) as $n) {
+        $id = sprintf('b%03d', $n);
+        $connection->table('larena_storage_records')->insert(['schema_id' => 'site.pages', 'record_id' => $id, 'owner_ref' => 'site.pages:' . $id,
+            'current_revision' => 1, 'current_schema_version' => 1, 'created_at' => sprintf('2026-12-07 11:%02d:%02d', intdiv($n, 60), $n % 60)]);
+        $connection->table('larena_storage_record_versions')->insert(['schema_id' => 'site.pages', 'record_id' => $id, 'revision' => 1,
+            'values_json' => json_encode(['title' => 'Article №' . $n . ($n === 600 ? ' Six_Hundred 100%' : ''), 'slug' => 'article-' . $n])]);
+        $connection->table('larena_storage_record_relations')->insert(['relation_key' => 'site_tree_parent', 'schema_id' => 'site.pages', 'kind' => 'tree_parent',
+            'status' => 'active', 'from_record_id' => $id, 'to_record_id' => 'big', 'order_index' => $n, 'tree_child_key' => $id, 'path' => 'home/big/' . $id]);
+    }
+    tree_levels_expect($reader->countUpTo('site.pages', 'actor:admin', 501) === 501, 'the structure is past one tree read of 500');
+    $six = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', '  six_HUNDRED ', 0, 50);
+    tree_levels_expect(array_column($six['rows'], 'record_id') === ['b600'] && $six['more'] === false, 'page №600 by its title, case aside: ' . json_encode($six));
+    tree_levels_expect($six['rows'][0]['parent_record_id'] === 'big' && $six['rows'][0]['order_index'] === 600 && $six['rows'][0]['revision'] === 1
+        && $six['rows'][0]['owner_ref'] === 'site.pages:b600' && str_starts_with((string) $six['rows'][0]['values']['title'], 'Article №600'), 'the found row is the head with its parent');
+    tree_levels_expect(array_column($reader->lineage('site.pages', 'site_tree_parent', 'actor:admin', 'b600'), 'record_id') === ['b600', 'big', 'home'], 'the path above page №600');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'ARTICLE-600', 0, 50)['rows'], 'record_id') === ['b600'], 'page №600 by its slug');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', '100%', 0, 50)['rows'], 'record_id') === ['b600']
+        && $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article_600', 0, 50)['rows'] === []
+        && $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'Six%Hundred', 0, 50)['rows'] === [], '% and _ are letters, not wildcards');
+    $articles = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article №', 0, 50);
+    tree_levels_expect(count($articles['rows']) === 50 && $articles['more'] === true && $articles['rows'][0]['record_id'] === 'b001', 'the first 50 articles, more follow');
+    $tail = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article №', 550, 50);
+    tree_levels_expect(count($tail['rows']) === 50 && $tail['more'] === false && $tail['rows'][49]['record_id'] === 'b600', 'the last 50 articles, none past them');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'page old', 0, 50)['rows'], 'record_id') === [], 'an archived page is not found');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'old p031', 0, 50)['rows'], 'record_id') === [], 'an older revision\'s title is not found');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'page p032', 0, 50)['rows'], 'record_id') === ['p032'], 'a page whose state is active is found');
+    tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'page elsewhere', 0, 50)['rows'], 'record_id') === [], 'another structure\'s page is not found');
+    $loose = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'page loose', 0, 50);
+    tree_levels_expect(array_column($loose['rows'], 'record_id') === ['loose'] && $loose['rows'][0]['parent_record_id'] === null, 'a detached page is found at the top');
+    tree_levels_expect($reader->search('site.pages', 'site_tree_parent', 'actor:admin', '   ', 0, 50) === ['rows' => [], 'more' => false], 'an empty text finds nothing');
+    foreach ([[0, 0], [0, 2001], [-1, 10]] as [$offset, $limit]) {
+        $refused = null;
+        try {
+            $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'page', $offset, $limit);
+        } catch (StorageRejected $rejected) {
+            $refused = $rejected->reasonCode;
+        }
+        tree_levels_expect($refused === 'storage_record_tree_limit_invalid', 'a search of ' . $limit . ' from ' . $offset . ' is refused');
+    }
+
     // The reads ask the tree's right; a person without it reads nothing.
     tree_levels_expect(array_unique($rights->asked) === ['storage.record.read'], 'the reads ask storage.record.read: ' . json_encode(array_unique($rights->asked)));
     foreach ([
+        static fn () => $reader->search('site.pages', 'site_tree_parent', 'actor:guest', 'page', 0, 50),
         static fn () => $reader->lineage('site.pages', 'site_tree_parent', 'actor:guest', 'p030'),
         static fn () => $reader->level('site.pages', 'site_tree_parent', 'actor:guest', 'docs', 0, 10),
         static fn () => $reader->countUpTo('site.pages', 'actor:guest', 10),

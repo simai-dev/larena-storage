@@ -52,4 +52,15 @@ interface AdminRecordTreeLevels
      * 0 for a record with nothing live under it, one not there or an empty id.
      */
     public function liveCountBelow(string $schemaId, string $relationKey, string $actor, string $recordId): int;
+
+    /**
+     * The live records whose title or slug holds $text, case aside, by one query over the current heads: what a search
+     * of a tree too big for one tree() read finds anywhere in it. An archived record is not found. As the person reads
+     * the tree: their own records only for a person limited to spaces, never a page of the path above them. In the order
+     * the records were made, from $offset, at most $limit (1–2000); `more` tells whether more are found past them. Each
+     * row names its tree parent; lineage() gives the path above it. Nothing for an empty $text.
+     *
+     * @return array{rows: list<array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}>, more: bool}
+     */
+    public function search(string $schemaId, string $relationKey, string $actor, string $text, int $offset, int $limit): array;
 }

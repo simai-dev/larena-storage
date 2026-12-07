@@ -27,8 +27,8 @@ use stdClass;
  * storage.workbench.record.list, which a node grant opens because every answer of it is narrowed to the area.
  *
  * A structure bigger than one tree() read is read in parts (AdminRecordTreeLevels): a record with the records above
- * it, a level of the tree a page at a time, by the same heads, converter, rights and narrowing; and how many live records
- * stand under a record.
+ * it, a level of the tree a page at a time, the records whose title or slug holds a text, by the same heads, converter,
+ * rights and narrowing; and how many live records stand under a record.
  */
 final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeReader, AdminRecordTreeLevels
 {
@@ -238,6 +238,65 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         }
 
         return (int) $query->distinct()->count('e.from_record_id');
+    }
+
+    public function search(string $schemaId, string $relationKey, string $actor, string $text, int $offset, int $limit): array
+    {
+        if ($limit < 1 || $limit > self::MAX_LIMIT || $offset < 0) {
+            throw new StorageRejected('storage_record_tree_limit_invalid');
+        }
+        $open = $this->openFor($actor, $schemaId);
+        $needle = mb_strtolower(trim($text));
+        if ($needle === '' || $open === []) {
+            return ['rows' => [], 'more' => false];
+        }
+        // A plain substring: the person's % and _ are letters, not wildcards (escaped with «!», as MySQL and SQLite read it).
+        $pattern = '%' . strtr($needle, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        $edge = static function (JoinClause $join) use ($relationKey): void {
+            $join->on('e.schema_id', '=', 'r.schema_id')
+                ->on('e.from_record_id', '=', 'r.record_id')
+                ->where('e.relation_key', '=', $relationKey)
+                ->where('e.kind', '=', 'tree_parent')
+                ->where('e.status', '=', 'active')
+                ->whereColumn('e.to_record_id', '!=', 'e.from_record_id');
+        };
+        // The heads, their tree parent and the schema's current version, in one query.
+        $query = $this->connection->table(self::RECORDS . ' as r')
+            ->join(self::VERSIONS . ' as v', static function (JoinClause $join): void {
+                $join->on('v.schema_id', '=', 'r.schema_id')
+                    ->on('v.record_id', '=', 'r.record_id')
+                    ->on('v.revision', '=', 'r.current_revision');
+            })
+            ->leftJoin(self::RELATIONS . ' as e', $edge)
+            ->where('r.schema_id', $schemaId);
+        // The field's value as the connection reads JSON (json_unquote(json_extract(…)) in MySQL), lowered.
+        $grammar = $query->getGrammar();
+        $matches = static fn (string $field): string => 'lower(' . $grammar->wrap('v.values_json->' . $field) . ") like ? escape '!'";
+        $query
+            ->where(static function (Builder $found) use ($matches, $pattern): void {
+                $found->whereRaw($matches('title'), [$pattern])->orWhereRaw($matches('slug'), [$pattern]);
+            })
+            ->where(static function (Builder $live): void {
+                $live->whereNull('v.values_json->' . self::STATE_FIELD)->orWhere('v.values_json->' . self::STATE_FIELD, '!=', self::ARCHIVED);
+            });
+        if ($open !== null) {
+            // A person of spaces finds their own pages: the path above them is shown, not searched.
+            $query->whereIn('r.record_id', $open);
+        }
+        $found = $query->orderBy('r.created_at')->orderBy('r.record_id')
+            ->offset($offset)->limit($limit + 1)
+            ->select(['r.record_id', 'r.owner_ref', 'r.current_revision', 'r.current_schema_version', 'v.values_json', 'e.to_record_id', 'e.order_index'])
+            ->selectSub(fn ($sub) => $sub->from('larena_storage_schema_versions')->selectRaw('max(version)')->where('schema_id', $schemaId), 'latest_schema_version')
+            ->get()->all();
+        $more = count($found) > $limit;
+        $rows = [];
+        foreach (array_slice($found, 0, $limit) as $record) {
+            $id = (string) $record->record_id;
+            $parents = $record->to_record_id !== null ? [$id => [(string) $record->to_record_id, (int) $record->order_index]] : [];
+            $rows[] = $this->row($schemaId, $record, $parents);
+        }
+
+        return ['rows' => $rows, 'more' => $more];
     }
 
     /**

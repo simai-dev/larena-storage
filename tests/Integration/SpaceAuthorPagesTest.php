@@ -263,6 +263,15 @@ try {
     $underB = $levels->level($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, $rootB, 0, 50);
     storageViewExpect(array_column($underB['rows'], 'record_id') === [$noteB] && array_diff(array_keys($underB['rows'][0]['values']), ['title', 'slug', 'larena_record_state']) === [],
         'the level under B of the author of N is not the path: ' . json_encode(array_column($underB['rows'], 'record_id')));
+    // A search over the tree in parts finds the author's own pages only: not the path above N, not a page of the site
+    // or of another space, which the administrator finds.
+    $foundN = $levels->search($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, 'e1', 0, 50);
+    storageViewExpect(array_column($foundN['rows'], 'record_id') === [$rootN] && $foundN['more'] === false && isset($foundN['rows'][0]['values']['target']),
+        'the author of N finds other pages than their own: ' . json_encode(array_column($foundN['rows'], 'record_id')));
+    storageViewExpect($levels->search($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, 'e1-about', 0, 50)['rows'] === []
+        && $levels->search($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, 'e1-a-note', 0, 50)['rows'] === [], 'the author of N finds a page outside their spaces');
+    storageViewExpect(array_column($levels->search($schema, SitePagePath::RELATION, SPACE_AUTHOR_ADMIN, 'E1-ABOUT', 0, 50)['rows'], 'record_id') === [$sitePage],
+        'the administrator does not find the site\'s page');
     $levelRefused = false;
     try {
         $levels->level($schema, SitePagePath::RELATION, 'user:nobody', null, 0, 50);
