@@ -20,7 +20,6 @@ use Larena\Core\Runtime\RegistryOperationRuntime;
 use Larena\Core\Runtime\SyncOperationRuntime;
 use Larena\Core\Runtime\UndeclaredCapabilityGate;
 use Larena\Property\Runtime\PropertyTypeRegistry;
-use Larena\Storage\Admin\StorageSchemaScreens;
 use Larena\Storage\Contracts\StorageRecordVersionRef;
 use Larena\Storage\Exceptions\LocalizedValueRejected;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -33,8 +32,8 @@ require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../Support/versioned-storage-fixture.php';
 
 /*
- * G6 of the Larena server «Clients»: a schema declared with `reason_required` (StorageSchemaScreens) refuses every
- * change of its records without a reason — update, archive, restore, «make main», import, and the storage.record.update
+ * G6 of the Larena server «Clients»: a schema whose definition says `reason_required` refuses every change of its
+ * records without a reason, with no larena/admin and no screen declared (the server runs without the admin, G2) — update, archive, restore, «make main», import, and the storage.record.update
  * operation (REST) — with storage_record_reason_required, writing nothing; with a reason each goes through. Another
  * schema changes as before. And a required field holding '' (Property turns spaces alone into it) is empty on every
  * write path: create, update, import, a translation.
@@ -79,30 +78,30 @@ try {
     versionedStorageFixtureMigrate();
     (require __DIR__ . '/../../database/migrations/platform/2026_09_28_000001_create_larena_storage_localized_values_table.php')->up();
     $audit = new VersionedStorageFixtureAuditSink();
-    $screens = new StorageSchemaScreens();
-    $screens->register(['schema_id' => 'server_registration.client', 'label' => 'Клиенты', 'reason_required' => true]);
-    $screens->register(['schema_id' => 'server_registration.note', 'label' => 'Заметки']);
-    try {
-        $screens->register(['schema_id' => 'server_registration.client', 'label' => 'Клиенты', 'reason_required' => 'yes']);
-        throw new RuntimeException('a reason_required that is not true or false was taken');
-    } catch (InvalidArgumentException $exception) {
-        $expect($exception->getMessage() === 'storage_schema_screen_reason_required_invalid', 'a bad reason_required');
-    }
-    $expect($screens->reasonRequired('server_registration.client') && !$screens->reasonRequired('server_registration.note') && !$screens->reasonRequired('unknown.schema'), 'reasonRequired()');
+    // The plain storage, as a server without larena/admin builds it: no screens, no registry of them.
+    $expect(!class_exists(\Larena\Admin\Record\AdminRecordLayoutStore::class, false), 'nothing of the admin is loaded');
     $storage = new VersionedStorage(
         $connection,
         PropertyTypeRegistry::builtIns(),
         new VersionedStorageFixtureAuthorizer(),
         new AuditEventPipeline(new DefaultAuditRedactor(), [$audit]),
-        reasonRequired: static fn (string $schemaId): bool => $screens->reasonRequired($schemaId),
     );
     $fields = [
         ['key' => 'name', 'type' => 'string', 'type_version' => 1, 'required' => true, 'visibility' => 'admin', 'constraints' => [], 'localized' => true],
         ['key' => 'main', 'type' => 'boolean', 'type_version' => 1, 'required' => false, 'visibility' => 'admin', 'constraints' => []],
         ['key' => 'client', 'type' => 'string', 'type_version' => 1, 'required' => false, 'visibility' => 'admin', 'constraints' => []],
     ];
-    $schema = $storage->registerSchemaVersion(['schema_id' => 'server_registration.client', 'owner_package' => 'larena/server-registration', 'fields' => $fields], null, 'user:1')->ref;
-    $notes = $storage->registerSchemaVersion(['schema_id' => 'server_registration.note', 'owner_package' => 'larena/server-registration', 'fields' => $fields], null, 'user:1')->ref;
+    // The flag is the schema's own: in its definition, kept only when true (a definition without it hashes as before).
+    $refused(static fn () => $storage->registerSchemaVersion(['schema_id' => 'server_registration.bad', 'owner_package' => 'larena/server-registration', 'fields' => $fields, 'reason_required' => 'yes'], null, 'user:1'),
+        'storage_schema_definition_unknown_key', 'a reason_required that is not true or false');
+    $registered = $storage->registerSchemaVersion(['schema_id' => 'server_registration.client', 'owner_package' => 'larena/server-registration', 'fields' => $fields, 'reason_required' => true], null, 'user:1');
+    $schema = $registered->ref;
+    $notesVersion = $storage->registerSchemaVersion(['schema_id' => 'server_registration.note', 'owner_package' => 'larena/server-registration', 'fields' => $fields, 'reason_required' => false], null, 'user:1');
+    $notes = $notesVersion->ref;
+    $expect($registered->reasonRequired && $storage->schemaVersion($schema)->reasonRequired && !$storage->schemaVersion($notes)->reasonRequired, 'the flag is read back from the stored definition');
+    $stored = static fn (string $schemaId): string => (string) $connection->table('larena_storage_schema_versions')->where('schema_id', $schemaId)->value('definition');
+    $expect(str_contains($stored('server_registration.client'), '"reason_required":true') && !str_contains($stored('server_registration.note'), 'reason_required'),
+        'only true is stored, so a definition without the flag hashes as before');
 
     // 1. Creating needs no reason; every change does.
     $a = $storage->create('client:a', $schema, ['name' => 'ООО Альфа', 'main' => true, 'client' => 'g'], 'user:1');

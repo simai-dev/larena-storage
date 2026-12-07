@@ -67,6 +67,10 @@ try {
     $changed['fields'][1]['required'] = true;
     $refused(static fn () => $schemas->register('larena/server-registration', $changed), 'storage_package_schema_changed', 'another definition is refused');
 
+    // A schema whose every change needs a reason says so in its definition (G6), registered the same way.
+    $strict = $schemas->register('larena/server-registration', ['schema_id' => 'server_registration.contact', 'reason_required' => true] + $definition);
+    $expect($strict->reasonRequired && $packageStorage->schemaVersion($strict->ref)->reasonRequired, 'reason_required comes with the definition');
+
     // 3. A package registers only its own schemas.
     $refused(static fn () => $schemas->register('larena/other', $definition), 'storage_package_schema_owner_mismatch', 'another package\'s schema');
     $refused(static fn () => $schemas->register('Not A Package', ['owner_package' => 'Not A Package'] + $definition), 'storage_package_schema_package_invalid', 'a bad package name');

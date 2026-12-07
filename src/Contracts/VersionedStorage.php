@@ -43,7 +43,7 @@ interface VersionedStorage
      * $reason is why the change is made, as a person gave it: 1–500 characters after trimming, no control characters
      * but a line break (StorageRejected storage_record_reason_invalid otherwise, before anything is written). It goes
      * into the Audit event's payload as `reason`; null leaves the payload as it was. A schema whose changes need a
-     * reason (`reason_required` of its StorageSchemaScreens declaration) refuses a write without one with
+     * reason (`reason_required: true` in its definition, registerSchemaVersion()) refuses a write without one with
      * storage_record_reason_required, before anything is written; so do transition(), switchPrimary() and
      * importRecord().
      *

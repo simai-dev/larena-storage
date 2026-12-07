@@ -132,7 +132,6 @@ use Larena\Storage\FirstRun\NewSiteStorages;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Registry\StorageOperationProvider;
-use Larena\Storage\Admin\StorageSchemaScreens;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
@@ -1314,9 +1313,6 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(StorageFieldSealer::class),
             // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
             $app->make(StorageDataWrites::class),
-            // A package schema declared with `reason_required` (StorageSchemaScreens) refuses a change without a reason.
-            static fn (string $schemaId): bool => $app->bound(StorageSchemaScreens::class)
-                && $app->make(StorageSchemaScreens::class)->reasonRequired($schemaId),
         );
     }
 

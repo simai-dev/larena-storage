@@ -24,7 +24,6 @@ use InvalidArgumentException;
  *         'related' => [['schema_id' => 'registration.legal_entity', 'field' => 'client']], // lists in the card
  *         'primary' => ['field' => 'main', 'group' => 'client'], // «Сделать основным» (VersionedStorage::switchPrimary)
  *         'page' => 'admin/registration/clients',        // where a record of the schema opens
- *         'reason_required' => true,                     // every change of a record needs a reason
  *     ]);
  *
  * Only `schema_id` and `label` are needed. Without `fields` every field of the schema is shown, under its key; without
@@ -32,10 +31,8 @@ use InvalidArgumentException;
  * sorts by, and the time of creation. Without `owner_prefix` the card creates nothing; without `page` a record opens
  * nowhere but in the card it was opened from. Rights are Storage's own operations (storage.record.*).
  *
- * With `reason_required` (false when absent) VersionedStorage refuses an update, an archive, a restore, a «make main»
- * and an import of the schema's records without a non-empty reason (storage_record_reason_required), on every path
- * that writes: the card and the list here, the storage.record.update operation, an import. Creating a record needs
- * none.
+ * Whether every change of a record needs a reason is the schema's own (`reason_required` of its definition,
+ * VersionedStorage); the card and the list here answer that refusal as `reason_required` in the person's words.
  */
 final class StorageSchemaScreens
 {
@@ -52,7 +49,7 @@ final class StorageSchemaScreens
      */
     public function register(array $declaration): void
     {
-        $unknown = array_diff(array_keys($declaration), ['schema_id', 'label', 'fields', 'search', 'sort', 'owner_prefix', 'related', 'primary', 'page', 'reason_required']);
+        $unknown = array_diff(array_keys($declaration), ['schema_id', 'label', 'fields', 'search', 'sort', 'owner_prefix', 'related', 'primary', 'page']);
         $schemaId = $declaration['schema_id'] ?? null;
         // A workbench storage has its own lists: its id is never a package's.
         if ($unknown !== [] || !is_string($schemaId) || preg_match(self::SCHEMA_ID, $schemaId) !== 1 || str_starts_with($schemaId, 'workbench.')) {
@@ -97,10 +94,6 @@ final class StorageSchemaScreens
             || (isset($primary['group']) && (!is_string($primary['group']) || preg_match(self::FIELD, $primary['group']) !== 1)))) {
             throw new InvalidArgumentException('storage_schema_screen_primary_invalid');
         }
-        $reasonRequired = $declaration['reason_required'] ?? false;
-        if (!is_bool($reasonRequired)) {
-            throw new InvalidArgumentException('storage_schema_screen_reason_required_invalid');
-        }
         $page = $declaration['page'] ?? null;
         if ($page !== null && (!is_string($page) || preg_match('#^/?[a-z0-9][a-z0-9/_-]{0,190}$#', $page) !== 1)) {
             throw new InvalidArgumentException('storage_schema_screen_page_invalid');
@@ -116,14 +109,7 @@ final class StorageSchemaScreens
             'related' => $related,
             'primary' => $primary === null ? null : ['field' => $primary['field'], 'group' => $primary['group'] ?? null],
             'page' => $page === null ? null : '/'.ltrim($page, '/'),
-            'reason_required' => $reasonRequired,
         ];
-    }
-
-    /** Whether every change of a record of the schema needs a reason (its declaration's `reason_required`). */
-    public function reasonRequired(string $schemaId): bool
-    {
-        return ($this->screens[$schemaId]['reason_required'] ?? false) === true;
     }
 
     public function declared(string $schemaId): bool
@@ -133,7 +119,7 @@ final class StorageSchemaScreens
 
     /**
      * The declaration as registered: schema_id, label, fields (null: all), search and sort (null: by the fields),
-     * owner_prefix, related, primary {field, group}, page, reason_required.
+     * owner_prefix, related, primary {field, group}, page.
      *
      * @return array<string, mixed>|null
      */

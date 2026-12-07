@@ -22,7 +22,7 @@ final readonly class SchemaDefinitionNormalizer
 
     /**
      * @param array<string, mixed> $definition
-     * @return array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>, partial_locales?: true, relations?: list<array<string, string>>}
+     * @return array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>, partial_locales?: true, reason_required?: true, relations?: list<array<string, string>>}
      */
     public function normalize(array $definition, bool $validateConstraints = true): array
     {
@@ -30,11 +30,14 @@ final readonly class SchemaDefinitionNormalizer
         sort($definitionKeys);
         // `partial_locales` is optional and kept only when true, so every definition
         // stored before it existed normalizes, and hashes, exactly as before.
-        if (array_values(array_diff($definitionKeys, ['partial_locales', 'relations'])) !== ['fields', 'owner_package', 'schema_id']
-            || (array_key_exists('partial_locales', $definition) && !is_bool($definition['partial_locales']))) {
+        // `reason_required` (every change of a record needs a reason, VersionedStorage::compareAndSwap()) likewise.
+        if (array_values(array_diff($definitionKeys, ['partial_locales', 'reason_required', 'relations'])) !== ['fields', 'owner_package', 'schema_id']
+            || (array_key_exists('partial_locales', $definition) && !is_bool($definition['partial_locales']))
+            || (array_key_exists('reason_required', $definition) && !is_bool($definition['reason_required']))) {
             throw new StorageRejected('storage_schema_definition_unknown_key');
         }
         $partialLocales = ($definition['partial_locales'] ?? false) === true;
+        $reasonRequired = ($definition['reason_required'] ?? false) === true;
         // The relations a schema takes part in, with their delete policy, are part of
         // the versioned schema. Kept only when declared, so older definitions hash as
         // before.
@@ -136,6 +139,7 @@ final readonly class SchemaDefinitionNormalizer
 
         return ['schema_id' => $schemaId, 'owner_package' => $ownerPackage, 'fields' => $normalizedFields]
             + ($partialLocales ? ['partial_locales' => true] : [])
+            + ($reasonRequired ? ['reason_required' => true] : [])
             + ($relations !== [] ? ['relations' => $relations] : []);
     }
 

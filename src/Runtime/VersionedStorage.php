@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Runtime;
 
-use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -61,7 +60,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private StorageSecurityEventSink $securityEvents;
     private StorageRecordConverter $converter;
 
-    /** @param (Closure(string): bool)|null $reasonRequired */
     public function __construct(
         private ConnectionInterface $database,
         private PropertyTypeRegistry $propertyTypes,
@@ -81,10 +79,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // The site's data rules (larena/licensing) asked before every record write, whoever writes: the admin, REST,
         // commands, SitePack, solutions and jobs all come through here. Without it every write goes as before.
         private ?StorageDataWrites $dataWrites = null,
-        // Whether a change of a record of the schema needs a reason (a package's `reason_required`, StorageSchemaScreens):
-        // then an update, an archive, a restore, a «make main» and an import without one are refused
-        // (storage_record_reason_required), whoever writes. Without it no schema needs one.
-        private ?Closure $reasonRequired = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -132,6 +126,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $normalized = $this->normalizer->normalize($definition);
         $schemaId = $normalized['schema_id'];
         $ownerPackage = $normalized['owner_package'];
+        $reasonRequired = ($normalized['reason_required'] ?? false) === true;
         $fields = $normalized['fields'];
         $definitionJson = $this->canonicalJson($normalized);
         $definitionHash = hash('sha256', $definitionJson);
@@ -146,6 +141,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $definitionHash,
                 $actor,
                 $correlationId,
+                $reasonRequired,
             ): StorageSchemaVersion {
                 $now = $this->timestamp();
                 if ($this->database->table('larena_storage_schemas')->where('schema_id', $schemaId)->exists()) {
@@ -179,6 +175,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $actor,
                     $correlationId,
                     $now,
+                    $reasonRequired,
                 );
                 $this->emit('storage.schema.created', $actor, 'storage-schema:' . $schema->ref->key(), $correlationId, [
                     'schema_id' => $schemaId,
@@ -410,7 +407,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             }
         }
         $reason = $this->changeReason($reason);
-        $this->assertReasonGiven($schema->schemaId, $reason);
+        $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
@@ -560,7 +557,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
-        $this->assertReasonGiven($schema->schemaId, $reason);
+        $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
@@ -592,7 +589,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
-        $this->assertReasonGiven($schema->schemaId, $reason);
+        $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
@@ -1396,7 +1393,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             || ($from !== null && ($from->schemaId !== $schema->schemaId || $from->recordId === $to->recordId))) {
             throw new StorageRejected('storage_record_primary_invalid');
         }
-        $this->assertReasonGiven($schema->schemaId, $reason);
+        $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
@@ -1610,6 +1607,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             (string) $row->created_by,
             $row->correlation_id === null ? null : (string) $row->correlation_id,
             (string) $row->created_at,
+            ($definition['reason_required'] ?? false) === true,
         );
     }
 
@@ -1837,10 +1835,14 @@ final readonly class VersionedStorage implements VersionedStorageContract
         return $reason;
     }
 
-    /** A schema whose changes need a reason refuses one without (storage_record_reason_required). */
-    private function assertReasonGiven(string $schemaId, ?string $reason): void
+    /**
+     * A schema whose definition says `reason_required` refuses a change without a reason
+     * (storage_record_reason_required), whoever writes and whatever package is installed. The schema version the
+     * write names is read; the write checks later that it is the current one.
+     */
+    private function assertReasonGiven(StorageSchemaVersionRef $schema, ?string $reason): void
     {
-        if ($reason === null && $this->reasonRequired !== null && ($this->reasonRequired)($schemaId) === true) {
+        if ($reason === null && $this->loadSchemaVersion($schema, null)->reasonRequired) {
             throw new StorageRejected('storage_record_reason_required');
         }
     }

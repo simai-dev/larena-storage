@@ -18,6 +18,7 @@ namespace Larena\Storage\Contracts;
  *     app(\Larena\Storage\Contracts\StoragePackageSchemas::class)->register('larena/server-registration', [
  *         'schema_id' => 'server_registration.client',
  *         'owner_package' => 'larena/server-registration',
+ *         'reason_required' => true, // every change of a record needs a reason (optional)
  *         'fields' => [...],
  *     ]);
  */
