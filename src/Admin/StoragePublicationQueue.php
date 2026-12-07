@@ -72,7 +72,7 @@ final readonly class StoragePublicationQueue
         foreach ($rows as $row) {
             $current = (int) $row->current_revision;
             $scheduled = $row->scheduled_at !== null;
-            $revision = $scheduled && isset($row->scheduled_revision) && $row->scheduled_revision !== null ? (int) $row->scheduled_revision : $current;
+            $revision = $scheduled && isset($row->scheduled_revision) ? (int) $row->scheduled_revision : $current;
             $version = $versions[$row->schema_id.'|'.$row->record_id.'|'.$current] ?? ['by' => '', 'at' => (string) $row->updated_at, 'title' => ''];
             $pending[] = [
                 'schema_id' => (string) $row->schema_id,

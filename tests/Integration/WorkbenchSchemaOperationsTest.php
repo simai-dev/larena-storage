@@ -51,10 +51,10 @@ try {
         'storage.handler.schema' => static fn (): SchemaOperationHandlers => new SchemaOperationHandlers($runtime['storage'], $runtime['evolution'], PropertyTypeRegistry::builtIns()),
     ], $connection, [$stranger], $actor);
     $asked = static function (callable $call) use ($ops): array {
-        $ops->gate->asked = [];
+        $ops->gate->take();
         $call();
 
-        return $ops->gate->asked;
+        return $ops->gate->take();
     };
 
     $workbench->createStructure($scope, ['structure_id' => 'workbench.clients', 'label' => 'Clients', 'fields' => [
