@@ -12,6 +12,11 @@ return [
         'confirm_bulk_unpublish' => 'Снять с публикации выбранные записи (:count) на языке :locale?',
         'notice_record_publish' => 'Запись опубликована (:locale).',
         'notice_record_unpublish' => 'Запись снята с публикации (:locale).',
+        'notice_record_published' => 'Сохранено и опубликовано.',
+        'notice_record_scheduled' => 'Сохранено; будет опубликовано в назначенное время.',
+        'notice_record_sent' => 'Отправлено на публикацию: изменения появятся на сайте после проверки.',
+        'notice_record_saved' => 'Сохранено. Запись снята с сайта и остаётся снятой.',
+        'notice_publication_refused' => 'Не сохранено: изменения нельзя опубликовать.',
         'import_csv' => 'Импорт CSV',
         'import' => [
             'title' => 'Импорт из CSV',

@@ -12,6 +12,11 @@ return [
         'confirm_bulk_unpublish' => 'Unpublish the selected records (:count) in :locale?',
         'notice_record_publish' => 'The record is published (:locale).',
         'notice_record_unpublish' => 'The record is unpublished (:locale).',
+        'notice_record_published' => 'Saved and published.',
+        'notice_record_scheduled' => 'Saved; it will be published at the time set.',
+        'notice_record_sent' => 'Sent for publication: the changes go live once they are checked.',
+        'notice_record_saved' => 'Saved. The record is taken off the site and stays off.',
+        'notice_publication_refused' => 'Not saved: the changes cannot be published.',
         'import_csv' => 'Import CSV',
         'import' => [
             'title' => 'Import from CSV',

@@ -495,7 +495,11 @@
     "tests/Integration/WorkbenchSchemaOperationsTest.php",
     "tests/Support/own-sources.php",
     "tests/Support/own-sources-guard.php",
-    "tests/Support/structure-role-schema.php"
+    "tests/Support/structure-role-schema.php",
+    "src/Contracts/PublicationReview.php",
+    "tests/Integration/StoragePublishOnSaveTest.php",
+    "src/Admin/StoragePublicationQueue.php",
+    "src/Admin/StoragePublishOnSave.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
