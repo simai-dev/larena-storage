@@ -278,6 +278,18 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         }
     }
 
+    /** Storage's refusal of an empty required field in the section's words. */
+    protected function reasonMessage(string $reason): ?string
+    {
+        if ($reason !== 'storage_record_required_field_missing') {
+            return null;
+        }
+        $key = 'larena-storage::admin.schema_screens.required_missing';
+        $text = $this->records->words($key);
+
+        return $text !== $key ? $text : null;
+    }
+
     /**
      * Runs one write; answers the receipt the panel reads {status: ok|rejected|unavailable, reason_code?}.
      *
@@ -292,7 +304,8 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         } catch (StorageConflict $conflict) {
             return ['status' => 'rejected', 'reason_code' => $conflict->reasonCode];
         } catch (StorageRejected $rejected) {
-            return ['status' => 'rejected', 'reason_code' => $rejected->reasonCode];
+            // A schema that needs a reason for each change (`reason_required`): the admin asks the person for one.
+            return ['status' => 'rejected', 'reason_code' => $rejected->reasonCode === 'storage_record_reason_required' ? 'reason_required' : $rejected->reasonCode];
         } catch (AccessMutationRejected) {
             return ['status' => 'rejected', 'reason_code' => 'access_denied'];
         } catch (\InvalidArgumentException $invalid) {

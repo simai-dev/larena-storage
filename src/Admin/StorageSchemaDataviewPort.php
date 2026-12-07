@@ -381,7 +381,10 @@ final readonly class StorageSchemaDataviewPort
         } catch (StorageConflict $conflict) {
             return ['answer' => 'conflict', 'reason' => $conflict->reasonCode === 'storage_record_revision_conflict' ? 'revision_conflict' : $conflict->reasonCode];
         } catch (StorageRejected $rejected) {
-            return ['answer' => 'refused', 'reason' => $rejected->reasonCode];
+            // A schema that needs a reason for each change (`reason_required`): the list asks the person for one.
+            return $rejected->reasonCode === 'storage_record_reason_required'
+                ? ['answer' => 'refused', 'reason' => 'reason_required', 'message' => $this->translator->get('larena-storage::admin.schema_screens.reason_required')]
+                : ['answer' => 'refused', 'reason' => $rejected->reasonCode];
         } catch (AccessMutationRejected) {
             return ['answer' => 'refused', 'reason' => 'action_denied'];
         }

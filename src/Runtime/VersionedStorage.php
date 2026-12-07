@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Runtime;
 
+use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -60,6 +61,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private StorageSecurityEventSink $securityEvents;
     private StorageRecordConverter $converter;
 
+    /** @param (Closure(string): bool)|null $reasonRequired */
     public function __construct(
         private ConnectionInterface $database,
         private PropertyTypeRegistry $propertyTypes,
@@ -79,6 +81,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // The site's data rules (larena/licensing) asked before every record write, whoever writes: the admin, REST,
         // commands, SitePack, solutions and jobs all come through here. Without it every write goes as before.
         private ?StorageDataWrites $dataWrites = null,
+        // Whether a change of a record of the schema needs a reason (a package's `reason_required`, StorageSchemaScreens):
+        // then an update, an archive, a restore, a «make main» and an import without one are refused
+        // (storage_record_reason_required), whoever writes. Without it no schema needs one.
+        private ?Closure $reasonRequired = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -258,15 +264,16 @@ final readonly class VersionedStorage implements VersionedStorageContract
     public function importRecord(
         string $ownerRef,
         StorageSchemaVersionRef $schema,
-        string $recordId,
+        ?string $recordId,
         #[\SensitiveParameter] array $versions,
         bool $archived,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         return $this->metrics->timeWrite(
             'create',
-            fn (): StorageWriteResult => $this->importVersions($ownerRef, $schema, $recordId, $versions, $archived, $actor, $correlationId),
+            fn (): StorageWriteResult => $this->importVersions($ownerRef, $schema, $recordId, $versions, $archived, $actor, $correlationId, $reason),
         );
     }
 
@@ -383,14 +390,16 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private function importVersions(
         string $ownerRef,
         StorageSchemaVersionRef $schema,
-        string $recordId,
+        ?string $givenRecordId,
         #[\SensitiveParameter] array $versions,
         bool $archived,
         string $actor,
         ?string $correlationId,
+        ?string $reason,
     ): StorageWriteResult {
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
+        $recordId = $givenRecordId ?? 'record-' . bin2hex(random_bytes(16));
         if (preg_match('/\Arecord-[a-f0-9]{32}\z/D', $recordId) !== 1 || $versions === [] || !array_is_list($versions)
             || count($versions) > self::HISTORY_KEEP_LIMIT) {
             throw new StorageRejected('storage_record_import_invalid');
@@ -400,6 +409,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 throw new StorageRejected('storage_record_import_invalid');
             }
         }
+        $reason = $this->changeReason($reason);
+        $this->assertReasonGiven($schema->schemaId, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
@@ -407,7 +418,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
-            return $this->database->transaction(function () use ($ownerRef, $schema, $recordId, $versions, $archived, $actor, $correlationId): StorageWriteResult {
+            return $this->database->transaction(function () use ($ownerRef, $schema, $givenRecordId, $recordId, $versions, $archived, $actor, $correlationId, $reason): StorageWriteResult {
                 $schemaHead = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $schema->schemaId)
                     ->sharedLock()
@@ -417,6 +428,16 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     || (int) $schemaHead->current_version !== $schema->version
                     || !hash_equals((string) $schemaHead->current_hash, $schemaVersion->definitionHash)) {
                     throw new StorageRejected('storage_record_schema_not_current');
+                }
+                // The owner ref is the record's key in its schema (a source's own id, as `client:cli_…`): the same
+                // import again finds its record and writes nothing; another record under that key is a conflict.
+                $taken = $this->database->table('larena_storage_records')
+                    ->where('schema_id', $schema->schemaId)
+                    ->where('owner_ref', $ownerRef)
+                    ->lockForUpdate()
+                    ->first();
+                if ($taken instanceof stdClass) {
+                    return new StorageWriteResult($this->importedAlready($taken, $schemaVersion, $givenRecordId, $versions, $archived));
                 }
                 if ($this->database->table('larena_storage_records')->where('record_id', $recordId)->exists()) {
                     throw new StorageConflict('storage_record_import_id_taken');
@@ -455,8 +476,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->where('record_id', $recordId)
                     ->where('schema_id', $schema->schemaId)
                     ->update(['current_hash' => $contentHash]);
+                // The record is in its schema's lists at once, as a written one is (a SitePack import still rebuilds).
+                $this->views?->recordWritten($schemaVersion, $recordId, $last, $this->viewValues($schemaVersion, $normalizedValues), $contentHash, $now, $now);
 
-                return new StorageWriteResult(new StorageRecordVersion(
+                $record = new StorageRecordVersion(
                     new StorageRecordVersionRef($schema->schemaId, $recordId, $last),
                     $ownerRef,
                     $schema,
@@ -466,7 +489,23 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $actor,
                     $correlationId,
                     $now,
-                ));
+                );
+                $payload = [
+                    'schema_id' => $schema->schemaId,
+                    'schema_version' => $schema->version,
+                    'record_id' => $recordId,
+                    'record_revision' => $last,
+                    'operation' => $operation,
+                    'field_count' => count($normalizedValues),
+                    'owner_ref' => $ownerRef,
+                    'archived' => $operation === 'delete',
+                ];
+                if ($reason !== null) {
+                    $payload['reason'] = $reason;
+                }
+                $this->emit('storage.record.imported', $actor, 'storage-record:' . $recordId, $correlationId, $payload);
+
+                return new StorageWriteResult($record);
             });
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
@@ -478,6 +517,35 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
         }
+    }
+
+    /**
+     * The record an import under a taken owner ref names: the same import again (its id when one was given, as many
+     * revisions, the last one's values and archive state as stored) is the record as it is; anything else is
+     * StorageConflict storage_record_import_owner_taken.
+     *
+     * @param list<mixed> $versions
+     */
+    private function importedAlready(stdClass $head, StorageSchemaVersion $schema, ?string $givenRecordId, #[\SensitiveParameter] array $versions, bool $archived): StorageRecordVersion
+    {
+        $recordId = (string) $head->record_id;
+        $count = count($versions);
+        $current = $this->recordVersionInternal(new StorageRecordVersionRef($schema->ref->schemaId, $recordId, (int) $head->current_revision));
+        $expectedOperation = $count === 1 ? 'create' : ($archived ? 'delete' : 'update');
+        if (($givenRecordId !== null && $givenRecordId !== $recordId)
+            || $current->ref->revision !== $count
+            || $current->schema->version !== $schema->ref->version
+            || $current->operation !== $expectedOperation) {
+            throw new StorageConflict('storage_record_import_owner_taken');
+        }
+        /** @var array<string, mixed> $lastValues */
+        $lastValues = $versions[$count - 1];
+        $stored = $this->storedValues($schema, $recordId, $lastValues, $current->values);
+        if (!hash_equals($current->contentHash, hash('sha256', $this->canonicalJson($stored)))) {
+            throw new StorageConflict('storage_record_import_owner_taken');
+        }
+
+        return $current;
     }
 
     private function compareAndSwapVersion(
@@ -492,6 +560,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
+        $this->assertReasonGiven($schema->schemaId, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
@@ -523,6 +592,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
+        $this->assertReasonGiven($schema->schemaId, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
@@ -1326,6 +1396,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             || ($from !== null && ($from->schemaId !== $schema->schemaId || $from->recordId === $to->recordId))) {
             throw new StorageRejected('storage_record_primary_invalid');
         }
+        $this->assertReasonGiven($schema->schemaId, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
@@ -1764,6 +1835,14 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
 
         return $reason;
+    }
+
+    /** A schema whose changes need a reason refuses one without (storage_record_reason_required). */
+    private function assertReasonGiven(string $schemaId, ?string $reason): void
+    {
+        if ($reason === null && $this->reasonRequired !== null && ($this->reasonRequired)($schemaId) === true) {
+            throw new StorageRejected('storage_record_reason_required');
+        }
     }
 
     /**

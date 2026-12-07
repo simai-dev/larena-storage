@@ -42,7 +42,10 @@ interface VersionedStorage
      *
      * $reason is why the change is made, as a person gave it: 1–500 characters after trimming, no control characters
      * but a line break (StorageRejected storage_record_reason_invalid otherwise, before anything is written). It goes
-     * into the Audit event's payload as `reason`; null leaves the payload as it was.
+     * into the Audit event's payload as `reason`; null leaves the payload as it was. A schema whose changes need a
+     * reason (`reason_required` of its StorageSchemaScreens declaration) refuses a write without one with
+     * storage_record_reason_required, before anything is written; so do transition(), switchPrimary() and
+     * importRecord().
      *
      * @param array<string, mixed> $values
      */
@@ -103,24 +106,36 @@ interface VersionedStorage
     ): array;
 
     /**
-     * Writes one record a SitePack import brings (larena-specs docs/architecture/2026-10-22-storage-sitepack.md) under
-     * an explicit record id: its versions, oldest first, become revisions 1..n under $schema, the last one current.
-     * Every version is normalized as any write; the first is a `create`, the others `update`, and the last a `delete`
-     * when $archived says the record arrives archived. No витрина row is written (the import rebuilds the витрина when
-     * it ends) and no per-record audit event is emitted (the import's own event covers the run). Needs
-     * `storage.record.create`. Refused with storage_record_import_invalid (no versions, a bad id),
-     * storage_record_schema_not_current, or StorageConflict storage_record_import_id_taken.
+     * Writes one record an import brings (a SitePack, larena-specs docs/architecture/2026-10-22-storage-sitepack.md, or
+     * a package moving its own rows into Storage): its versions, oldest first, become revisions 1..n under $schema, the
+     * last one current. Every version is normalized as any write; the first is a `create`, the others `update`, and the
+     * last a `delete` when $archived says the record arrives archived. The record id is $recordId when given (a
+     * SitePack's planned id, `record-` and 32 hex digits), else a new one.
+     *
+     * The owner ref is the record's key in its schema, so a source's own id goes there (`client:cli_…`), and the
+     * record is found by it later (readAdminCurrentVersion()). The same import again — the same owner ref, as many
+     * versions, the same last values and archive state, and the same id when one is given — writes nothing and
+     * returns the record as it is; a different record under that owner ref is StorageConflict
+     * storage_record_import_owner_taken.
+     *
+     * Each imported record emits the Audit event `storage.record.imported` (record id and revision, operation,
+     * owner_ref, archived, and $reason when given, read as compareAndSwap() reads it) in the same transaction, and
+     * its витрина row is written as any write's. Needs `storage.record.create`. Refused with
+     * storage_record_import_invalid (no versions, a bad id), storage_record_schema_not_current,
+     * storage_record_reason_required (a schema whose changes need a reason, given none), or StorageConflict
+     * storage_record_import_id_taken.
      *
      * @param list<array<string, mixed>> $versions the values of each version, oldest first
      */
     public function importRecord(
         string $ownerRef,
         StorageSchemaVersionRef $schema,
-        string $recordId,
+        ?string $recordId,
         array $versions,
         bool $archived,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult;
 
     /**

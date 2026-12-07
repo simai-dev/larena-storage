@@ -230,7 +230,8 @@ final readonly class SchemaDefinitionNormalizer
             if (!$result->canBePersistedByOwner()) {
                 throw new StorageRejected('storage_record_field_invalid');
             }
-            if ($result->normalizedValue === [] && ($field['required'] ?? false) === true) {
+            // An empty string is no value: Property turns a value of spaces alone into one (larena-property#4).
+            if (($result->normalizedValue === [] || $result->normalizedValue === '') && ($field['required'] ?? false) === true) {
                 throw new StorageRejected('storage_record_required_field_missing');
             }
             $normalized[$key] = $result->normalizedValue;

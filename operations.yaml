@@ -2473,6 +2473,9 @@ operations:
         values:
           type: 'object'
           additionalProperties: true
+        reason:
+          type: 'string'
+          maxLength: 2000
       required:
         - 'schema_id'
         - 'schema_version'
