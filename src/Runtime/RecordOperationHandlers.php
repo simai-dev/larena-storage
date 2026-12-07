@@ -20,7 +20,8 @@ use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
  * Record create and update as registry operations, over the versioned storage
- * contract. An update is a compare-and-swap on the revision the caller read.
+ * contract. An update is a compare-and-swap on the revision the caller read; its optional `reason` goes to the Audit
+ * event, and a schema whose changes need a reason refuses an update without one (storage_record_reason_required).
  *
  * A person limited to spaces (stage «Э1», SpaceRecordArea) writes here as in the workbench: the right narrowed as
  * SpaceAreaRecordAuthorizer narrows it, an update only of a record of their area, and the written record kept in it,
@@ -109,6 +110,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 $this->values($context),
                 $context->actorId,
                 $context->correlationId,
+                $this->reason($context),
             ),
             default => throw new StorageRejected('unknown_operation'),
         };
@@ -151,6 +153,17 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         }
 
         return $value;
+    }
+
+    /** Why the change is made (`reason`, optional): Storage reads it, and a schema that needs one refuses without. */
+    private function reason(OperationContext $context): ?string
+    {
+        $reason = $context->metadata['reason'] ?? null;
+        if ($reason !== null && !is_string($reason)) {
+            throw new StorageRejected('invalid_input');
+        }
+
+        return $reason === null || trim($reason) === '' ? null : $reason;
     }
 
     private function positive(OperationContext $context, string $key): int

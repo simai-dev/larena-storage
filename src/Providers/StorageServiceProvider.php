@@ -132,6 +132,9 @@ use Larena\Storage\FirstRun\NewSiteStorages;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Registry\StorageOperationProvider;
+use Larena\Storage\Contracts\StoragePackageSchemas;
+use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
+use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
 use Larena\Storage\Admin\StorageSectionBindings;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
@@ -628,6 +631,12 @@ final class StorageServiceProvider extends ServiceProvider
         });
         $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
+        // A package registers its own schemas with no person (from its migration or provider), through a versioned
+        // storage of its own that lets only a package actor create a schema; no route or operation offers it.
+        $this->app->singleton(StoragePackageSchemas::class, static fn (Application $app): StoragePackageSchemas => new PackageSchemaRegistration(
+            self::versionedStorage($app, new PackageSchemaAuthorizer()),
+            $app->make(PropertyTypeRegistry::class),
+        ));
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(
             $app->make(DatabaseManager::class)->connection(),

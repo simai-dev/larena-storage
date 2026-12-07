@@ -31,6 +31,9 @@ events:
   - type: storage.record.updated
     category: storage_record
     severity: security
+  - type: storage.record.imported
+    category: storage_record
+    severity: security
   - type: storage.record.purged
     category: storage_record
     severity: security

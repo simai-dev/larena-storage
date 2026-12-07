@@ -927,5 +927,8 @@ return [
         'make_primary' => 'Сделать основным',
         // The admin search's group of their records (D-5).
         'search_group' => 'Записи разделов',
+        // A change refused for want of a reason (`reason_required`), and an empty required field.
+        'reason_required' => 'Укажите причину изменения: без неё записи этого раздела не меняются.',
+        'required_missing' => 'Заполните обязательные поля: значение из одних пробелов не считается.',
     ],
 ];

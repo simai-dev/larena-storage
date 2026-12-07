@@ -927,5 +927,8 @@ return [
         'make_primary' => 'Make main',
         // The admin search's group of their records (D-5).
         'search_group' => 'Section records',
+        // A change refused for want of a reason (`reason_required`), and an empty required field.
+        'reason_required' => 'Say why the record is changed: records of this section do not change without a reason.',
+        'required_missing' => 'Fill in the required fields: a value of spaces alone does not count.',
     ],
 ];

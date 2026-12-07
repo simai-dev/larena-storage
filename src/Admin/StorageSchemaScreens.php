@@ -30,6 +30,9 @@ use InvalidArgumentException;
  * `search` the shown string and text fields that are not encrypted (at most 8); without `sort` every shown field a list
  * sorts by, and the time of creation. Without `owner_prefix` the card creates nothing; without `page` a record opens
  * nowhere but in the card it was opened from. Rights are Storage's own operations (storage.record.*).
+ *
+ * Whether every change of a record needs a reason is the schema's own (`reason_required` of its definition,
+ * VersionedStorage); the card and the list here answer that refusal as `reason_required` in the person's words.
  */
 final class StorageSchemaScreens
 {

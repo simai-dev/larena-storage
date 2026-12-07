@@ -17,6 +17,8 @@ final readonly class StorageSchemaVersion
         public string $createdBy,
         public ?string $correlationId,
         public string $createdAt,
+        // Every change of a record of the schema needs a reason (the definition's `reason_required`).
+        public bool $reasonRequired = false,
     ) {
     }
 }

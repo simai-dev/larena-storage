@@ -310,6 +310,51 @@ try {
     storageViewExpect($viewerPort->raise($viewer, $scope, 'registration.client', 'bulk.apply_selected', ['action_id' => 'archive', 'record_ids' => [$client], 'revisions' => [$client => 1]])['reason'] === 'bulk_archive_denied',
         'the viewer does not archive');
 
+    // 7. `reason_required` (G6): a schema whose definition says so; the card and the list refuse a change without a
+    // reason and say why; with one it goes. The screen declares nothing about it.
+    $strictClients = $storage->registerSchemaVersion(['schema_id' => 'registration.strict_client', 'owner_package' => 'larena/registration', 'reason_required' => true,
+        'fields' => [$field('name', 'string', true), $field('email'), $field('sites', 'integer')]], null, $actor)->ref;
+    $strictEntities = $storage->registerSchemaVersion(['schema_id' => 'registration.strict_entity', 'owner_package' => 'larena/registration', 'reason_required' => true,
+        'fields' => [$field('client', 'string', true), $field('name', 'string', true), $field('is_main', 'boolean')]], null, $actor)->ref;
+    $screens->register(['schema_id' => 'registration.strict_client', 'label' => 'Клиенты', 'fields' => ['name' => 'Название', 'email' => 'Почта', 'sites' => 'Сайтов'], 'owner_prefix' => 'client:']);
+    $screens->register(['schema_id' => 'registration.strict_entity', 'label' => 'Юрлица', 'primary' => ['field' => 'is_main', 'group' => 'client']]);
+    $client = $storage->create('strict:1', $strictClients, ['name' => 'ООО Ромашка-2', 'email' => 'a@example.test', 'sites' => 1], $actor)->ref()->recordId;
+    $alpha = $storage->create('strict-le:a', $strictEntities, ['client' => $client, 'name' => 'Альфа', 'is_main' => true], $actor)->ref()->recordId;
+    $beta = $storage->create('strict-le:b', $strictEntities, ['client' => $client, 'name' => 'Бета', 'is_main' => false], $actor)->ref()->recordId;
+    $main = static fn (string $id): bool => $records->read('registration.strict_entity', $id, $actor)?->values['is_main'] === true;
+    $translator->words['larena-storage::admin.schema_screens.reason_required'] = 'Укажите причину изменения';
+    $translator->words['larena-storage::admin.schema_screens.required_missing'] = 'Заполните обязательные поля';
+    $strictRecords = $records;
+    $strictCard = $card;
+    $strictList = $port;
+    $revisionNow = static fn (string $schema, string $id): int => $records->read($schema, $id, $actor)->ref->revision;
+    $savePayload = static fn (array $extra = []): array => ['collection' => 'registration.strict_client', 'record_id' => $client, 'revision' => $revisionNow('registration.strict_client', $client),
+        'values' => ['name' => 'ООО Ромашка-3', 'email' => 'new@example.test', 'sites' => 7]] + $extra;
+    $noReason = $strictCard->raise($actor, $scope, 'record.save', $savePayload());
+    storageViewExpect($noReason['answer'] === 'refused' && $noReason['reason'] === 'reason_required', 'the card refuses a save without a reason: ' . json_encode($noReason, JSON_UNESCAPED_UNICODE));
+    storageViewExpect($records->read('registration.strict_client', $client, $actor)->values['name'] === 'ООО Ромашка-2', 'the refused save wrote nothing');
+    $withReason = $strictCard->raise($actor, $scope, 'record.save', $savePayload(['reason' => 'Письмо клиента']));
+    storageViewExpect($withReason['answer'] === 'applied' && $records->read('registration.strict_client', $client, $actor)->values['name'] === 'ООО Ромашка-3', 'saved with a reason: ' . json_encode($withReason));
+    $blank = $strictCard->raise($actor, $scope, 'record.save', ['values' => ['name' => '', 'email' => 'new@example.test', 'sites' => 7]] + $savePayload(['reason' => 'Пустое название']));
+    storageViewExpect($blank['answer'] === 'refused' && isset($blank['errors']['name']), 'an empty required field is refused under it: ' . json_encode($blank, JSON_UNESCAPED_UNICODE));
+    // Past the form's own check (a value Property empties, larena-property#4), Storage's refusal is said in the section's words.
+    $method = new ReflectionMethod(StorageSchemaPropertyViewPort::class, 'reasonMessage');
+    storageViewExpect($method->invoke($strictCard, 'storage_record_required_field_missing') === 'Заполните обязательные поля' && $method->invoke($strictCard, 'other') === null,
+        'Storage\'s «required» refusal has the section\'s words');
+    $strictDelete = $strictCard->raise($actor, $scope, 'record.delete', ['collection' => 'registration.strict_client', 'record_id' => $client, 'revision' => $revisionNow('registration.strict_client', $client)]);
+    storageViewExpect($strictDelete['answer'] === 'refused' && $strictDelete['reason'] === 'reason_required', 'the card refuses an archive without a reason: ' . json_encode($strictDelete));
+    $strictCreated = $strictCard->raise($actor, $scope, 'record.create', ['collection' => 'registration.strict_client', 'values' => ['name' => 'ООО Без причины', 'email' => 'r@example.test', 'sites' => 0]]);
+    storageViewExpect($strictCreated['answer'] === 'applied', 'creating needs no reason: ' . json_encode($strictCreated));
+    $strictMain = $strictCard->raise($actor, $scope, 'record.make_primary', ['collection' => 'registration.strict_entity', 'record_id' => $beta, 'revision' => $revisionNow('registration.strict_entity', $beta)]);
+    storageViewExpect($strictMain['answer'] === 'refused' && $strictMain['reason'] === 'reason_required', '«make main» without a reason: ' . json_encode($strictMain));
+    $listMain = $strictList->raise($actor, $scope, 'registration.strict_entity', 'record.mutate', ['record_ids' => [$beta], 'action_id' => 'make_primary', 'revisions' => [$beta => $revisionNow('registration.strict_entity', $beta)]]);
+    storageViewExpect($listMain['answer'] === 'refused' && $listMain['reason'] === 'reason_required' && $listMain['message'] === 'Укажите причину изменения',
+        'the list refuses «make main» without a reason and says why: ' . json_encode($listMain, JSON_UNESCAPED_UNICODE));
+    storageViewExpect(!$main($beta), 'the refused «make main» wrote nothing');
+    $listMainWith = $strictList->raise($actor, $scope, 'registration.strict_entity', 'record.mutate', ['record_ids' => [$beta], 'action_id' => 'make_primary',
+        'revisions' => [$beta => $revisionNow('registration.strict_entity', $beta)], 'reason' => 'Основное сменилось']);
+    storageViewExpect($listMainWith['answer'] === 'applied' && $main($beta), 'with a reason the list makes it main: ' . json_encode($listMainWith));
+
     echo "StorageSchemaScreensTest passed.\n";
 } finally {
     @unlink($path);

@@ -224,6 +224,10 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             if (!$result->canBePersistedByOwner()) {
                 throw new LocalizedValueRejected('value_invalid', 'The value of "' . $fieldKey . '" is not a valid ' . $type . '.');
             }
+            // An empty string is no value (Property turns spaces alone into one), as for the shared field.
+            if (($result->normalizedValue === '' || $result->normalizedValue === []) && ($field['required'] ?? false) === true) {
+                throw new LocalizedValueRejected('value_invalid', 'The required field "' . $fieldKey . '" cannot be empty.');
+            }
             $normalized[$fieldKey] = $result->normalizedValue;
         }
 
