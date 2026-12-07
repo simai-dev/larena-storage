@@ -196,10 +196,10 @@ final readonly class WorkbenchOperationHandlers implements OperationProposalHand
         ), $context->actorId);
 
         return [
-            'records' => array_values(array_map(
+            'records' => array_map(
                 static fn (StorageWorkbenchRecord $record): array => self::record($record, true),
-                array_filter($page->items, static fn (mixed $item): bool => $item instanceof StorageWorkbenchRecord),
-            )),
+                $page->items,
+            ),
             'continuation' => $page->continuation,
             'matched_count' => $page->matchedCount,
             'count_exact' => $page->countExact,
@@ -216,7 +216,7 @@ final readonly class WorkbenchOperationHandlers implements OperationProposalHand
         $operators = $this->workbench->filterOperators();
         $fields = [];
         foreach ($structure->fields as $field) {
-            if (!is_array($field) || !is_string($field['key'] ?? null)) {
+            if (!is_string($field['key'] ?? null)) {
                 continue;
             }
             $type = is_string($field['type'] ?? null) ? $field['type'] : '';

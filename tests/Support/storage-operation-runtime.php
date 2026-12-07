@@ -46,6 +46,19 @@ final class StorageOperationTestGate implements OperationAccessGate
             ? OperationDecision::denied('storage_operation_test_denied')
             : OperationDecision::allowed(OperationExecutionMode::Sync);
     }
+
+    /**
+     * The codes asked since the last call, and starts listening afresh.
+     *
+     * @return list<string>
+     */
+    public function take(): array
+    {
+        $asked = $this->asked;
+        $this->asked = [];
+
+        return $asked;
+    }
 }
 
 final class StorageOperationTestAudit implements OperationAuditRecorder

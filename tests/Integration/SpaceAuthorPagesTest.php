@@ -263,29 +263,39 @@ try {
         {
             $this->operations[] = $actor . ' ' . $operation;
         }
+
+        /** @return list<string> The rights asked since the last call; listens afresh. */
+        public function take(): array
+        {
+            $operations = $this->operations;
+            $this->operations = [];
+
+            return $operations;
+        }
     };
     $records = new SpaceAreaRecordAuthorizer($asked, $area);
     foreach (['storage.record.read', 'storage.record.create', 'storage.record.update', 'storage.record.purge'] as $operation) {
         $records->assertAllowed(SPACE_AUTHOR_ACTOR, $operation);
         $records->assertAllowed(SPACE_AUTHOR_ADMIN, $operation);
     }
-    storageViewExpect($asked->operations === [
+    $operations = $asked->take();
+    storageViewExpect($operations === [
         SPACE_AUTHOR_ACTOR . ' storage.workbench.record.read', SPACE_AUTHOR_ADMIN . ' storage.record.read',
         SPACE_AUTHOR_ACTOR . ' storage.workbench.record.create', SPACE_AUTHOR_ADMIN . ' storage.record.create',
         SPACE_AUTHOR_ACTOR . ' storage.workbench.record.update', SPACE_AUTHOR_ADMIN . ' storage.record.update',
         SPACE_AUTHOR_ACTOR . ' storage.record.purge', SPACE_AUTHOR_ADMIN . ' storage.record.purge',
-    ], 'the workbench\'s record rights are asked wrong: ' . json_encode($asked->operations));
+    ], 'the workbench\'s record rights are asked wrong: ' . json_encode($operations));
     // A site's reader who is the author of A (Stands, test 1.7.55): the whole site for reading, A only for writing. The
     // record's writes are asked as the workbench's narrowed ones (kept in A by the workbench), its reads as asked.
     $readerAuthor = 'user:admin_identity:11';
-    $asked->operations = [];
     $mixed = new SpaceAreaRecordAuthorizer($asked, new SpaceRecordArea(static fn (string $actor, ?string $operation = null): AdminArea
         => $operation !== null && in_array($operation, $writes, true) ? AdminArea::nodes($actor, [$root($spaceOf['A'], 'space_author')]) : AdminArea::whole($actor), $tree, $scopes));
     foreach (['storage.record.read', 'storage.record.create', 'storage.record.update'] as $operation) {
         $mixed->assertAllowed($readerAuthor, $operation);
     }
-    storageViewExpect($asked->operations === [$readerAuthor . ' storage.record.read', $readerAuthor . ' storage.workbench.record.create',
-        $readerAuthor . ' storage.workbench.record.update'], 'a site\'s reader who authors a space is asked wrong: ' . json_encode($asked->operations));
+    $operations = $asked->take();
+    storageViewExpect($operations === [$readerAuthor . ' storage.record.read', $readerAuthor . ' storage.workbench.record.create',
+        $readerAuthor . ' storage.workbench.record.update'], 'a site\'s reader who authors a space is asked wrong: ' . json_encode($operations));
     // ===== The workbench itself for the author of N, the record rights denied as a node grant denies them: their own
     // pages open, change and are made through the narrowed rights; a page outside N (B's, the path above N) is refused
     // by id to open and to change, a page under one is refused, and a move under a page outside N is refused. =====
