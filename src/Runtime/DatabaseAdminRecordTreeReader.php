@@ -10,6 +10,7 @@ use Illuminate\Database\Query\JoinClause;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Storage\Contracts\AdminRecordTreeLevels;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
+use Larena\Storage\Exceptions\RelationRejected;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SitePage\SpaceRecordArea;
@@ -26,7 +27,8 @@ use stdClass;
  * storage.workbench.record.list, which a node grant opens because every answer of it is narrowed to the area.
  *
  * A structure bigger than one tree() read is read in parts (AdminRecordTreeLevels): a record with the records above
- * it, a level of the tree a page at a time, by the same heads, converter, rights and narrowing.
+ * it, a level of the tree a page at a time, by the same heads, converter, rights and narrowing; and how many live records
+ * stand under a record.
  */
 final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeReader, AdminRecordTreeLevels
 {
@@ -38,6 +40,11 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
     private const VERSIONS = 'larena_storage_record_versions';
 
     private const RELATIONS = 'larena_storage_record_relations';
+
+    /** A record's state in its values: an archived record is not live. */
+    private const STATE_FIELD = 'larena_record_state';
+
+    private const ARCHIVED = 'archived';
 
     /** How far up a record's parents are followed: deeper than any tree, short of a loop. */
     private const DEPTH = 64;
@@ -193,6 +200,44 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         }
 
         return array_values(array_filter(array_slice(explode('/', $path), 0, -1), static fn (string $id): bool => $id !== '' && $id !== $recordId));
+    }
+
+    public function liveCountBelow(string $schemaId, string $relationKey, string $actor, string $recordId): int
+    {
+        if ($recordId === '') {
+            return 0;
+        }
+        $open = $this->openFor($actor, $schemaId);
+        $path = $this->edges($schemaId, $relationKey)->where('from_record_id', $recordId)->value('path');
+        try {
+            $prefix = (is_string($path) && $path !== '' ? RelationPath::parse($path) : RelationPath::root($recordId))->descendantPrefix();
+        } catch (RelationRejected) {
+            return 0;
+        }
+        // The edges below by their path's prefix; a removed record has no row, an archived one its head's state.
+        $query = $this->connection->table(self::RELATIONS . ' as e')
+            ->join(self::RECORDS . ' as r', static function (JoinClause $join): void {
+                $join->on('r.schema_id', '=', 'e.schema_id')->on('r.record_id', '=', 'e.from_record_id');
+            })
+            ->join(self::VERSIONS . ' as v', static function (JoinClause $join): void {
+                $join->on('v.schema_id', '=', 'r.schema_id')
+                    ->on('v.record_id', '=', 'r.record_id')
+                    ->on('v.revision', '=', 'r.current_revision');
+            })
+            ->where('e.relation_key', $relationKey)
+            ->where('e.schema_id', $schemaId)
+            ->where('e.kind', 'tree_parent')
+            ->where('e.status', 'active')
+            ->whereColumn('e.from_record_id', '!=', 'e.to_record_id')
+            ->where('e.path', 'like', $prefix . '%')
+            ->where(static function (Builder $live): void {
+                $live->whereNull('v.values_json->' . self::STATE_FIELD)->orWhere('v.values_json->' . self::STATE_FIELD, '!=', self::ARCHIVED);
+            });
+        if ($open !== null) {
+            $query->whereIn('e.from_record_id', array_map('strval', array_keys($this->visible($schemaId, $relationKey, $open))));
+        }
+
+        return (int) $query->distinct()->count('e.from_record_id');
     }
 
     /**
