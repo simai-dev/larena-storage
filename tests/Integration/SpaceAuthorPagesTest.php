@@ -28,6 +28,7 @@ use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseReadContracts;
 use Larena\Storage\Runtime\DatabaseRecordRelations;
 use Larena\Storage\Runtime\PublicationOperationHandlers;
+use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\Runtime\RelationOperationHandlers;
 use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Core\Site\ConfiguredSiteLanguages;
@@ -362,6 +363,41 @@ try {
     spaceAuthorRefused(static fn () => $moveN($childN, $rootB), 'the author of N moved their page under the path above N');
     storageViewExpect($tree->parentOf($schema, $childN) === $rootN, 'a refused move of the author of N moved');
     storageViewExpect($workbench->readRecord(SPACE_AUTHOR_SCOPE, $pages, $noteB, SPACE_AUTHOR_ADMIN)->values['title'] !== 'E1 taken', 'a refused change was kept');
+
+    // ===== The record operations (storage.record.update/create, REST and commands) for the author of A and C, whose
+    // record rights the versioned storage grants unnarrowed: kept to the area as the workbench keeps them, and a refused
+    // write, checked after it inside its transaction, leaves nothing. =====
+    $recordOps = new RecordOperationHandlers($runtime['storage'], null, $area, $connection);
+    $recordOperations = RecordOperationHandlers::descriptors();
+    $head = static fn (string $record): object => $connection->table('larena_storage_records')->where('record_id', $record)->first();
+    $stored = static function (string $record) use ($connection, $head): array {
+        $row = $head($record);
+
+        return json_decode((string) $connection->table('larena_storage_record_versions')->where('record_id', $record)
+            ->where('revision', $row->current_revision)->value('values_json'), true, 512, JSON_THROW_ON_ERROR);
+    };
+    $updateOp = static function (string $actor, string $record, string $title) use ($recordOps, $recordOperations, $head, $stored, $schema): array {
+        $row = $head($record);
+
+        return $recordOps->handle($recordOperations['storage.record.update'], new OperationContext(actorId: $actor, correlationId: 'corr-record-update',
+            metadata: ['schema_id' => $schema, 'schema_version' => (int) $row->current_schema_version, 'owner_ref' => (string) $row->owner_ref,
+                'record_id' => $record, 'expected_revision' => (int) $row->current_revision, 'values' => ['title' => $title] + $stored($record)]));
+    };
+    $updated = $updateOp(SPACE_AUTHOR_ACTOR, $noteA, 'E1 a note by operation');
+    storageViewExpect($updated['record']['record_id'] === $noteA && ($stored($noteA)['title'] ?? null) === 'E1 a note by operation',
+        'the author cannot change a page of A by the record operation');
+    foreach (['a page of B' => $noteB, 'the site\'s page' => $sitePage] as $what => $outside) {
+        $kept = (array) $head($outside);
+        spaceAuthorRefused(static fn () => $updateOp(SPACE_AUTHOR_ACTOR, $outside, 'E1 taken by operation'), 'the author changed ' . $what . ' by the record operation');
+        storageViewExpect((array) $head($outside) === $kept && ($stored($outside)['title'] ?? null) !== 'E1 taken by operation', 'a refused record operation on ' . $what . ' was kept');
+    }
+    $before = $count();
+    spaceAuthorRefused(static fn () => $recordOps->handle($recordOperations['storage.record.create'], new OperationContext(actorId: SPACE_AUTHOR_ACTOR, correlationId: 'corr-record-create',
+        metadata: ['schema_id' => $schema, 'schema_version' => (int) $head($noteA)->current_schema_version, 'owner_ref' => (string) $head($noteA)->owner_ref . '-op',
+            'values' => ['title' => 'E1 op top'] + $stored($noteA)])), 'the author made a page outside their spaces by the record operation');
+    storageViewExpect($count() === $before, 'a refused record operation create was kept');
+    $adminDone = $updateOp(SPACE_AUTHOR_ADMIN, $noteB, 'E1 b note by operation');
+    storageViewExpect(($stored($noteB)['title'] ?? null) === 'E1 b note by operation' && $adminDone['record']['revision'] > 1, 'the administrator cannot change a page of B by the record operation');
 
     try {
         (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
