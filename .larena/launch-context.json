@@ -23,6 +23,7 @@
     "src/Contracts/SitePageAddressObserver.php",
     "src/Runtime/PublicationGuardChain.php",
     "src/SitePage/SitePageAddressCache.php",
+    "tests/Unit/SitePageAddressCacheBatchTest.php",
     "src/SitePage/SitePageAddressChanges.php",
     "src/SitePage/SitePageAddresses.php",
     "src/SitePage/SitePagePath.php",

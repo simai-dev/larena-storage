@@ -77,6 +77,30 @@ final class SitePageAddressCache
     }
 
     /**
+     * The addresses of several pages in a language at once: record => address, a page not reachable there left out. The
+     * parts they fall in are read in one read of the cache, not one a page: what a documentation's tree or a menu asks.
+     *
+     * @param list<string> $recordIds
+     * @return array<string, string>
+     */
+    public function addressesOf(string $site, string $locale, array $recordIds): array
+    {
+        return $this->entries($site, $locale, self::RECORDS, $recordIds);
+    }
+
+    /**
+     * The pages at several addresses in a language at once: address => page, an address no page has left out. One read of
+     * the cache, as addressesOf() (the sections above a page).
+     *
+     * @param list<string> $addresses
+     * @return array<string, string>
+     */
+    public function resolveMany(string $site, string $locale, array $addresses): array
+    {
+        return $this->entries($site, $locale, self::ADDRESSES, $addresses);
+    }
+
+    /**
      * The record with an address there, or null.
      *
      * @return array{schema: string, record: string, section: string, parameters: array<string, string>}|null
@@ -262,41 +286,79 @@ final class SitePageAddressCache
 
     private function entry(string $site, string $locale, string $kind, string $key): ?string
     {
-        $shard = crc32($key) % self::SHARDS;
-        $part = $kind . "\n" . $site . "\n" . $locale . "\n" . $shard;
-        if (!isset($this->parts[$part])) {
-            $stored = $this->stored($site, $locale, $kind, $shard);
+        return $this->entries($site, $locale, $kind, [$key])[$key] ?? null;
+    }
+
+    /**
+     * Several keys of one kind: the parts not read yet are read together, in one read of the cache; a map not built is
+     * built, as for one key.
+     *
+     * @param list<string> $keys
+     * @return array<string, string> key => entry, the keys the map has
+     */
+    private function entries(string $site, string $locale, string $kind, array $keys): array
+    {
+        $shards = [];
+        foreach ($keys as $key) {
+            $shard = crc32((string) $key) % self::SHARDS;
+            if (!isset($this->parts[$kind . "\n" . $site . "\n" . $locale . "\n" . $shard])) {
+                $shards[$shard] = true;
+            }
+        }
+        $whole = null;
+        if ($shards !== []) {
+            $stored = $this->storedMany($site, $locale, $kind, array_keys($shards));
             if ($stored === null) {
                 $whole = $this->map($site, $locale)[match ($kind) {
                     self::ADDRESSES => 0, self::RECORDS => 1, self::ITEMS => 2, self::STATES => 4, default => 3,
                 }];
-
-                return $whole[$key] ?? null;
+            } else {
+                foreach ($stored as $shard => $part) {
+                    $this->parts[$kind . "\n" . $site . "\n" . $locale . "\n" . $shard] = $part;
+                }
             }
-            $this->parts[$part] = $stored;
+        }
+        $found = [];
+        foreach ($keys as $key) {
+            $key = (string) $key;
+            $entry = $whole !== null
+                ? ($whole[$key] ?? null)
+                : ($this->parts[$kind . "\n" . $site . "\n" . $locale . "\n" . (crc32($key) % self::SHARDS)][$key] ?? null);
+            if ($entry !== null) {
+                $found[$key] = $entry;
+            }
         }
 
-        return $this->parts[$part][$key] ?? null;
+        return $found;
     }
 
-    /** @return array<string, string>|null a part; empty when the map holds nothing there, null when it is not built */
-    private function stored(string $site, string $locale, string $kind, int $shard): ?array
+    /**
+     * Several parts of one kind in one read.
+     *
+     * @param list<int> $shards
+     * @return array<int, array<string, string>>|null by shard; empty where the map holds nothing, null when it is not built
+     */
+    private function storedMany(string $site, string $locale, string $kind, array $shards): ?array
     {
         if ($this->cache === null) {
             return null;
         }
         $scope = self::PREFIX . $this->generation($site) . '.' . $site . '.' . $locale;
         try {
-            $found = $this->fetched([$scope . '.' . $kind . $shard, $scope . '.built']);
+            $found = $this->fetched([...array_map(static fn (int $shard): string => $scope . '.' . $kind . $shard, $shards), $scope . '.built']);
         } catch (Throwable) {
             return null;
         }
         if (!is_array($found[$scope . '.built'] ?? null)) {
             return null;
         }
-        $part = $found[$scope . '.' . $kind . $shard] ?? null;
+        $parts = [];
+        foreach ($shards as $shard) {
+            $part = $found[$scope . '.' . $kind . $shard] ?? null;
+            $parts[$shard] = is_array($part) ? $part : [];
+        }
 
-        return is_array($part) ? $part : [];
+        return $parts;
     }
 
     /**
