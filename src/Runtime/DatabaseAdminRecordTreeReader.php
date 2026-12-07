@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Storage\Contracts\AdminRecordTreeLevels;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use stdClass;
 
 /**
  * Reads the current head of every record of a structure and its active tree
@@ -20,11 +24,26 @@ use Larena\Storage\SitePage\SpaceRecordArea;
  * and the pages above them (the path the site pages tree shows, not opened, with their title, slug and state only),
  * never the rest of the tree: their right is
  * storage.workbench.record.list, which a node grant opens because every answer of it is narrowed to the area.
+ *
+ * A structure bigger than one tree() read is read in parts (AdminRecordTreeLevels): a record with the records above
+ * it, a level of the tree a page at a time, by the same heads, converter, rights and narrowing.
  */
-final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeReader
+final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeReader, AdminRecordTreeLevels
 {
     /** What a page above a person's area shows in the tree's path. */
     private const PATH_VALUES = ['title' => true, 'slug' => true, 'larena_record_state' => true];
+
+    private const RECORDS = 'larena_storage_records';
+
+    private const VERSIONS = 'larena_storage_record_versions';
+
+    private const RELATIONS = 'larena_storage_record_relations';
+
+    /** How far up a record's parents are followed: deeper than any tree, short of a loop. */
+    private const DEPTH = 64;
+
+    /** The most records one read takes, as tree() allows. */
+    private const MAX_LIMIT = 2000;
 
     private StorageRecordConverter $converter;
 
@@ -39,11 +58,10 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
 
     public function tree(string $schemaId, string $relationKey, string $actor, int $limit = 500): array
     {
-        if ($limit < 1 || $limit > 2000) {
+        if ($limit < 1 || $limit > self::MAX_LIMIT) {
             throw new StorageRejected('storage_record_tree_limit_invalid');
         }
-        $open = $this->area?->openRecords($actor, $schemaId);
-        $this->authorizer->assertAllowed($actor, $open === null ? 'storage.record.read' : 'storage.workbench.record.list');
+        $open = $this->openFor($actor, $schemaId);
 
         $records = $this->connection->table('larena_storage_records as r')
             ->join('larena_storage_record_versions as v', static function ($join): void {
@@ -72,26 +90,7 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
 
         $rows = [];
         foreach ($records as $record) {
-            $decoded = json_decode((string) $record->values_json, true);
-            $values = [];
-            foreach (is_array($decoded) ? $decoded : [] as $key => $value) {
-                $values[(string) $key] = $value;
-            }
-            $recordId = (string) $record->record_id;
-            $version = (int) $record->current_schema_version;
-            $currentVersion = (int) $record->latest_schema_version;
-            if ($version < $currentVersion) {
-                $values = $this->converter->convert($schemaId, $version, $currentVersion, $values);
-            }
-            $rows[] = [
-                'record_id' => $recordId,
-                'parent_record_id' => $parents[$recordId][0] ?? null,
-                'order_index' => $parents[$recordId][1] ?? 0,
-                'revision' => (int) $record->current_revision,
-                'schema_version' => (int) $record->current_schema_version,
-                'owner_ref' => (string) $record->owner_ref,
-                'values' => $values,
-            ];
+            $rows[] = $this->row($schemaId, $record, $parents);
         }
         if ($open !== null) {
             $rows = self::withinArea($rows, $open);
@@ -99,6 +98,260 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         usort($rows, static fn (array $a, array $b): int => [$a['order_index'], $a['record_id']] <=> [$b['order_index'], $b['record_id']]);
 
         return $rows;
+    }
+
+    public function countUpTo(string $schemaId, string $actor, int $atMost): int
+    {
+        if ($atMost < 1 || $atMost > self::MAX_LIMIT + 1) {
+            throw new StorageRejected('storage_record_tree_limit_invalid');
+        }
+        $this->openFor($actor, $schemaId);
+
+        return $this->connection->table(self::RECORDS)->where('schema_id', $schemaId)->limit($atMost)->pluck('record_id')->count();
+    }
+
+    public function lineage(string $schemaId, string $relationKey, string $actor, string $recordId): array
+    {
+        if ($recordId === '') {
+            return [];
+        }
+        $open = $this->openFor($actor, $schemaId);
+        $parents = [];
+        $chain = [];
+        for ($id = $recordId, $depth = 0; $id !== null && !isset($chain[$id]) && $depth < self::DEPTH; $depth++) {
+            $chain[$id] = true;
+            $edge = (array) ($this->edges($schemaId, $relationKey)->where('from_record_id', $id)->first(['to_record_id', 'order_index']) ?? []);
+            $parent = isset($edge['to_record_id']) && (string) $edge['to_record_id'] !== $id ? (string) $edge['to_record_id'] : null;
+            if ($parent !== null) {
+                $parents[$id] = [$parent, (int) ($edge['order_index'] ?? 0)];
+            }
+            $id = $parent;
+        }
+        $heads = $this->heads($schemaId, array_map('strval', array_keys($chain)), $parents);
+        if (!isset($heads[$recordId])) {
+            return [];
+        }
+        if ($open !== null) {
+            $visible = $this->visible($schemaId, $relationKey, $open);
+            if (!isset($visible[$recordId])) {
+                return [];
+            }
+            $heads = self::narrowed($heads, $visible);
+        }
+
+        return array_values($heads);
+    }
+
+    public function level(string $schemaId, string $relationKey, string $actor, ?string $parentId, int $offset, int $limit, ?array $among = null): array
+    {
+        if ($limit < 1 || $limit > self::MAX_LIMIT || $offset < 0) {
+            throw new StorageRejected('storage_record_tree_limit_invalid');
+        }
+        $open = $this->openFor($actor, $schemaId);
+        $visible = $open === null ? null : $this->visible($schemaId, $relationKey, $open);
+        $query = $this->childrenQuery($schemaId, $relationKey, $parentId);
+        if ($among !== null) {
+            $query->whereIn('r.record_id', $among);
+        }
+        if ($visible !== null) {
+            $query->whereIn('r.record_id', array_map('strval', array_keys($visible)));
+        }
+        $total = $query->count('r.record_id');
+        $ids = [];
+        $parents = [];
+        foreach ($query->offset($offset)->limit($limit)->get(['r.record_id', 'e.order_index']) as $child) {
+            $id = (string) $child->record_id;
+            $ids[] = $id;
+            if ($parentId !== null) {
+                $parents[$id] = [$parentId, (int) ($child->order_index ?? 0)];
+            }
+        }
+        $heads = $this->heads($schemaId, $ids, $parents);
+        if ($visible !== null) {
+            $heads = self::narrowed($heads, $visible);
+        }
+        $hasChildren = [];
+        if ($heads !== []) {
+            $under = $this->edges($schemaId, $relationKey)
+                ->whereIn('to_record_id', array_map('strval', array_keys($heads)))
+                ->whereColumn('from_record_id', '!=', 'to_record_id');
+            if ($visible !== null) {
+                $under->whereIn('from_record_id', array_map('strval', array_keys($visible)));
+            }
+            $hasChildren = array_values(array_unique(array_map('strval', $under->distinct()->pluck('to_record_id')->all())));
+            sort($hasChildren, SORT_STRING);
+        }
+
+        return ['rows' => array_values($heads), 'has_children' => $hasChildren, 'total' => $total];
+    }
+
+    public function ancestorIds(string $schemaId, string $relationKey, string $recordId): array
+    {
+        $path = $this->edges($schemaId, $relationKey)->where('tree_child_key', $recordId)->value('path');
+        if (!is_string($path) || $path === '') {
+            return [];
+        }
+
+        return array_values(array_filter(array_slice(explode('/', $path), 0, -1), static fn (string $id): bool => $id !== '' && $id !== $recordId));
+    }
+
+    /**
+     * The person's open records of the structure (null when the person is not limited to spaces), after the right a
+     * read of the tree asks: storage.record.read, or the narrowed storage.workbench.record.list for a person of spaces.
+     *
+     * @return list<string>|null
+     */
+    private function openFor(string $actor, string $schemaId): ?array
+    {
+        $open = $this->area?->openRecords($actor, $schemaId);
+        $this->authorizer->assertAllowed($actor, $open === null ? 'storage.record.read' : 'storage.workbench.record.list');
+
+        return $open;
+    }
+
+    /** The active tree edges of a relation in a structure. */
+    private function edges(string $schemaId, string $relationKey): Builder
+    {
+        return $this->connection->table(self::RELATIONS)
+            ->where('relation_key', $relationKey)
+            ->where('schema_id', $schemaId)
+            ->where('kind', 'tree_parent')
+            ->where('status', 'active');
+    }
+
+    /** The records right under a parent in sibling order, or the records with no parent by id: one level of the tree. */
+    private function childrenQuery(string $schemaId, string $relationKey, ?string $parentId): Builder
+    {
+        $edge = static function (JoinClause $join) use ($relationKey): void {
+            $join->on('e.schema_id', '=', 'r.schema_id')
+                ->on('e.from_record_id', '=', 'r.record_id')
+                ->where('e.relation_key', '=', $relationKey)
+                ->where('e.kind', '=', 'tree_parent')
+                ->where('e.status', '=', 'active')
+                ->whereColumn('e.to_record_id', '!=', 'e.from_record_id');
+        };
+        $query = $this->connection->table(self::RECORDS . ' as r')->where('r.schema_id', $schemaId);
+        if ($parentId === null) {
+            return $query->leftJoin(self::RELATIONS . ' as e', $edge)->whereNull('e.from_record_id')->orderBy('r.record_id');
+        }
+
+        return $query->join(self::RELATIONS . ' as e', $edge)->where('e.to_record_id', $parentId)
+            ->orderBy('e.order_index')->orderBy('r.record_id');
+    }
+
+    /**
+     * The current heads of the records, as tree() reads them, in the order of $ids; a record not there is left out.
+     *
+     * @param list<string> $ids
+     * @param array<string, array{0: string, 1: int}> $parents record id => [parent, order among its siblings]
+     * @return array<string, array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}>
+     */
+    private function heads(string $schemaId, array $ids, array $parents): array
+    {
+        $read = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            foreach ($this->connection->table(self::RECORDS . ' as r')
+                ->join(self::VERSIONS . ' as v', static function (JoinClause $join): void {
+                    $join->on('v.schema_id', '=', 'r.schema_id')
+                        ->on('v.record_id', '=', 'r.record_id')
+                        ->on('v.revision', '=', 'r.current_revision');
+                })
+                ->where('r.schema_id', $schemaId)
+                ->whereIn('r.record_id', $chunk)
+                ->select(['r.record_id', 'r.owner_ref', 'r.current_revision', 'r.current_schema_version', 'v.values_json'])
+                ->selectSub(fn ($query) => $query->from('larena_storage_schema_versions')->selectRaw('max(version)')->where('schema_id', $schemaId), 'latest_schema_version')
+                ->get() as $record) {
+                $read[(string) $record->record_id] = $this->row($schemaId, $record, $parents);
+            }
+        }
+        $ordered = [];
+        foreach ($ids as $id) {
+            if (isset($read[$id])) {
+                $ordered[$id] = $read[$id];
+            }
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * One row of the tree: a record's current head, its values at the schema's current version, its tree parent.
+     *
+     * @param array<string, array{0: string, 1: int}> $parents
+     * @return array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}
+     */
+    private function row(string $schemaId, stdClass $record, array $parents): array
+    {
+        $decoded = json_decode((string) $record->values_json, true);
+        $values = [];
+        foreach (is_array($decoded) ? $decoded : [] as $key => $value) {
+            $values[(string) $key] = $value;
+        }
+        $recordId = (string) $record->record_id;
+        $version = (int) $record->current_schema_version;
+        $currentVersion = (int) $record->latest_schema_version;
+        if ($version < $currentVersion) {
+            $values = $this->converter->convert($schemaId, $version, $currentVersion, $values);
+        }
+
+        return [
+            'record_id' => $recordId,
+            'parent_record_id' => $parents[$recordId][0] ?? null,
+            'order_index' => $parents[$recordId][1] ?? 0,
+            'revision' => (int) $record->current_revision,
+            'schema_version' => $version,
+            'owner_ref' => (string) $record->owner_ref,
+            'values' => $values,
+        ];
+    }
+
+    /**
+     * What a person limited to spaces reads of the tree: their open records (true) and the records above them (false),
+     * the path the tree shows to a space.
+     *
+     * @param list<string> $open
+     * @return array<string, bool>
+     */
+    private function visible(string $schemaId, string $relationKey, array $open): array
+    {
+        $parents = [];
+        foreach ($this->edges($schemaId, $relationKey)->get(['from_record_id', 'to_record_id']) as $edge) {
+            if ((string) $edge->from_record_id !== (string) $edge->to_record_id) {
+                $parents[(string) $edge->from_record_id] = (string) $edge->to_record_id;
+            }
+        }
+        $visible = array_fill_keys($open, true);
+        foreach ($open as $recordId) {
+            for ($up = $parents[$recordId] ?? null, $depth = 0; $up !== null && !isset($visible[$up]) && $depth < self::DEPTH; $up = $parents[$up] ?? null, $depth++) {
+                $visible[$up] = false;
+            }
+        }
+
+        return $visible;
+    }
+
+    /**
+     * The rows a person limited to spaces reads: only those of $visible, a record above the area keeping its title, its
+     * slug and its state only (PATH_VALUES).
+     *
+     * @param array<string, array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}> $rows
+     * @param array<string, bool> $visible
+     * @return array<string, array{record_id: string, parent_record_id: ?string, order_index: int, revision: int, schema_version: int, owner_ref: string, values: array<string, mixed>}>
+     */
+    private static function narrowed(array $rows, array $visible): array
+    {
+        $kept = [];
+        foreach ($rows as $id => $row) {
+            if (!isset($visible[$id])) {
+                continue;
+            }
+            if ($visible[$id] === false) {
+                $row['values'] = array_intersect_key($row['values'], self::PATH_VALUES);
+            }
+            $kept[$id] = $row;
+        }
+
+        return $kept;
     }
 
     /**

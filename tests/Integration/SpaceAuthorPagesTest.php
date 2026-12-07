@@ -250,6 +250,27 @@ try {
         storageViewExpect(($nested[$above]['title'] ?? null) !== null && isset($nested[$above]['slug']), 'a page of the path lost its title or slug');
         storageViewExpect(array_diff(array_keys($nested[$above]), ['title', 'slug', 'larena_record_state']) === [], 'a page of the path gave other fields: ' . json_encode(array_keys($nested[$above])));
     }
+    // The same tree read in parts (AdminRecordTreeLevels) is narrowed the same way: the page of N with the path above
+    // it, the path keeping its title, slug and state; a level shows only the way to N; a page outside is not there.
+    $levels = new DatabaseAdminRecordTreeReader($connection, $rights, null, $areaN);
+    $lineageN = $levels->lineage($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, $rootN);
+    storageViewExpect(array_column($lineageN, 'record_id') === [$rootN, $noteB, $rootB], 'the lineage of N is not N and its path: ' . json_encode(array_column($lineageN, 'record_id')));
+    storageViewExpect(isset($lineageN[0]['values']['target']) && array_diff(array_keys($lineageN[1]['values']), ['title', 'slug', 'larena_record_state']) === [],
+        'the lineage of N gave the path\'s other fields or lost the page\'s own');
+    storageViewExpect($levels->lineage($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, $sitePage) === [], 'the author reads a page outside their spaces by its id');
+    $topN = $levels->level($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, null, 0, 50);
+    storageViewExpect(array_column($topN['rows'], 'record_id') === [$rootB] && $topN['total'] === 1 && $topN['has_children'] === [$rootB],
+        'the top level of the author of N is not the way to N: ' . json_encode($topN));
+    $underB = $levels->level($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR, $rootB, 0, 50);
+    storageViewExpect(array_column($underB['rows'], 'record_id') === [$noteB] && array_diff(array_keys($underB['rows'][0]['values']), ['title', 'slug', 'larena_record_state']) === [],
+        'the level under B of the author of N is not the path: ' . json_encode(array_column($underB['rows'], 'record_id')));
+    $levelRefused = false;
+    try {
+        $levels->level($schema, SitePagePath::RELATION, 'user:nobody', null, 0, 50);
+    } catch (AccessMutationRejected) {
+        $levelRefused = true;
+    }
+    storageViewExpect($levelRefused, 'a person with no right to read the tree reads a level of it');
     // Every space on the way up (Э1+): N's pages lie in N and in B, the innermost first; a page of the site in none.
     $spacesOnPath = new SitePageSpaces($tree, $scopes);
     storageViewExpect($spacesOnPath->pathOf($schema, $rootN) === [SitePageSpaces::scopeRefOf($rootN), $spaceOf['B']], 'a page of N lies in N and in B: ' . json_encode($spacesOnPath->pathOf($schema, $rootN)));
