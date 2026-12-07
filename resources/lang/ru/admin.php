@@ -777,6 +777,9 @@ return [
         'purge_records_text' => 'Выбранные записи будут удалены без возможности восстановления.',
         'storage_archived_notice' => 'Хранилище в архиве: записи можно просматривать, но не менять.',
         'count_approximate' => 'Найдено примерно ~:count записей.',
+        // The search box's hint: the fields it looks in (owner remark 07.12, T3).
+        'search_two' => ':first или :second',
+        'search_more' => ':first, :second и другие поля',
         'count_exactly' => 'Посчитать точно',
         // The chart under a storage's records: new records per day (SIMAI Chart, sf-chart-line).
         'created_chart' => [
