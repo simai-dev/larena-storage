@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Closure;
+use Illuminate\Database\ConnectionInterface;
 use Larena\Core\Contracts\OperationContext;
 use Larena\Core\Contracts\OperationDescriptor;
 use Larena\Core\Contracts\OperationProposalHandler;
@@ -14,16 +15,28 @@ use Larena\Storage\Contracts\StorageRecordVersionRef;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
+use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
  * Record create and update as registry operations, over the versioned storage
  * contract. An update is a compare-and-swap on the revision the caller read.
+ *
+ * A person limited to spaces (stage «Э1», SpaceRecordArea) writes here as in the workbench: the right narrowed as
+ * SpaceAreaRecordAuthorizer narrows it, an update only of a record of their area, and the written record kept in it,
+ * checked after the write inside the write's transaction, so a refused write leaves nothing.
  */
 final readonly class RecordOperationHandlers implements OperationProposalHandler
 {
     /** @param (Closure(): DatabaseLocalizedValues)|null $translations what a record's next revision keeps; without it, none */
-    public function __construct(private VersionedStorage $storage, private ?Closure $translations = null)
-    {
+    public function __construct(
+        private VersionedStorage $storage,
+        private ?Closure $translations = null,
+        // The area of a person limited to spaces; without it nobody is limited.
+        private ?SpaceRecordArea $area = null,
+        // The write and its area check in one transaction; without it, the caller's (the operation runtime's).
+        private ?ConnectionInterface $database = null,
+    ) {
     }
 
     /**
@@ -60,7 +73,26 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $write = fn (): array => $this->write($descriptor, $context);
+
+        return $this->database === null ? $write() : $this->database->transaction($write);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function write(OperationDescriptor $descriptor, OperationContext $context): array
+    {
         $schema = new StorageSchemaVersionRef($this->string($context, 'schema_id'), $this->positive($context, 'schema_version'));
+
+        // The workbench's narrowed right decides whether the person is limited, as for the workbench's own writes.
+        $narrowed = SpaceAreaRecordAuthorizer::NARROWED[$descriptor->accessScope] ?? null;
+        $area = $narrowed !== null && $this->area?->isLimited($context->actorId, $narrowed) === true ? $this->area : null;
+        if ($area !== null) {
+            $descriptor->name === 'storage.record.update'
+                ? $area->assertOpen($context->actorId, $schema->schemaId, $this->string($context, 'record_id'), $narrowed)
+                : $area->assertStorageOpen($context->actorId, $schema->schemaId);
+        }
 
         $written = match ($descriptor->name) {
             'storage.record.create' => $this->storage->create(
@@ -83,6 +115,11 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
 
         if ($descriptor->name === 'storage.record.update' && $this->translations !== null) {
             ($this->translations)()->carryForward($schema->schemaId, $written->version->ref->recordId, $this->positive($context, 'expected_revision'), $written->version->ref->revision, $context->actorId, $context->correlationId);
+        }
+
+        // The written record stays in the person's area (a record does not leave it by its own values).
+        if ($area !== null) {
+            $area->assertOpen($context->actorId, $schema->schemaId, $written->version->ref->recordId, $narrowed);
         }
 
         return ['record' => [
