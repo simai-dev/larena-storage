@@ -333,6 +333,8 @@
     "tests/Integration/StorageCreatedPerDayTest.php",
     "src/Admin/StorageStructurePropertyViewPort.php",
     "src/Admin/View/StorageStateViewComposer.php",
+    "tests/Admin/StorageSearchHintTest.php",
+    "src/Admin/StorageSearchHint.php",
     "tests/Admin/StorageBackgroundJobsTest.php",
     "tests/Admin/StorageBladeThinHostRatchetTest.php",
     "tests/Admin/StorageFieldChangeStateTest.php",

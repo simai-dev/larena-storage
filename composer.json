@@ -250,6 +250,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageWorkbenchRouteTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageWorkbenchAccessibilityTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSectionAdminPagesTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSearchHintTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageBladeThinHostRatchetTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageFormPagesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageLiveRegionsTest.php",

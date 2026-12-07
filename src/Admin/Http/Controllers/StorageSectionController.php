@@ -30,6 +30,7 @@ use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Admin\StorageSectionPublicationActions;
 use Larena\Storage\Admin\StoragePublishOnSave;
 use Larena\Storage\Admin\StorageSitePackExports;
+use Larena\Storage\Admin\StorageSearchHint;
 use Larena\Storage\Admin\StorageSortHint;
 use Larena\Admin\Assets\AdminProductAssetManifest;
 use Larena\Admin\Runtime\AdminControls;
@@ -386,6 +387,7 @@ final readonly class StorageSectionController
                     // from the address; no other query field), so the list declares the call it sends first.
                     firstQuery: is_string($state['scope_ref'] ?? null) && $state['scope_ref'] !== '' ? $this->firstQuery($request) : null,
                     portFields: ['scope_ref' => is_string($state['scope_ref'] ?? null) ? $state['scope_ref'] : '', 'structure_id' => $structure],
+                    searchText: (new StorageSearchHint($this->translator))->of($fields, $titleKey),
                 ));
         }
 
