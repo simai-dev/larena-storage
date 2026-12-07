@@ -44,4 +44,12 @@ interface AdminRecordTreeLevels
      * @return list<string>
      */
     public function ancestorIds(string $schemaId, string $relationKey, string $recordId): array;
+
+    /**
+     * How many live records stand under a record, at any depth, by one query over its active tree edge's path: those
+     * whose current head is not archived and that were not removed, the record itself aside — what a value set for a
+     * section reaches below it. As the person reads the tree: their pages only for a person limited to spaces.
+     * 0 for a record with nothing live under it, one not there or an empty id.
+     */
+    public function liveCountBelow(string $schemaId, string $relationKey, string $actor, string $recordId): int;
 }

@@ -13,7 +13,7 @@ use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
 
 // A tree bigger than one tree() read (the admin's «Страницы» past the first 500, Сверка 1.7.58): a record past the
 // limit with the records above it, a level a page at a time with which records have records under them, how many
-// records the structure holds, and a record's ancestors by its edge's path. The rows are tree()'s: the current head,
+// records the structure holds, a record's ancestors by its edge's path, and how many live records stand under a record. The rows are tree()'s: the current head,
 // the values at the schema's current version.
 
 function tree_levels_expect(bool $condition, string $message): void
@@ -144,12 +144,36 @@ try {
     tree_levels_expect($reader->ancestorIds('site.pages', 'site_tree_parent', 'p030') === ['home', 'docs'], 'the ancestors of p030');
     tree_levels_expect($reader->ancestorIds('site.pages', 'site_tree_parent', 'home') === [] && $reader->ancestorIds('site.pages', 'site_tree_parent', 'loose') === [], 'no ancestors at the top');
 
+    // (4) How many live records stand under a record, at any depth: an archived page (its current head says so, an
+    // older revision did not) and a removed one (its record row gone, its edge left behind) are not counted, nor is a
+    // detached edge, the record itself or another structure's record; a page under an archived one still is.
+    $made(36, 'deep', 'p030', 'home/docs/p030/deep');
+    $made(37, 'gone', 'p030', 'home/docs/p030/gone');
+    $connection->table('larena_storage_records')->where('record_id', 'gone')->delete();
+    $made(38, 'old', 'docs', 'home/docs/old');
+    $connection->table('larena_storage_record_versions')->where('record_id', 'old')->where('revision', 2)
+        ->update(['values_json' => json_encode(['title' => 'Page old', 'slug' => 'old', 'larena_record_state' => 'archived'])]);
+    $connection->table('larena_storage_record_versions')->where('record_id', 'p031')->where('revision', 1)
+        ->update(['values_json' => json_encode(['title' => 'Old p031', 'slug' => 'p031', 'larena_record_state' => 'archived'])]);
+    $connection->table('larena_storage_record_versions')->where('record_id', 'p032')->where('revision', 2)
+        ->update(['values_json' => json_encode(['title' => 'Page p032', 'slug' => 'p032', 'larena_record_state' => 'active'])]);
+    $made(39, 'under-old', 'old', 'home/docs/old/under-old');
+    tree_levels_expect($reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'docs') === 32,
+        'under docs: p003–p032, deep and under-old (not old, gone or loose): ' . $reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'docs'));
+    tree_levels_expect($reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'home') === 33, 'under home: docs and the 32 under it');
+    tree_levels_expect($reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'p030') === 1, 'under p030: deep, not gone');
+    tree_levels_expect($reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'p003') === 0
+        && $reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', 'nothing') === 0
+        && $reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:admin', '') === 0
+        && $reader->liveCountBelow('other.schema', 'site_tree_parent', 'actor:admin', 'home') === 0, 'nothing live below a leaf, a record not there or another structure');
+
     // The reads ask the tree's right; a person without it reads nothing.
     tree_levels_expect(array_unique($rights->asked) === ['storage.record.read'], 'the reads ask storage.record.read: ' . json_encode(array_unique($rights->asked)));
     foreach ([
         static fn () => $reader->lineage('site.pages', 'site_tree_parent', 'actor:guest', 'p030'),
         static fn () => $reader->level('site.pages', 'site_tree_parent', 'actor:guest', 'docs', 0, 10),
         static fn () => $reader->countUpTo('site.pages', 'actor:guest', 10),
+        static fn () => $reader->liveCountBelow('site.pages', 'site_tree_parent', 'actor:guest', 'docs'),
     ] as $index => $read) {
         $refused = false;
         try {
