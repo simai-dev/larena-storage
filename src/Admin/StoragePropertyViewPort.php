@@ -453,8 +453,19 @@ final class StoragePropertyViewPort extends PropertyViewPort
         // The publication line is the panel's own column, read with the record: it is not a value of the record.
         unset($values[StorageSectionPublication::COLUMN]);
 
-        return $this->gateway->dispatch($actor, $scope, 'record.update', ['structure_id' => $collection, 'record_id' => $recordId,
+        $receipt = $this->gateway->dispatch($actor, $scope, 'record.update', ['structure_id' => $collection, 'record_id' => $recordId,
             'expected_revision' => $revision, 'values' => $values]);
+        // A record the site publishes says where the save went: out at once, or to «Изменения к публикации».
+        $publication = is_array($receipt['redirect'] ?? null) ? ($receipt['redirect']['publication'] ?? null) : null;
+        if (($receipt['status'] ?? null) === 'ok' && is_string($publication)) {
+            $container = \Illuminate\Container\Container::getInstance();
+            $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.section.notice_record_'.$publication) : null;
+            if (is_string($text) && !str_starts_with($text, 'larena-storage::')) {
+                $receipt['message'] = $text;
+            }
+        }
+
+        return $receipt;
     }
 
     /**
@@ -535,6 +546,12 @@ final class StoragePropertyViewPort extends PropertyViewPort
     {
         if ($reason === StorageSectionGateway::FIELD_VALUE_INVALID) {
             return $this->fieldReasonMessage('');
+        }
+        if ($reason === StoragePublishOnSave::REFUSED) {
+            $container = \Illuminate\Container\Container::getInstance();
+            $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.section.notice_publication_refused') : null;
+
+            return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : null;
         }
         if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_')) {
             $container = \Illuminate\Container\Container::getInstance();

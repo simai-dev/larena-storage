@@ -451,6 +451,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 in_array($exception->reasonCode, [StorageWorkbenchHistoryKeepPlan::PLAN_REQUIRED, StorageWorkbenchHistoryKeepPlan::PLAN_STALE], true) => $exception->reasonCode,
                 // A site page's or record's address refused: the panel says why in its own words.
                 str_starts_with($exception->reasonCode, 'site_page_'), str_starts_with($exception->reasonCode, 'site_record_') => $exception->reasonCode,
+                // A save whose publication was refused is undone (StoragePublishOnSave): the panel says it was not saved.
+                str_starts_with($exception->reasonCode, 'storage_publication_') => $exception->reasonCode,
                 // A reason of an archive or a restore that does not fit (D-4): the page asks for another one.
                 in_array($exception->reasonCode, ['storage_record_reason_invalid', 'storage_record_reason_unavailable'], true) => $exception->reasonCode,
                 default => 'storage_workbench_action_rejected',
@@ -716,16 +718,37 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $structureId = $this->structureId($payload);
         $structure = $this->workbench->readStructure($scopeRef, $structureId, $actor);
         $recordId = $this->recordId($payload['record_id'] ?? null);
-        $record = $this->workbench->updateRecord(
-            $scopeRef,
-            $structureId,
-            $recordId,
-            $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX),
-            $this->recordValues($this->keptEncrypted($payload['values'] ?? null, $structure, $scopeRef, $recordId, $actor), $structure, $scopeRef),
-            $actor,
-        );
+        $values = $this->recordValues($this->keptEncrypted($payload['values'] ?? null, $structure, $scopeRef, $recordId, $actor), $structure, $scopeRef);
+        $expected = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
 
-        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
+        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $recordId] + $this->published($actor, $structure, $recordId, $payload,
+            fn (): int => $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $values, $actor)->revision);
+    }
+
+    /**
+     * «Сохранить» of a record of a storage bound to a publishable role: written and put out at once by whoever may
+     * publish while the site does not check changes first, else kept as a draft for «Изменения к публикации»; with
+     * `publish_at` (UTC) scheduled (StoragePublishOnSave). Any other storage's record is only written.
+     *
+     * @param array<string, mixed> $payload
+     * @param \Closure(): int $write
+     * @return array{publication?: string}
+     */
+    private function published(string $actor, StorageWorkbenchStructure $structure, string $recordId, array $payload, \Closure $write): array
+    {
+        $saver = StorageSectionBindings::publishOnSave(\Illuminate\Container\Container::getInstance());
+        $site = $saver?->siteOf($structure->schema->schemaId);
+        if ($saver === null || $site === null) {
+            $write();
+
+            return [];
+        }
+        $later = $payload['publish_at'] ?? null;
+        if ($later !== null && (!is_string($later) || preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $later) !== 1 || strtotime($later.' UTC') <= time())) {
+            throw new InvalidArgumentException('storage_publication_time_invalid');
+        }
+
+        return ['publication' => $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $later)['outcome']];
     }
 
     /**
@@ -775,16 +798,12 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if ($earlier === null) {
             throw new InvalidArgumentException('storage_workbench_revision_unknown');
         }
-        $record = $this->workbench->updateRecord(
-            $scopeRef,
-            $structureId,
-            $recordId,
-            $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX),
-            $earlier->values,
-            $actor,
-        );
+        $expected = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
+        // «Вернуть» is one step (piece 5а): the version comes back as a new one, out at once for whoever may publish.
+        $structure = $this->workbench->readStructure($scopeRef, $structureId, $actor);
 
-        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
+        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $recordId] + $this->published($actor, $structure, $recordId, [],
+            fn (): int => $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $earlier->values, $actor)->revision);
     }
 
     /** @param array<string, mixed> $payload @return array<string, string> */
