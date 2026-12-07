@@ -67,9 +67,9 @@ final class SpaceRecordArea
         }
         $spaces = new SitePageSpaces($this->tree, $this->scopes);
         $open = [];
-        foreach (SitePageSpaces::resolve($parents, array_values(array_unique(array_map('strval', $candidates))), $spaces->isSpaceRoot(...)) as $recordId => $space) {
-            if ($space !== null && $area->containsScope($space)) {
-                $open[] = (string) $recordId;
+        foreach (array_values(array_unique(array_map('strval', $candidates))) as $recordId) {
+            if (self::withinArea($parents, $recordId, $spaces->isSpaceRoot(...), $area->containsScope(...))) {
+                $open[] = $recordId;
             }
         }
         sort($open, SORT_STRING);
@@ -88,8 +88,13 @@ final class SpaceRecordArea
             return;
         }
         $this->assertSitePages($schemaId);
-        $space = (new SitePageSpaces($this->tree, $this->scopes))->spaceOf($schemaId, $recordId);
-        if ($space === null || !$area->containsScope($space)) {
+        // Any space the page lies in, not only the innermost: a space's author changes the pages of a space nested in
+        // theirs (Stands, test 1.7.57: /docs/open is a space inside /docs).
+        $inside = false;
+        foreach ((new SitePageSpaces($this->tree, $this->scopes))->pathOf($schemaId, $recordId) as $space) {
+            $inside = $inside || $area->containsScope($space);
+        }
+        if (!$inside) {
             throw new StorageRejected(self::OUTSIDE);
         }
     }
@@ -151,6 +156,27 @@ final class SpaceRecordArea
     public function isLimited(string $actor, ?string $operation = null): bool
     {
         return $this->limited($actor, $operation) !== null;
+    }
+
+    /**
+     * Whether a page lies in the person's area: some space on its way up to the top of the site, itself or one above it,
+     * is in the area. A grant is on a node and its subtree, so a space nested in the person's space is theirs too.
+     *
+     * @param array<string, string> $parents record id => parent record id
+     * @param callable(string): bool $isRoot
+     * @param callable(string): bool $contains
+     */
+    public static function withinArea(array $parents, string $recordId, callable $isRoot, callable $contains): bool
+    {
+        $seen = [];
+        for ($current = $recordId; $current !== null && !isset($seen[$current]); $current = $parents[$current] ?? null) {
+            $seen[$current] = true;
+            if ($isRoot($current) && $contains(SitePageSpaces::scopeRefOf($current))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function limited(string $actor, ?string $operation = null): ?AdminArea
