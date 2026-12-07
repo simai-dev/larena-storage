@@ -59,7 +59,7 @@ $review = new class implements PublicationReview {
 };
 // The declared operations as the admin runs them: the right to publish is the administrator's; a refusal can be forced.
 $refuse = null;
-$saver = new StoragePublishOnSave($connection, $publication,
+$saver = new StoragePublishOnSave($publication,
     static fn (string $actor, string $operation): bool => $actor === $admin,
     static function (string $actor, string $operation, array $input) use ($lifecycle, &$refuse): ?string {
         if ($refuse !== null) {
@@ -86,36 +86,30 @@ assert($saved['outcome'] === StoragePublishOnSave::PUBLISHED && $saved['locales'
 assert($head($page->recordId, 'ru')?->publishedRevision === 2 && $head($page->recordId, 'en') === null);
 assert($queue->pending(['site:main']) === [] && $queue->count(['site:main']) === 0);
 
-// A refused publication undoes the write: the record keeps its revision.
+// A refused publication keeps the save (a declared operation never joins an outer transaction): the new revision waits
+// in the queue with the reason, the old one stays out. A reason without words of its own reads as REFUSED.
 $refuse = 'storage_publication_guard_refused';
-try {
-    $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Не сохранится'));
-    assert(false, 'a refused publication is not saved');
-} catch (StorageRejected $refused) {
-    assert($refused->reasonCode === 'storage_publication_guard_refused');
-}
+$held = $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Задержано'));
+assert($held['outcome'] === StoragePublishOnSave::HELD && $held['reason'] === 'storage_publication_guard_refused' && $held['revision'] === 3);
+assert($head($page->recordId, 'ru')?->publishedRevision === 2 && $queue->count(['site:main']) === 1);
 $refuse = 'some_other_reason';
-try {
-    $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Не сохранится'));
-    assert(false, 'a refused publication is not saved');
-} catch (StorageRejected $refused) {
-    assert($refused->reasonCode === StoragePublishOnSave::REFUSED);
-}
+$held = $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Тоже задержано'));
+assert($held['outcome'] === StoragePublishOnSave::HELD && $held['reason'] === StoragePublishOnSave::REFUSED && $held['revision'] === 4);
 $refuse = null;
-assert($workbench->readRecord($scope, 'workbench.pages', $page->recordId, $admin)->revision === 2);
+assert($saver->publishNow($admin, $schemaId, $page->recordId, 'site:main', 'ru', 4) === null && $queue->pending(['site:main']) === []);
 
 // An editor (no right to publish) saves a draft: the site keeps the old revision and the queue has it.
 $draft = $saver->save($editor, $schemaId, $page->recordId, 'site:main', $write($editor, $page->recordId, 'Черновик редактора'));
-assert($draft['outcome'] === StoragePublishOnSave::SENT && $draft['revision'] === 3 && $head($page->recordId, 'ru')?->publishedRevision === 2);
+assert($draft['outcome'] === StoragePublishOnSave::SENT && $draft['revision'] === 5 && $head($page->recordId, 'ru')?->publishedRevision === 4);
 $waiting = $queue->pending(['site:main']);
-assert(count($waiting) === 1 && $waiting[0]['kind'] === StoragePublicationQueue::CHANGED && $waiting[0]['revision'] === 3
-    && $waiting[0]['published_revision'] === 2 && $waiting[0]['locale'] === 'ru' && $waiting[0]['changed_by'] === $admin
+assert(count($waiting) === 1 && $waiting[0]['kind'] === StoragePublicationQueue::CHANGED && $waiting[0]['revision'] === 5
+    && $waiting[0]['published_revision'] === 4 && $waiting[0]['locale'] === 'ru' && $waiting[0]['changed_by'] === $admin
     && $waiting[0]['title'] === 'Черновик редактора');
 assert($queue->pending(['site:other']) === []);
 // The editor cannot publish it from the queue; the administrator does.
-assert($saver->publishNow($editor, $schemaId, $page->recordId, 'site:main', 'ru', 3) === 'access_denied');
-assert($saver->publishNow($admin, $schemaId, $page->recordId, 'site:main', 'ru', 3) === null);
-assert($head($page->recordId, 'ru')?->publishedRevision === 3 && $queue->pending(['site:main']) === []);
+assert($saver->publishNow($editor, $schemaId, $page->recordId, 'site:main', 'ru', 5) === 'access_denied');
+assert($saver->publishNow($admin, $schemaId, $page->recordId, 'site:main', 'ru', 5) === null);
+assert($head($page->recordId, 'ru')?->publishedRevision === 5 && $queue->pending(['site:main']) === []);
 
 // «Опубликовать позже»: the new revision waits for its time with the old one out; the queue shows it with the date.
 $later = gmdate('Y-m-d H:i:s', time() + 86400);
@@ -126,7 +120,7 @@ try {
     assert($refused->reasonCode === 'storage_publication_schedule_denied');
 }
 $scheduled = $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Завтра'), [], $later);
-assert($scheduled['outcome'] === StoragePublishOnSave::SCHEDULED && $head($page->recordId, 'ru')?->publishedRevision === 3);
+assert($scheduled['outcome'] === StoragePublishOnSave::SCHEDULED && $head($page->recordId, 'ru')?->publishedRevision === 5);
 $waiting = $queue->pending(['site:main']);
 assert(count($waiting) === 1 && $waiting[0]['kind'] === StoragePublicationQueue::SCHEDULED && $waiting[0]['revision'] === $scheduled['revision']
     && is_string($waiting[0]['scheduled_at']) && str_starts_with($waiting[0]['scheduled_at'], substr($later, 0, 10)));

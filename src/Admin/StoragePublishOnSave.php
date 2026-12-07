@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Larena\Storage\Admin;
 
 use Closure;
-use Illuminate\Database\Connection;
 use Larena\Admin\Runtime\StructureEditorOperations;
 use Larena\Storage\Contracts\PublicationReview;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -14,9 +13,15 @@ use Larena\Storage\SitePage\SitePageRules;
 /**
  * «Сохранить» publishes (owner decision 2026-12-07, journal 68, larena-specs admin-navigation piece 5): a record of a
  * storage bound to a publishable role in a site, saved by a person who may publish (storage.publication.publish) while
- * the site does not check changes first (PublicationReview), is written and put out in one transaction, through the
+ * the site does not check changes first (PublicationReview), is written and then put out in one step, through the
  * declared storage.publication.* operations, so the rights, the audit and the guards are the ones «Опубликовать» goes
- * through. A refused publication rolls the write back. «Опубликовать позже» schedules the new revision the same way.
+ * through. «Опубликовать позже» schedules the new revision the same way.
+ *
+ * The write and the publication are not one database transaction: a declared operation never joins a transaction
+ * someone else opened (Core's ConnectionOperationTransactionBoundary, `ambient_operation_transaction_forbidden`), so its
+ * audit and rollback stay its own. A refused publication keeps the save (nothing the person wrote is lost) and answers
+ * HELD with the reason: the new revision waits in «Изменения к публикации» with the old one out.
+ *
  * Whoever may not publish, and everyone while the site checks changes first, saves a draft: it waits in «Изменения к
  * публикации» (StoragePublicationQueue).
  *
@@ -29,8 +34,11 @@ final readonly class StoragePublishOnSave
 
     public const SCHEDULED = 'scheduled';
 
-    /** The publication of a save was refused: nothing of it is kept. */
+    /** A publication was refused for a reason that has no words of its own. */
     public const REFUSED = 'storage_publication_refused';
+
+    /** Saved, and its publication was refused: the new revision waits, with the reason, while the old one is out. */
+    public const HELD = 'held';
 
     /** Saved, and nothing to put out: the record was taken back from the site. */
     public const SAVED = 'saved';
@@ -43,7 +51,6 @@ final readonly class StoragePublishOnSave
      * @param Closure(string, string, array<string, mixed>): ?string $execute runs one, answering why it was refused
      */
     public function __construct(
-        private Connection $database,
         private StorageSectionPublication $publication,
         private Closure $allowed,
         private Closure $execute,
@@ -52,10 +59,10 @@ final readonly class StoragePublishOnSave
     ) {
     }
 
-    public static function over(Connection $database, StorageSectionPublication $publication, StructureEditorOperations $operations,
+    public static function over(StorageSectionPublication $publication, StructureEditorOperations $operations,
         ?PublicationReview $review = null, ?SitePageRules $pages = null): self
     {
-        return new self($database, $publication,
+        return new self($publication,
             static fn (string $actor, string $operation): bool => $operations->allowed($actor, $operation),
             static function (string $actor, string $operation, array $input) use ($operations): ?string {
                 $result = $operations->execute($actor, $operation, $input);
@@ -131,12 +138,13 @@ final readonly class StoragePublishOnSave
     }
 
     /**
-     * Writes and, by the rules above, puts the new revision out (or schedules it for $later, UTC «Y-m-d H:i:s»), all in
-     * one transaction: a refused publication undoes the write (StorageRejected with its reason).
+     * Writes and, by the rules above, puts the new revision out (or schedules it for $later, UTC «Y-m-d H:i:s»). A
+     * refused publication keeps the save: HELD, with the reason (a page's own refusal, its address, keeps its words;
+     * any other is REFUSED). Whoever may not schedule is refused before anything is written.
      *
      * @param Closure(): int $write the save; answers the record's new revision
      * @param list<string> $written the languages the save wrote
-     * @return array{revision: int, outcome: string, locales: list<string>}
+     * @return array{revision: int, outcome: string, locales: list<string>, reason?: string}
      *
      * @throws StorageRejected
      */
@@ -148,21 +156,20 @@ final readonly class StoragePublishOnSave
         if ($later === null && !$this->publishesNow($actor, $site)) {
             return ['revision' => $write(), 'outcome' => self::SENT, 'locales' => []];
         }
-
-        return $this->database->transaction(function () use ($actor, $schemaId, $recordId, $site, $write, $written, $later): array {
-            $revision = $write();
-            $locales = $this->locales($schemaId, $recordId, $site, $written);
-            foreach ($locales as $locale) {
-                $why = $this->putOut($actor, $schemaId, $recordId, $site, $locale, $revision, $later);
-                if ($why !== null) {
-                    // A page's own refusal (its address) keeps its words; any other is the publication's.
-                    throw new StorageRejected(str_starts_with($why, 'site_') || str_starts_with($why, 'storage_publication_') ? $why : self::REFUSED);
-                }
+        $revision = $write();
+        $locales = $this->locales($schemaId, $recordId, $site, $written);
+        $out = [];
+        foreach ($locales as $locale) {
+            $why = $this->putOut($actor, $schemaId, $recordId, $site, $locale, $revision, $later);
+            if ($why !== null) {
+                return ['revision' => $revision, 'outcome' => self::HELD, 'locales' => $out,
+                    'reason' => str_starts_with($why, 'site_') || str_starts_with($why, 'storage_publication_') ? $why : self::REFUSED];
             }
+            $out[] = $locale;
+        }
 
-            // A record taken back from the site in every language is only saved: it stays back.
-            return ['revision' => $revision, 'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales];
-        });
+        // A record taken back from the site in every language is only saved: it stays back.
+        return ['revision' => $revision, 'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales];
     }
 
     /**

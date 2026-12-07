@@ -836,6 +836,8 @@ final readonly class StorageSectionController
                         ? ['_token' => $token, 'action' => 'record.revert', 'payload[record_id]' => $recordId,
                             'payload[expected_revision]' => (string) $revision, 'payload[from_revision]' => (string) $revisionItem['revision']]
                         : null,
+                    // «Вернуть» in one step, asked first (piece 5а): an admin that does not know the question ignores it.
+                    'confirm' => str_replace(':when', self::when((string) ($revisionItem['updated_at'] ?? '')), $this->copy('restore_version_question')),
                 ];
             }
             $values = is_array($current['values'] ?? null) ? $current['values'] : [];

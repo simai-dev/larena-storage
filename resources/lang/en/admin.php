@@ -16,7 +16,8 @@ return [
         'notice_record_scheduled' => 'Saved; it will be published at the time set.',
         'notice_record_sent' => 'Sent for publication: the changes go live once they are checked.',
         'notice_record_saved' => 'Saved. The record is taken off the site and stays off.',
-        'notice_publication_refused' => 'Not saved: the changes cannot be published.',
+        'notice_publication_refused' => 'The changes cannot be published.',
+        'notice_record_held' => 'Saved, not published: the change waits in «Changes to publish»; the site shows the earlier version.',
         'import_csv' => 'Import CSV',
         'import' => [
             'title' => 'Import from CSV',
@@ -442,6 +443,7 @@ return [
         'versions' => 'Version history',
         'restore_version' => 'Restore',
         'restore_version_hint' => 'This version\'s values become current; the present ones stay in the history',
+        'restore_version_question' => 'Restore the version of :when? The current one stays in the history.',
         'operation_create' => 'created',
         'operation_update' => 'changed',
         'operation_archive' => 'archived',
