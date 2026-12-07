@@ -153,6 +153,7 @@ use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\Runtime\SchemaOperationHandlers;
 use Larena\Storage\Runtime\WorkbenchOperationHandlers;
 use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
+use Larena\Storage\Contracts\AdminRecordTreeLevels;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
 use Larena\Core\Runtime\OperationHandlerCatalog;
 use Larena\Core\Contracts\OperationHandler;
@@ -464,7 +465,7 @@ final class StorageServiceProvider extends ServiceProvider
             return new SlugUniquenessGuard($app->make(DatabaseReadContracts::class));
         });
 
-        $this->app->bind(AdminRecordTreeReader::class, static function (Application $app): AdminRecordTreeReader {
+        $treeReader = static function (Application $app): DatabaseAdminRecordTreeReader {
             $connection = $app->make(DatabaseManager::class)->connection();
 
             return new DatabaseAdminRecordTreeReader(
@@ -473,7 +474,10 @@ final class StorageServiceProvider extends ServiceProvider
                 new StorageRecordConverter($connection, $app->make(PropertyTypeRegistry::class)),
                 self::spaceArea($app),
             );
-        });
+        };
+        $this->app->bind(AdminRecordTreeReader::class, $treeReader);
+        // The same reader in parts, for a tree bigger than one read (a page past the first 500, a level at a time).
+        $this->app->bind(AdminRecordTreeLevels::class, $treeReader);
         $this->app->singleton(RecordOperationHandlers::class, static fn (Application $app): RecordOperationHandlers => new RecordOperationHandlers(
             $app->make(VersionedStorageContract::class),
             static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),

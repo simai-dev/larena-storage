@@ -470,6 +470,8 @@
     "src/SitePage/SpaceRecordArea.php",
     "tests/Integration/SpaceRecordAreaTest.php",
     "tests/Integration/SpaceAuthorPagesTest.php",
+    "tests/Integration/AdminRecordTreeLevelsTest.php",
+    "src/Contracts/AdminRecordTreeLevels.php",
     "tests/Support/versioned-storage-fixture.php",
     "tests/Integration/VersionedStorageChangeReasonTest.php",
     "tests/Integration/VersionedStorageSwitchPrimaryTest.php",
