@@ -481,6 +481,8 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->singleton(RecordOperationHandlers::class, static fn (Application $app): RecordOperationHandlers => new RecordOperationHandlers(
             $app->make(VersionedStorageContract::class),
             static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),
+            self::spaceArea($app),
+            $app->make(DatabaseManager::class)->connection(),
         ));
 
         // Storage serves its own handler references when an operation runs
