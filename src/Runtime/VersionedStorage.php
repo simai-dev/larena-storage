@@ -204,10 +204,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
         #[\SensitiveParameter] array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         return $this->metrics->timeWrite(
             'create',
-            fn (): StorageWriteResult => $this->createVersion($ownerRef, $schema, $values, $actor, $correlationId),
+            fn (): StorageWriteResult => $this->createVersion($ownerRef, $schema, $values, $actor, $correlationId, $reason),
         );
     }
 
@@ -304,15 +305,17 @@ final readonly class VersionedStorage implements VersionedStorageContract
         #[\SensitiveParameter] array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult {
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
+        $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
         $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
-            return $this->database->transaction(function () use ($ownerRef, $schema, $values, $actor, $correlationId): StorageWriteResult {
+            return $this->database->transaction(function () use ($ownerRef, $schema, $values, $actor, $correlationId, $reason): StorageWriteResult {
                 // A shared lock: writers to one storage run side by side, while a schema
                 // apply (which takes the row for update) waits for them and they for it.
                 $schemaHead = $this->database->table('larena_storage_schemas')
@@ -367,7 +370,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $correlationId,
                     $now,
                 );
-                $this->emitRecord('storage.record.created', $record, $actor, $correlationId);
+                $this->emitRecord('storage.record.created', $record, $actor, $correlationId, $reason);
 
                 return new StorageWriteResult($record);
             });

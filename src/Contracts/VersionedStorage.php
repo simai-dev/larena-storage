@@ -25,6 +25,14 @@ interface VersionedStorage
     ): StorageSchemaVersion;
 
     /**
+     * Writes a new record as revision 1 under $ownerRef, its key in the schema (StorageConflict
+     * storage_record_owner_conflict when the schema has a record under it). The Audit event `storage.record.created`
+     * is written in the same transaction.
+     *
+     * $reason is why the record is made, read as compareAndSwap() reads it, and goes into the Audit event's payload as
+     * `reason`; null leaves the payload as it was. A record is created without one whatever the schema says:
+     * `reason_required` asks a reason for a change of a record, not for a new one.
+     *
      * @param array<string, mixed> $values
      */
     public function create(
@@ -33,6 +41,7 @@ interface VersionedStorage
         array $values,
         string $actor,
         ?string $correlationId = null,
+        ?string $reason = null,
     ): StorageWriteResult;
 
     /**

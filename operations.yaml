@@ -2394,6 +2394,9 @@ operations:
         values:
           type: 'object'
           additionalProperties: true
+        reason:
+          type: 'string'
+          maxLength: 2000
       required:
         - 'schema_id'
         - 'schema_version'
@@ -2418,11 +2421,15 @@ operations:
             owner_ref:
               type: 'string'
               maxLength: 190
+            updated_at:
+              type: 'string'
+              maxLength: 25
           required:
             - 'schema_id'
             - 'record_id'
             - 'revision'
             - 'owner_ref'
+            - 'updated_at'
       required:
         - 'record'
     receipt:
@@ -2502,11 +2509,15 @@ operations:
             owner_ref:
               type: 'string'
               maxLength: 190
+            updated_at:
+              type: 'string'
+              maxLength: 25
           required:
             - 'schema_id'
             - 'record_id'
             - 'revision'
             - 'owner_ref'
+            - 'updated_at'
       required:
         - 'record'
     receipt:
@@ -2526,6 +2537,75 @@ operations:
       required:
         - 'operation'
         - 'change'
+  # One record's current version by its owner ref or by its id (exactly one of them), for a schema of any package:
+  # what an update names as the expected revision, the values as stored, and whether the record is in the archive.
+  - name: 'storage.record.read'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.record.read'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        owner_ref:
+          type: 'string'
+          minLength: 1
+          maxLength: 190
+        record_id:
+          type: 'string'
+          maxLength: 39
+      required:
+        - 'schema_id'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            schema_version:
+              type: 'integer'
+            record_id:
+              type: 'string'
+              maxLength: 39
+            revision:
+              type: 'integer'
+            owner_ref:
+              type: 'string'
+              maxLength: 190
+            archived:
+              type: 'boolean'
+            updated_at:
+              type: 'string'
+              maxLength: 25
+            updated_by:
+              type: 'string'
+              maxLength: 191
+            values:
+              type: 'object'
+              additionalProperties: true
+          required:
+            - 'schema_id'
+            - 'schema_version'
+            - 'record_id'
+            - 'revision'
+            - 'owner_ref'
+            - 'archived'
+            - 'updated_at'
+            - 'updated_by'
+            - 'values'
+      required:
+        - 'record'
   - name: 'storage.sitepack.export'
     execution_mode: 'sync'
     risk: 'bulk'
