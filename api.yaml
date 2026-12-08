@@ -24,6 +24,15 @@
 # the record's values as a whole: a field that is not sent loses its value, so
 # read the record first and send every field the next version keeps.
 #
+# To clear a field, send it with no value: `null`, an empty (or blank) string or
+# an empty list, whatever the field's type. Such a field is left out of the
+# written version, as in the admin's card; a required field sent so is refused
+# with `required_field_missing`, and a field the schema has not is refused with
+# `unknown_field` whatever its value. A write whose every field is sent with no
+# value leaves the record without values (in a schema with no required field);
+# `values` itself must name at least one field (`request_invalid` otherwise).
+# docs/developer/record-rest-api.md has the whole contract.
+#
 # Times (`updated_at`) are ISO 8601 with the offset (`2026-12-08T10:15:00+00:00`):
 # when the returned version was written. `updated_by` is the subject that wrote
 # it (`user:…`, `service:…`), a reference and nothing more.
@@ -280,6 +289,7 @@ operations:
               additionalProperties: false
               properties:
                 key: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', maxLength: 64}
+                # null, '' and [] are «no value»: in a write the field is left out of the version (cleared).
                 value:
                   type: [string, integer, number, boolean, 'null', array]
                   items: {type: [string, integer, number, boolean, 'null']}
@@ -324,7 +334,7 @@ operations:
       version: v1
     docs:
       summary: Create a record
-      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). A field sent with no value (null, an empty string or an empty list) is left out of the record; a required one is refused. Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.read
@@ -424,7 +434,7 @@ operations:
           schema_version: *schema_version
           # The revision the caller read; the write is refused when the record has moved on.
           expected_revision: {type: integer, minimum: 1}
-          # Every field of the next version: a field left out loses its value.
+          # Every field of the next version: a field left out, or sent with no value, loses its value.
           values: *values
           # Required when the schema's changes need a reason.
           reason: *reason
@@ -443,5 +453,5 @@ operations:
       version: v1
     docs:
       summary: Update a record
-      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
