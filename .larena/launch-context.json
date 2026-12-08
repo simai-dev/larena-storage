@@ -389,6 +389,8 @@
     "src/SitePage/SitePageMenu.php",
     "src/SitePage/SitePageSeo.php",
     "src/Compatibility/Rest/SiteReadApiHandlers.php",
+    "src/Compatibility/Rest/RecordApiHandlers.php",
+    "tests/Integration/RecordRestApiTest.php",
     "tests/Integration/HierarchyFixtureTest.php",
     "tests/Integration/MinimalCmsHierarchyFixtureTest.php",
     "tests/Support/HierarchyFixtures.php",

@@ -19,16 +19,26 @@ use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 
 /**
- * Record create and update as registry operations, over the versioned storage
- * contract. An update is a compare-and-swap on the revision the caller read; its optional `reason` goes to the Audit
- * event, and a schema whose changes need a reason refuses an update without one (storage_record_reason_required).
+ * Record create, update and read as registry operations, over the versioned storage
+ * contract. An update is a compare-and-swap on the revision the caller read; the optional `reason` of a create or an
+ * update goes to the Audit event, and a schema whose changes need a reason refuses an update without one
+ * (storage_record_reason_required).
+ *
+ * A read (`storage.record.read`) gives the current version of one record of any schema, a package's own included, by
+ * its owner ref or by its id: the values as stored (an encrypted field stays its envelope), the revision an update
+ * names, and whether the record is in the archive. A record that is not there is storage_record_unknown.
  *
  * A person limited to spaces (stage «Э1», SpaceRecordArea) writes here as in the workbench: the right narrowed as
  * SpaceAreaRecordAuthorizer narrows it, an update only of a record of their area, and the written record kept in it,
- * checked after the write inside the write's transaction, so a refused write leaves nothing.
+ * checked after the write inside the write's transaction, so a refused write leaves nothing. They read a record of
+ * their area only; another is not there for them.
  */
 final readonly class RecordOperationHandlers implements OperationProposalHandler
 {
+    public const CREATE = 'storage.record.create';
+    public const UPDATE = 'storage.record.update';
+    public const READ = 'storage.record.read';
+
     /** @param (Closure(): DatabaseLocalizedValues)|null $translations what a record's next revision keeps; without it, none */
     public function __construct(
         private VersionedStorage $storage,
@@ -66,6 +76,13 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 riskClass: OperationRiskClass::Change,
                 reversible: true,
             ),
+            self::READ => new OperationDescriptor(
+                name: self::READ,
+                executionMode: OperationExecutionMode::Sync,
+                accessScope: 'storage.record.read',
+                riskClass: OperationRiskClass::Read,
+                reversible: true,
+            ),
         ];
     }
 
@@ -74,6 +91,9 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        if ($descriptor->name === self::READ) {
+            return $this->read($context);
+        }
         $write = fn (): array => $this->write($descriptor, $context);
 
         return $this->database === null ? $write() : $this->database->transaction($write);
@@ -102,6 +122,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 $this->values($context),
                 $context->actorId,
                 $context->correlationId,
+                $this->reason($context),
             ),
             'storage.record.update' => $this->storage->compareAndSwap(
                 $this->string($context, 'owner_ref'),
@@ -133,6 +154,55 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
     }
 
     /**
+     * The current version of one record, named by its owner ref or by its id (exactly one of them).
+     *
+     * @return array<string, mixed>
+     */
+    private function read(OperationContext $context): array
+    {
+        $schemaId = $this->string($context, 'schema_id');
+        $byOwner = array_key_exists('owner_ref', $context->metadata);
+        $byId = array_key_exists('record_id', $context->metadata);
+        if ($byOwner === $byId) {
+            throw new StorageRejected('invalid_input');
+        }
+
+        if ($byId) {
+            $recordId = $this->string($context, 'record_id');
+            // The head names the record's key in its schema, as the admin's card reads it (StorageSchemaRecords::read()).
+            $ownerRef = $this->storage->connection()->table('larena_storage_records')
+                ->where('schema_id', $schemaId)->where('record_id', $recordId)->value('owner_ref');
+            if (!is_string($ownerRef)) {
+                throw new StorageRejected('storage_record_unknown');
+            }
+        } else {
+            $recordId = null;
+            $ownerRef = $this->string($context, 'owner_ref');
+        }
+
+        $version = $this->storage->readAdminCurrentVersion($schemaId, $ownerRef, $context->actorId);
+        if ($version === null || ($recordId !== null && $version->ref->recordId !== $recordId)) {
+            throw new StorageRejected('storage_record_unknown');
+        }
+
+        $narrowed = SpaceAreaRecordAuthorizer::NARROWED[self::READ];
+        if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
+            $this->area->assertOpen($context->actorId, $schemaId, $version->ref->recordId, $narrowed);
+        }
+
+        return ['record' => [
+            'schema_id' => $version->ref->schemaId,
+            'schema_version' => $version->schema->version,
+            'record_id' => $version->ref->recordId,
+            'revision' => $version->ref->revision,
+            'owner_ref' => $version->ownerRef,
+            // Archived: the current version was written by transition('delete').
+            'archived' => $version->operation === 'delete',
+            'values' => $version->values,
+        ]];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
@@ -155,7 +225,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         return $value;
     }
 
-    /** Why the change is made (`reason`, optional): Storage reads it, and a schema that needs one refuses without. */
+    /** Why the write is made (`reason`, optional): Storage reads it, and a schema that needs one refuses a change without. */
     private function reason(OperationContext $context): ?string
     {
         $reason = $context->metadata['reason'] ?? null;
