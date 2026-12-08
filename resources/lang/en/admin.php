@@ -104,6 +104,22 @@ return [
             'read_only' => 'View only: you may not change this record.',
             'waiting_title' => 'The page editor is not connected yet',
             'waiting_text' => 'The page is kept and opens in the editor once SIMAI Framework releases the editor with the page storage port. Until then nothing changes here.',
+            'page' => [
+                'publish_note' => 'The draft is saved as you type. Visitors see the changes once the page is published.',
+                'status_draft' => 'Not published',
+                'status_published' => 'Published',
+                'status_changed' => 'Published, with unpublished changes',
+                'published_now' => 'The page is published.',
+                'unsaved' => 'Not published: the latest changes are not saved.',
+                'refused' => 'Not published. Try again.',
+                'reasons' => [
+                    'access-denied' => 'Not published: you may not publish this page.',
+                    'session-expired' => 'Not published: sign in again and repeat.',
+                    'stale-revision' => 'Not published: the page was changed elsewhere. Reload the page.',
+                    'environment-changed' => 'Not published: the page was published elsewhere. Check it and press again.',
+                    'storage-unavailable' => 'Not published: the storage does not answer. Try later.',
+                ],
+            ],
         ],
         'jobs' => [
             'title' => 'Background jobs',
