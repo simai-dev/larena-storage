@@ -673,7 +673,10 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         return ['scope_ref' => $scopeRef, 'structure_id' => $structure->structureId] + $this->background($structure);
     }
 
-    /** @param array<string, mixed> $payload @return array<string, string> */
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, string>
+     */
     private function createRecord(string $actor, string $scopeRef, array $payload): array
     {
         $structureId = $this->structureId($payload);
@@ -681,9 +684,36 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $values = $this->recordValues($payload['values'] ?? null, $structure, $scopeRef);
         // One more record: refused at the plan's limit, after the grace period above it, and in a removed addon's storage.
         $this->writes?->assert($scopeRef, $structure->schema->schemaId, StorageDataWrites::CREATE);
-        $record = $this->workbench->createRecord($scopeRef, $structureId, $values, $actor);
+        $create = function () use ($scopeRef, $structureId, $values, $actor): array {
+            $record = $this->workbench->createRecord($scopeRef, $structureId, $values, $actor);
 
-        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
+            return [$record->recordId, $record->revision];
+        };
+        // «Сохранить» of a new record publishes as a save does (Z-027): in a storage the site publishes, out at once
+        // for whoever may publish while the site does not check changes first, else a draft.
+        $saver = StorageSectionBindings::publishOnSave(\Illuminate\Container\Container::getInstance());
+        $site = $saver?->siteOf($structure->schema->schemaId);
+        if ($saver === null || $site === null) {
+            return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $create()[0]];
+        }
+        $done = $saver->create($actor, $structure->schema->schemaId, $site, $create, [], $this->publishAt($payload));
+
+        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $done['record_id'], 'publication' => $done['outcome']];
+    }
+
+    /**
+     * «Опубликовать позже» of a write: a UTC time ahead, or null for now.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function publishAt(array $payload): ?string
+    {
+        $later = $payload['publish_at'] ?? null;
+        if ($later !== null && (!is_string($later) || preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $later) !== 1 || strtotime($later.' UTC') <= time())) {
+            throw new InvalidArgumentException('storage_publication_time_invalid');
+        }
+
+        return $later;
     }
 
     /**
@@ -743,12 +773,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
 
             return [];
         }
-        $later = $payload['publish_at'] ?? null;
-        if ($later !== null && (!is_string($later) || preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $later) !== 1 || strtotime($later.' UTC') <= time())) {
-            throw new InvalidArgumentException('storage_publication_time_invalid');
-        }
 
-        return ['publication' => $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $later)['outcome']];
+        return ['publication' => $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $this->publishAt($payload))['outcome']];
     }
 
     /**

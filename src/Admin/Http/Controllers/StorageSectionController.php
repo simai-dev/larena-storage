@@ -1522,6 +1522,10 @@ final readonly class StorageSectionController
             if (in_array($action, ['record.update', 'record.revert'], true) && in_array($publication, [StoragePublishOnSave::PUBLISHED, StoragePublishOnSave::SCHEDULED, StoragePublishOnSave::SENT, StoragePublishOnSave::SAVED], true)) {
                 $done = 'notice_record_'.$publication;
             }
+            // A new record says the same truth: created and out, scheduled, or a draft (Z-027).
+            if ($action === 'record.create' && in_array($publication, StoragePublishOnSave::CREATED, true)) {
+                $done = 'notice_record_create_'.$publication;
+            }
 
             return $redirect->with('status', (string) $this->translator->get('larena-storage::admin.section.'.$done));
         }
