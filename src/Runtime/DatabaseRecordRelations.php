@@ -46,7 +46,20 @@ final class DatabaseRecordRelations implements RecordRelations
         private readonly ?RelationTargets $targets = null,
         private readonly ?StorageSecurityEventSink $securityEvents = null,
         private readonly ?\Closure $treeListener = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
+        // an edge is made or moved, with the record it is put under, so nothing is placed in or taken out of such a space.
+        /** @var (\Closure(string, string...): ?string)|null */
+        private readonly ?\Closure $whyNotWritable = null,
     ) {
+    }
+
+    /** Refuses a write to the edges of records of an archived space, before anything is written. */
+    private function assertWritable(string $schemaId, string ...$recordIds): void
+    {
+        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, ...$recordIds);
+        if ($why !== null) {
+            throw new RelationRejected($why, 'The record lies in an archived space: nothing is written to it until the space is restored.');
+        }
     }
 
     /** @phpstan-impure */
@@ -73,6 +86,8 @@ final class DatabaseRecordRelations implements RecordRelations
         }
 
         $this->assertTargets($descriptor, $schemaId, $fromRecordId, $toRecordId);
+        // A tree edge places the record under the other one; a reference is the write of the record that holds it.
+        $this->assertWritable($schemaId, $fromRecordId, ...($descriptor->kind->isTree() ? [$toRecordId] : []));
         if ($descriptor->kind->isTree()) {
             $this->listener()?->placing($descriptor->relationKey, $schemaId, $fromRecordId, $toRecordId);
         }
@@ -291,6 +306,7 @@ final class DatabaseRecordRelations implements RecordRelations
             $newPath = $parentPath->child($recordId);
         }
 
+        $this->assertWritable($edge->schemaId, $recordId, ...($newParentRecordId === null ? [] : [$newParentRecordId]));
         $this->listener()?->placing($relationKey, $edge->schemaId, $recordId, $newParentRecordId);
 
         $moved = [];
@@ -399,6 +415,8 @@ final class DatabaseRecordRelations implements RecordRelations
         $this->assertSchema();
 
         $edge = $this->treeEdgeForChild($relationKey, $recordId);
+        // A record with no edge is at the top of its tree: nothing is above it, and its schema is not asked.
+        $this->assertWritable($edge === null ? '' : $edge->schemaId, $recordId);
         $policy = $edge === null ? $this->declaredPolicy($relationKey) : $edge->deletePolicy;
 
         $descendantQuery = fn () => $this->connection->table(self::TABLE)

@@ -29,6 +29,7 @@ use Larena\Storage\SitePage\SitePagePlacement;
 use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageReservedSlugs;
 use Larena\Storage\SitePage\SitePageRules;
+use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
@@ -262,6 +263,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(StorageSecurityEventSink::class),
                 // A site page's address follows its place in the tree.
                 static fn (): SitePageAddressChanges => $app->make(SitePageAddressChanges::class),
+                self::spaceWrites($app),
             );
         });
         $this->app->alias(DatabaseRecordRelations::class, RecordRelations::class);
@@ -296,6 +298,7 @@ final class StorageServiceProvider extends ServiceProvider
                 ]),
                 // A translation of an encrypted field is sealed for its locale.
                 $app->make(StorageFieldSealer::class),
+                self::spaceWrites($app),
             );
         });
         $this->app->alias(DatabaseLocalizedValues::class, LocalizedValues::class);
@@ -336,6 +339,7 @@ final class StorageServiceProvider extends ServiceProvider
                     $app->make(PublishedKeyIndex::class),
                     $app->make(PublishedSiteViewIndex::class),
                 ]),
+                self::spaceWrites($app),
             );
         });
         // The site витрина: the published public fields of each storage, one row per record and slot.
@@ -1329,7 +1333,24 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(StorageFieldSealer::class),
             // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
             $app->make(StorageDataWrites::class),
+            // And whether the record lies in an archived space, which takes no write.
+            self::spaceWrites($app),
         );
+    }
+
+    /**
+     * Why a record takes no write now: it lies in an archived space (SitePageSpaces::whyNotWritable()). The one rule
+     * every place where Storage writes asks: the versioned storage, the publication, the tree and the translations.
+     * The spaces are read at each write, so a space archived or restored a moment ago is already counted.
+     *
+     * @return \Closure(string, string...): ?string
+     */
+    private static function spaceWrites(Application $app): \Closure
+    {
+        return static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces(
+            $app->make(SitePageTree::class),
+            $app->make(DatabaseScopeRegistry::class),
+        ))->whyNotWritable($schemaId, ...$recordIds);
     }
 
     private static function spaceArea(Application $app): ?SpaceRecordArea
