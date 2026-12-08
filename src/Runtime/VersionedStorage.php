@@ -1311,7 +1311,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     throw new StorageRejected('storage_record_head_corrupt');
                 }
                 // The previous version's envelopes: an unchanged encrypted value keeps its ciphertext.
-                $previous = $encrypted === [] ? [] : $this->decodeObject((string) $expectedVersion->values_json, 'storage_record_values_corrupt');
+                $previous = $encrypted === [] ? [] : $this->normalizer->decodeValues((string) $expectedVersion->values_json);
                 $normalizedValues = $this->storedValues($schemaVersion, $expected->recordId, $values, $previous);
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
@@ -1459,7 +1459,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                         $schema->schemaId,
                         (int) $row->schema_version,
                         $schema->version,
-                        $this->decodeObject((string) $row->values_json, 'storage_record_values_corrupt'),
+                        $this->normalizer->decodeValues((string) $row->values_json),
                     );
                     // The database compared the group value as JSON; the exact value decides.
                     if ($groupField !== null && ($values[$groupField] ?? null) !== $groupValue) {
@@ -1616,7 +1616,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
 
     private function hydrateRecordVersion(stdClass $row): StorageRecordVersion
     {
-        $values = $this->decodeObject((string) $row->values_json, 'storage_record_values_corrupt');
+        $values = $this->normalizer->decodeValues((string) $row->values_json);
         $contentHash = hash('sha256', $this->canonicalJson($values));
         if (!hash_equals((string) $row->content_hash, $contentHash)) {
             throw new StorageRejected('storage_record_values_corrupt');

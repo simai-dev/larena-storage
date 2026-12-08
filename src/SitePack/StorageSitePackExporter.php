@@ -626,7 +626,8 @@ final class StorageSitePackExporter
             } catch (Throwable) {
                 throw new StorageRejected('storage_sitepack_record_corrupt');
             }
-            if (!is_array($values) || array_is_list($values)
+            // A version without a single value is stored as `[]` (SchemaDefinitionNormalizer::decodeValues()).
+            if (!is_array($values) || ($values !== [] && array_is_list($values))
                 || !hash_equals((string) $row->content_hash, hash('sha256', $this->normalizer->canonicalJson($values)))) {
                 throw new StorageRejected('storage_sitepack_record_corrupt');
             }
