@@ -13,7 +13,9 @@ use Larena\Core\Scope\ScopeRef;
  * space is a closed part of the site whose root is an ordinary page of the site tree, and the space's scope is named by
  * that page, `space:<record id>`, a child of the site (core ScopeKind::Space). A page knows its space by its nearest
  * space root in site_tree_parent, itself included, so moving a page into or out of a space changes it at once; a page
- * with no space root above it is in the site itself (null). An archived space scope makes no space.
+ * with no space root above it is in the site itself (null). An archived space scope makes no space for the admin (its
+ * pages are worked on as the site's own again), but it stays a boundary of the published read: readPathOf() names it,
+ * so nobody reads its pages on the site until the space is restored (security remark 2026-12-08: archiving hides).
  *
  * Nothing is written here and no field is added to the pages: whether a page is a space root is whether its scope
  * exists. A core without the space kind has no spaces, and every page is in the site.
@@ -24,6 +26,9 @@ final class SitePageSpaces
 
     /** @var array<string, bool> record id => whether it is a live space root, for this object's life */
     private array $roots = [];
+
+    /** @var array<string, bool> record id => whether a space scope is named by it, live or archived */
+    private array $boundaries = [];
 
     public function __construct(private readonly SitePageTree $tree, private readonly ScopeRegistry $scopes)
     {
@@ -59,6 +64,26 @@ final class SitePageSpaces
         $path = [];
         foreach ([$recordId, ...array_reverse($this->tree->ancestors($schemaId, $recordId))] as $candidate) {
             if ($this->isSpaceRoot($candidate)) {
+                $path[] = self::scopeRefOf($candidate);
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * Every space that decides who reads a page on the site, the innermost first: pathOf() and the archived spaces on
+     * the way up as well. What the published read asks (SpacePublishedReadVisibility): access's SpaceReadDecision
+     * closes an archived space to everyone, so archiving a space hides its pages instead of handing them to the site
+     * or to the space around it.
+     *
+     * @return list<string>
+     */
+    public function readPathOf(string $schemaId, string $recordId): array
+    {
+        $path = [];
+        foreach ([$recordId, ...array_reverse($this->tree->ancestors($schemaId, $recordId))] as $candidate) {
+            if ($this->isReadBoundary($candidate)) {
                 $path[] = self::scopeRefOf($candidate);
             }
         }
@@ -124,5 +149,16 @@ final class SitePageSpaces
         }
 
         return $this->roots[$recordId];
+    }
+
+    /** Whether a page is the root of a space the published read asks: its space scope exists, live or archived. */
+    public function isReadBoundary(string $recordId): bool
+    {
+        if (!array_key_exists($recordId, $this->boundaries)) {
+            $ref = ScopeRef::tryParse(self::scopeRefOf($recordId));
+            $this->boundaries[$recordId] = $ref !== null && $this->scopes->read($ref) !== null;
+        }
+
+        return $this->boundaries[$recordId];
     }
 }
