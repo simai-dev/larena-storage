@@ -5,14 +5,17 @@ declare(strict_types=1);
 namespace Larena\Storage\Compatibility\Rest;
 
 use Closure;
+use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Core\Contracts\OperationContext;
 use Larena\Core\Contracts\OperationDescriptor;
+use Larena\Rest\Contracts\FieldViolation;
 use Larena\Rest\Contracts\OperationHandlerRegistry;
 use Larena\Rest\Exceptions\ApiOperationException;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\SitePage\SpaceRecordArea;
@@ -33,8 +36,14 @@ use Throwable;
  *
  * A refusal keeps Storage's reason code as the error code: 404 for a schema or a record that is not there, 409 for a
  * stale revision, a taken owner ref or a schema version that is no longer current, 422 for values the schema refuses
- * and for a reason that is missing or unfit. REST answers a handler's refusal with its code and a fixed message, so
- * the code tells which rule refused the values, not which field.
+ * and for a reason that is missing or unfit.
+ *
+ * Values the schema refuses are answered with every refused field (`error.details.violations`, REST's FieldViolation):
+ * the path is `body.values.<field key>` — the key of the field, not its place in the list of pairs, since a field key
+ * is always a legal path segment (a lowercase letter, then letters, digits and `_`, 64 at most) — and the code is the
+ * rule: `unknown_field`, `required_field_missing`, or, for a value its type refuses, the Property type's own code
+ * (`property_email_invalid`, `property_string_max_length`, …; `field_invalid` when the type gives none). The value itself
+ * is never answered.
  */
 final class RecordApiHandlers
 {
@@ -165,6 +174,8 @@ final class RecordApiHandlers
                 RecordOperationHandlers::descriptors()[$operation],
                 new OperationContext($context->actorId, $context->correlationId, metadata: $metadata),
             );
+        } catch (StorageValuesRejected $refusal) {
+            throw new ApiOperationException($refusal->reasonCode, 422, violations: self::violations($refusal));
         } catch (StorageRejected $refusal) {
             throw self::refusal($refusal);
         } catch (AccessMutationRejected) {
@@ -180,6 +191,33 @@ final class RecordApiHandlers
 
             throw $failure;
         }
+    }
+
+    /**
+     * The refused fields as REST answers them. A key that is no legal path segment (it cannot be a field of a schema,
+     * and the declared request refuses it) is left out rather than cut short: the error code still says what is wrong.
+     *
+     * @return list<FieldViolation>
+     */
+    private static function violations(StorageValuesRejected $refusal): array
+    {
+        $violations = [];
+        foreach ($refusal->violations as $violation) {
+            // A Property code may carry a place inside the value after a colon (a cell of a table): the rule is before it.
+            $detail = rtrim(explode(':', (string) $violation['detail'], 2)[0], '_');
+            try {
+                $violations[] = new FieldViolation(
+                    'body.values.' . $violation['field'],
+                    $violation['rule'] === StorageValuesRejected::FIELD_INVALID && preg_match('/^[a-z][a-z0-9_]{2,79}$/', $detail) === 1
+                        ? $detail
+                        : $violation['rule'],
+                );
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+        }
+
+        return $violations;
     }
 
     /** A refusal REST may tell the caller; any other fails closed as an internal error. */
@@ -226,9 +264,14 @@ final class RecordApiHandlers
         $values = [];
         foreach ($pairs as $pair) {
             $key = is_array($pair) ? ($pair['key'] ?? null) : null;
-            if (!is_array($pair) || !is_string($key) || $key === '' || !array_key_exists('value', $pair) || array_key_exists($key, $values)) {
-                // A field named twice has no one value.
+            if (!is_array($pair) || !is_string($key) || $key === '' || !array_key_exists('value', $pair)) {
                 throw new ApiOperationException('storage_record_values_invalid', 422);
+            }
+            if (array_key_exists($key, $values)) {
+                // A field named twice has no one value.
+                $named = preg_match('/^[A-Za-z0-9_-]{1,64}$/', $key) === 1 ? [new FieldViolation('body.values.' . $key, 'field_duplicate')] : [];
+
+                throw new ApiOperationException('storage_record_values_invalid', 422, violations: $named);
             }
             $values[$key] = $pair['value'];
         }

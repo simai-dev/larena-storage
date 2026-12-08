@@ -2421,11 +2421,15 @@ operations:
             owner_ref:
               type: 'string'
               maxLength: 190
+            updated_at:
+              type: 'string'
+              maxLength: 25
           required:
             - 'schema_id'
             - 'record_id'
             - 'revision'
             - 'owner_ref'
+            - 'updated_at'
       required:
         - 'record'
     receipt:
@@ -2505,11 +2509,15 @@ operations:
             owner_ref:
               type: 'string'
               maxLength: 190
+            updated_at:
+              type: 'string'
+              maxLength: 25
           required:
             - 'schema_id'
             - 'record_id'
             - 'revision'
             - 'owner_ref'
+            - 'updated_at'
       required:
         - 'record'
     receipt:
@@ -2577,6 +2585,12 @@ operations:
               maxLength: 190
             archived:
               type: 'boolean'
+            updated_at:
+              type: 'string'
+              maxLength: 25
+            updated_by:
+              type: 'string'
+              maxLength: 191
             values:
               type: 'object'
               additionalProperties: true
@@ -2587,6 +2601,8 @@ operations:
             - 'revision'
             - 'owner_ref'
             - 'archived'
+            - 'updated_at'
+            - 'updated_by'
             - 'values'
       required:
         - 'record'

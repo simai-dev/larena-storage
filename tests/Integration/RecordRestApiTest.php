@@ -119,7 +119,7 @@ try {
         try {
             $payload = $handler($request->input, $descriptor, $context);
         } catch (ApiOperationException $refusal) {
-            return ['error' => $refusal->errorCode, 'status' => $refusal->httpStatus];
+            return ['error' => $refusal->errorCode, 'status' => $refusal->httpStatus, 'details' => $refusal->answeredDetails()];
         }
         $response = $validator->validateResponse($operation, $payload);
         $expect($response->isValid(), $key . ' answers within its declared response: ' . json_encode($response->errors));
@@ -130,6 +130,18 @@ try {
         $expect(($answer['status'] ?? null) === $status && ($answer['error'] ?? null) === $code, $message . ': ' . json_encode($answer));
     };
     $pairs = static fn (array $values): array => array_map(static fn (string $key, mixed $value): array => ['key' => $key, 'value' => $value], array_keys($values), array_values($values));
+    // What the caller gets beside the code: path => code of every refused field (the message is REST's fixed text).
+    $violations = static function (array $answer) use ($expect): array {
+        $named = [];
+        foreach ($answer['details']['violations'] ?? [] as $violation) {
+            $expect(array_keys($violation) === ['code', 'path', 'message'] && $violation['message'] === 'The value was rejected.', 'a violation is {code, path, message}: ' . json_encode($violation));
+            $named[$violation['path']] = $violation['code'];
+        }
+
+        return $named;
+    };
+    $time = static fn (mixed $value): bool => is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$/', $value) === 1
+        && abs(time() - (int) strtotime($value)) < 300;
     $versions = static fn (): int => $connection->table('larena_storage_record_versions')->count();
 
     // 3. Create: the record and its first revision, written as the caller; the schema's current version by default.
@@ -141,6 +153,8 @@ try {
     $expect(($record['revision'] ?? null) === 1 && ($record['owner_ref'] ?? null) === 'client:cli_1' && ($record['schema_id'] ?? null) === 'server_registration.client'
         && preg_match('/^record-[a-f0-9]{32}$/', (string) ($record['record_id'] ?? '')) === 1, 'create answers the record and revision 1: ' . json_encode($created));
     $recordId = (string) $record['record_id'];
+    $expect($time($record['updated_at'] ?? null) && array_keys($record) === ['schema_id', 'record_id', 'revision', 'owner_ref', 'updated_at'],
+        'create answers when the version was written, with its offset: ' . json_encode($record));
     $events = $audit->ofType('storage.record.created');
     $expect(count($events) === 1 && $events[0]->actor === $service && ($events[0]->payload['reason'] ?? null) === 'Signed the contract'
         && ($events[0]->payload['record_id'] ?? null) === $recordId, 'the Audit event names the caller and carries the reason');
@@ -158,14 +172,40 @@ try {
     $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:cli_1', 'values' => $pairs(['name' => 'Again'])]]),
         409, 'storage_record_owner_conflict', 'a taken owner ref');
     // The schema refuses the values: the code names the rule.
-    $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['email' => 'a@b.test'])]]),
-        422, 'storage_record_required_field_missing', 'a required field left out');
-    $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['name' => 'X', 'phone' => '1'])]]),
-        422, 'storage_record_unknown_field', 'a field the schema has not');
-    $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['name' => 'X', 'email' => 'not an address'])]]),
-        422, 'storage_record_field_invalid', 'a value its type refuses');
-    $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x',
-        'values' => [['key' => 'name', 'value' => 'X'], ['key' => 'name', 'value' => 'Y']]]]), 422, 'storage_record_values_invalid', 'a field named twice');
+    // and every refused field is named by its key (not its place in the list) with its rule.
+    $missing = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['email' => 'a@b.test'])]]);
+    $refused($missing, 422, 'storage_record_required_field_missing', 'a required field left out');
+    $expect($violations($missing) === ['body.values.name' => 'required_field_missing'], 'the missing field is named: ' . json_encode($missing));
+    $unknown = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['name' => 'X', 'phone' => '1'])]]);
+    $refused($unknown, 422, 'storage_record_unknown_field', 'a field the schema has not');
+    $expect($violations($unknown) === ['body.values.phone' => 'unknown_field'], 'the unknown field is named: ' . json_encode($unknown));
+    $invalid = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['name' => 'X', 'email' => 'not an address'])]]);
+    $refused($invalid, 422, 'storage_record_field_invalid', 'a value its type refuses');
+    $expect($violations($invalid) === ['body.values.email' => 'property_email_invalid'], 'the refused value is named with its type\'s rule: ' . json_encode($invalid));
+    $expect(!str_contains(json_encode($invalid), 'not an address'), 'the refused value is not answered');
+    $long = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => $pairs(['name' => str_repeat('n', 201)])]]);
+    $expect($violations($long) === ['body.values.name' => 'property_string_max_length'],
+        'a value too long says so: ' . json_encode($long));
+    // All of them at once, in the order they are found: the fields the schema has not, then the schema's own; the error code is the first one's.
+    $several = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x',
+        'values' => $pairs(['email' => 'not an address', 'phone' => '1', 'fax' => '2'])]]);
+    $refused($several, 422, 'storage_record_unknown_field', 'several refused fields');
+    $expect($violations($several) === ['body.values.phone' => 'unknown_field', 'body.values.fax' => 'unknown_field',
+        'body.values.name' => 'required_field_missing', 'body.values.email' => 'property_email_invalid'], 'every refused field is named: ' . json_encode($several));
+    $twice = $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x',
+        'values' => [['key' => 'name', 'value' => 'X'], ['key' => 'name', 'value' => 'Y']]]]);
+    $refused($twice, 422, 'storage_record_values_invalid', 'a field named twice');
+    $expect($violations($twice) === ['body.values.name' => 'field_duplicate'], 'the field named twice is named: ' . json_encode($twice));
+    // The same refusal outside REST is what it was: a StorageRejected with the first field's reason code.
+    try {
+        $storage->create('client:x', $client->ref, ['email' => 'not an address', 'phone' => '1'], 'user:admin');
+        throw new RuntimeException('values the schema refuses were written');
+    } catch (\Larena\Storage\Exceptions\StorageRejected $rejected) {
+        $expect($rejected->reasonCode === 'storage_record_unknown_field' && $rejected->getMessage() === 'storage_record_unknown_field'
+            && $rejected instanceof \Larena\Storage\Exceptions\StorageValuesRejected && array_column($rejected->violations, 'rule', 'field') === [
+                'phone' => 'unknown_field', 'name' => 'required_field_missing', 'email' => 'field_invalid',
+            ], 'the storage refusal keeps its reason code and names the fields');
+    }
     $refused($call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:x', 'values' => []]]),
         422, 'request_invalid', 'no values');
     // The declared request schema refuses a field map and an unknown property before the handler runs.
@@ -180,7 +220,7 @@ try {
     $byId = $call(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'record_id' => $recordId]]);
     $expect($byOwner === $byId && $byId['record'] === [
         'schema_id' => 'server_registration.client', 'schema_version' => 1, 'record_id' => $recordId, 'revision' => 1,
-        'owner_ref' => 'client:cli_1', 'archived' => false, 'values' => $expected,
+        'owner_ref' => 'client:cli_1', 'archived' => false, 'updated_at' => $record['updated_at'], 'updated_by' => $service, 'values' => $expected,
     ], 'the record reads the same by its owner ref and by its id: ' . json_encode($byId));
     $expect(in_array('storage.record.read', $authorizer->asked, true), 'Storage asked the caller\'s right to read');
     $refused($call(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:none']]), 404, 'storage_record_unknown', 'no record under the owner ref');
@@ -194,7 +234,8 @@ try {
     $updated = $call(RecordApiHandlers::UPDATE, ['path' => ['record_id' => $recordId], 'body' => [
         'schema_id' => 'server_registration.client', 'expected_revision' => 1, 'values' => $pairs(['name' => 'Acme Ltd']), 'reason' => 'Renamed',
     ]]);
-    $expect($updated['record'] === ['schema_id' => 'server_registration.client', 'record_id' => $recordId, 'revision' => 2, 'owner_ref' => 'client:cli_1'], 'update answers revision 2: ' . json_encode($updated));
+    $expect($time($updated['record']['updated_at'] ?? null) && $updated['record'] === ['schema_id' => 'server_registration.client', 'record_id' => $recordId, 'revision' => 2,
+        'owner_ref' => 'client:cli_1', 'updated_at' => $updated['record']['updated_at']], 'update answers revision 2 and its time: ' . json_encode($updated));
     $events = $audit->ofType('storage.record.updated');
     $expect(count($events) === 1 && $events[0]->actor === $service && ($events[0]->payload['reason'] ?? null) === 'Renamed', 'the update\'s Audit event names the caller and carries the reason');
     $after = $call(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'record_id' => $recordId]]);
@@ -208,8 +249,9 @@ try {
         404, 'storage_record_unknown', 'an update of a record of another schema');
     $refused($call(RecordApiHandlers::UPDATE, ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => 'server_registration.none'] + $stale['body']]),
         404, 'storage_schema_unknown', 'an update in an unknown schema');
-    $refused($call(RecordApiHandlers::UPDATE, ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => 'server_registration.client', 'expected_revision' => 2, 'values' => $pairs(['email' => 'x@y.test'])]]),
-        422, 'storage_record_required_field_missing', 'an update the schema refuses');
+    $partial = $call(RecordApiHandlers::UPDATE, ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => 'server_registration.client', 'expected_revision' => 2, 'values' => $pairs(['email' => 'x@y.test'])]]);
+    $refused($partial, 422, 'storage_record_required_field_missing', 'an update the schema refuses');
+    $expect($violations($partial) === ['body.values.name' => 'required_field_missing'], 'an update names the refused field: ' . json_encode($partial));
     $expect($versions() === $before && count($audit->ofType('storage.record.updated')) === 1, 'a refused update writes nothing');
 
     // A schema whose changes need a reason refuses an update without one; creating needs none.
@@ -226,6 +268,7 @@ try {
     $storage->transition('client:cli_1', $current->ref, $client->ref, $current->values, 'delete', 'user:admin');
     $archived = $call(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:cli_1']]);
     $expect($archived['record']['archived'] === true && $archived['record']['revision'] === 3, 'the archive state is read: ' . json_encode($archived));
+    $expect($archived['record']['updated_by'] === 'user:admin' && $time($archived['record']['updated_at']), 'the last version\'s author and time are read');
 
     // 7. Storage's own right check refuses a caller who lacks it, whatever let the request in.
     $authorizer->allowed = ['storage.record.read'];

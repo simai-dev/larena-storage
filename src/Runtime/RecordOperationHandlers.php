@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Closure;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\ConnectionInterface;
 use Larena\Core\Contracts\OperationContext;
 use Larena\Core\Contracts\OperationDescriptor;
@@ -26,7 +28,8 @@ use Larena\Storage\SitePage\SpaceRecordArea;
  *
  * A read (`storage.record.read`) gives the current version of one record of any schema, a package's own included, by
  * its owner ref or by its id: the values as stored (an encrypted field stays its envelope), the revision an update
- * names, and whether the record is in the archive. A record that is not there is storage_record_unknown.
+ * names, whether the record is in the archive, and when and by whom that version was written. A record that is not
+ * there is storage_record_unknown. A write answers when its version was written (`updated_at`, as the read's).
  *
  * A person limited to spaces (stage «Э1», SpaceRecordArea) writes here as in the workbench: the right narrowed as
  * SpaceAreaRecordAuthorizer narrows it, an update only of a record of their area, and the written record kept in it,
@@ -150,6 +153,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'record_id' => $written->version->ref->recordId,
             'revision' => $written->version->ref->revision,
             'owner_ref' => $this->string($context, 'owner_ref'),
+            'updated_at' => self::time($written->version->createdAt),
         ]];
     }
 
@@ -198,8 +202,17 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'owner_ref' => $version->ownerRef,
             // Archived: the current version was written by transition('delete').
             'archived' => $version->operation === 'delete',
+            // When the current version was written, and the subject that wrote it (`user:…`, `service:…`).
+            'updated_at' => self::time($version->createdAt),
+            'updated_by' => $version->createdBy,
             'values' => $version->values,
         ]];
+    }
+
+    /** A version's stored time (UTC, `Y-m-d H:i:s`) as ISO 8601 with its offset: `2026-12-08T10:15:00+00:00`. */
+    private static function time(string $stored): string
+    {
+        return (new DateTimeImmutable($stored, new DateTimeZone('UTC')))->format(DATE_ATOM);
     }
 
     /**
