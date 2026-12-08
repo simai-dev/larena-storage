@@ -16,6 +16,7 @@ use Larena\Admin\Runtime\AdminNode;
 use Larena\Admin\Runtime\AdminSfElement;
 use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\DocumentPort\DocumentPort;
+use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\DocumentPort\DocumentPortJson;
 use Larena\Ui\Frontend\SourceBackedComponentRegistry;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -27,6 +28,11 @@ use Throwable;
  * /admin/storage/{structure}/{record}/document/{field}, the port the editor talks to beside it, and its pictures and
  * files. The page draws the Framework's sf-editor with the port's address on it; form-state.js hands the editor that
  * port (connect-port) and the editor loads, saves and shows a conflict itself. No editor script is Larena's.
+ *
+ * «Опубликовать» and «История» are the editor's own buttons, drawn from its `page-settings` and never from the port's
+ * capabilities (Editor set 1.7.0): the page gives them (pageSettings()) and form-state.js acts on a press — it
+ * publishes through the port (document.publish, after the editor's own document.save) or opens the record's page,
+ * where the admin shows the record's history.
  *
  * The port answers with HTTP 200 and the port's answer as it is, a refusal included: the editor reads the answer, not
  * the status. The reader and scope never come from input; without a reader the answer is `session-expired`.
@@ -67,7 +73,8 @@ final readonly class StorageDocumentEditorController
         if (!$rights['save']) {
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
-        $editor = $this->editorNode($bound, $rights, $base);
+        // «История» opens the record's page: offered only to a reader that page shows the history to.
+        $editor = $this->editorNode($bound, $rights, $base, $this->editor->historyShown($actor, $bound['binding']) ? $recordPath : null);
         if ($editor === null) {
             // The pinned Framework has no page editor yet: the page says so instead of a blank editor.
             $parts[] = AdminSfElement::alert($this->word('waiting_text'), 'info', $this->word('waiting_title'));
@@ -137,8 +144,9 @@ final readonly class StorageDocumentEditorController
      *
      * @param array{binding: \Larena\Storage\DocumentPort\DocumentPortBinding, field_label: string, record_title: string, structure_label: string} $bound
      * @param array{save: bool, publish: bool} $rights
+     * @param string|null $recordPath the record's page, where the admin shows the record's history (null: no «История»)
      */
-    public function editorNode(array $bound, array $rights, string $base): ?AdminNode
+    public function editorNode(array $bound, array $rights, string $base, ?string $recordPath = null): ?AdminNode
     {
         try {
             ($this->registry ?? SourceBackedComponentRegistry::bundled())->get(self::TAG);
@@ -146,13 +154,14 @@ final readonly class StorageDocumentEditorController
             return null;
         }
         $binding = $bound['binding'];
+        $page = $this->pageSettings($binding, $rights, $recordPath !== null);
 
         return new AdminSfElement(self::TAG, [
             'heading' => $bound['record_title'],
             'caption' => $bound['field_label'],
             'label' => $this->word('label'),
             'preferences-key' => 'storage-document',
-        ], [
+        ] + ($page === [] ? [] : ['page-settings' => $page]), [
             // The editor stays hidden until form-state.js has handed it the port; an editor without the port is never shown.
             'hidden' => '',
             'data-larena-document-port' => $base . '/port',
@@ -160,7 +169,66 @@ final readonly class StorageDocumentEditorController
             'data-larena-document-port-edition' => DocumentPort::EDITION,
             'data-larena-document-capabilities' => (string) json_encode($binding->capabilities(), JSON_UNESCAPED_SLASHES),
             'data-larena-document-rights' => (string) json_encode($rights, JSON_UNESCAPED_SLASHES),
-        ]);
+        ] + ($page === [] ? [] : [
+            // What form-state.js needs to act on a press of the editor's page buttons: the same settings (it sets them
+            // again with the page's state), the record's page for «История» and the page's words for a state or a refusal.
+            'data-larena-document-page' => (string) json_encode([
+                'settings' => $page,
+                'history_url' => isset($page['history']) ? $recordPath : null,
+                'words' => $this->pageWords(),
+            ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        ]));
+    }
+
+    /**
+     * The editor's page settings (sf-editor `page-settings`, Editor set 1.7.0), which alone draw its page buttons:
+     * `publish` where the port announces publish and the reader may publish — $rights is the port's own answer
+     * (DocumentPortRights, the one document.publish is checked against), not a second reckoning; `history` where the
+     * port announces history and the admin has a place that shows it to this reader (the record's page, which reads
+     * the history under storage.workbench.record.history: StorageDocumentEditor::historyShown()). No count: the versions are not counted by any
+     * read the page already makes. The page's name, address, template and theme are not given: the editor would
+     * draw them as fields to change, and this page saves none of them.
+     *
+     * @param array{save: bool, publish: bool} $rights
+     * @return array{publish?: array{note: string}, history?: \stdClass}
+     */
+    public function pageSettings(DocumentPortBinding $binding, array $rights, bool $historyShown = true): array
+    {
+        $capabilities = $binding->capabilities();
+        $settings = [];
+        if (in_array('publish', $capabilities, true) && $rights['publish']) {
+            $settings['publish'] = ['note' => $this->word('page.publish_note')];
+        }
+        if (in_array('history', $capabilities, true) && $historyShown) {
+            $settings['history'] = new \stdClass();
+        }
+
+        return $settings;
+    }
+
+    /** The page's words for form-state.js: the page's state, why a publication was not made, and why publish is off after a save that was not kept. @return array<string, mixed> */
+    private function pageWords(): array
+    {
+        $reasons = [];
+        foreach (['access-denied', 'session-expired', 'stale-revision', 'environment-changed', 'storage-unavailable'] as $reason) {
+            $reasons[$reason] = $this->word('page.reasons.' . $reason);
+        }
+
+        $saves = [];
+        foreach (['access-denied', 'session-expired', 'stale-revision', 'storage-unavailable'] as $reason) {
+            $saves[$reason] = $this->word('page.save_reasons.' . $reason);
+        }
+
+        return [
+            'status_draft' => $this->word('page.status_draft'),
+            'status_published' => $this->word('page.status_published'),
+            'status_changed' => $this->word('page.status_changed'),
+            'published_now' => $this->word('page.published_now'),
+            'unsaved' => $this->word('page.unsaved'),
+            'refused' => $this->word('page.refused'),
+            'reasons' => $reasons,
+            'save_reasons' => $saves,
+        ];
     }
 
     private function actor(Request $request): ?string
