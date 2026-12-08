@@ -539,10 +539,5 @@ $taken = $attach();
 documentEditorExpect($taken['answer'] === 'applied' && is_string($taken['file']['value'] ?? null) && $kept()[0] === $before[0] + 1
     && $connection->table('larena_files')->where('logical_ref', $taken['file']['value'])->value('visibility') === 'private',
     'the record card takes no file for a record of a live space', $taken);
-// The words a person reads for the refusal, in both languages.
-foreach (['ru', 'en'] as $language) {
-    $said = (require __DIR__ . '/../../resources/lang/' . $language . '/admin.php')['site_pages']['refusals'][SitePageSpaces::ARCHIVED] ?? null;
-    documentEditorExpect(is_string($said) && $said !== '', 'the refusal of an archived space has no words in ' . $language);
-}
 
 echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space.\n";

@@ -257,6 +257,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RoleBoundSiteTreeTwoLocalesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/BlockDocumentServiceTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/StorageWithoutAdminSourceTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RecordTablesWritersTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSectionRouteTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageWorkbenchRouteTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageWorkbenchAccessibilityTest.php",

@@ -357,6 +357,7 @@
     "tests/Admin/StorageWorkbenchRouteTest.php",
     "tests/Admin/bootstrap.php",
     "tests/Unit/StorageWithoutAdminSourceTest.php",
+    "tests/Unit/RecordTablesWritersTest.php",
     "src/FirstRun/SiteFirstRunContributor.php",
     "src/Admin/Http/Controllers/FormerCmsAddressController.php",
     "src/Console/Commands/StorageDemoCommand.php",

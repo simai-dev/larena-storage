@@ -16,7 +16,6 @@ use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecordCard;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Exceptions\StorageRejected;
-use Larena\Storage\SitePage\SitePageSpaces;
 use Throwable;
 
 /**
@@ -588,7 +587,7 @@ final class StoragePropertyViewPort extends PropertyViewPort
 
             return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : null;
         }
-        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_') || $reason === SitePageSpaces::ARCHIVED) {
+        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_')) {
             $container = \Illuminate\Container\Container::getInstance();
             $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.site_pages.refusals.'.$reason) : null;
 

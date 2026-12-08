@@ -154,6 +154,9 @@ final class SitePageSpaces
      *
      * The price: one read of the site's spaces. Only a site that has an archived space pays for the way up of the
      * records (one read each, the tree's edges once for many) and for the nodes of the storage.
+     *
+     * The maintenance paths do not ask: the schema migration, the fields' re-encryption and the rollback of an import —
+     * the closed list is tests/Unit/RecordTablesWritersTest.php.
      */
     public function whyNotWritable(string $schemaId, string ...$recordIds): ?string
     {
