@@ -180,6 +180,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageSwitchPrimaryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageChangeReasonTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageSchemasTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageImportRecordTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageReasonRequiredTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchIdentityMigrationAtomicityTest.php",

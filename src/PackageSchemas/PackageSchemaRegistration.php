@@ -31,6 +31,9 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
         if (preg_match('#\A[a-z0-9][a-z0-9_.-]{0,63}/[a-z0-9][a-z0-9_.-]{0,63}\z#D', $package) !== 1) {
             throw new StorageRejected('storage_package_schema_package_invalid');
         }
+        if ($package === self::PEOPLE_STORAGES_OWNER) {
+            throw new StorageRejected('storage_package_schema_package_reserved');
+        }
         if (($definition['owner_package'] ?? null) !== $package) {
             throw new StorageRejected('storage_package_schema_owner_mismatch');
         }

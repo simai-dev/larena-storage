@@ -135,6 +135,9 @@ use Larena\Storage\Registry\StorageOperationProvider;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
+use Larena\Storage\Contracts\StoragePackageRecords;
+use Larena\Storage\PackageRecords\PackageRecordAuthorizer;
+use Larena\Storage\PackageRecords\PackageRecordStore;
 use Larena\Storage\Admin\StorageSectionBindings;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
@@ -637,6 +640,24 @@ final class StorageServiceProvider extends ServiceProvider
             self::versionedStorage($app, new PackageSchemaAuthorizer()),
             $app->make(PropertyTypeRegistry::class),
         ));
+        // A package keeps the records of its own schemas with no person, through a versioned storage and a search of
+        // its own that let only a package actor work with records (no schema, no purge); no route or operation offers it.
+        $this->app->singleton(StoragePackageRecords::class, static function (Application $app): StoragePackageRecords {
+            $authorizer = new PackageRecordAuthorizer();
+            $storage = self::versionedStorage($app, $authorizer);
+
+            return new PackageRecordStore($storage, new DatabaseStorageRecordSearch(
+                $app->make(DatabaseManager::class)->connection(),
+                $app->make(PropertyTypeRegistry::class),
+                $authorizer,
+                $storage,
+                $app->make(StorageViewSync::class),
+                $app->bound(StorageViewCounter::class) ? $app->make(StorageViewCounter::class) : null,
+                self::viewBuilds($app),
+                DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
+                $app->make(StorageMetrics::class),
+            ));
+        });
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(
             $app->make(DatabaseManager::class)->connection(),
@@ -645,12 +666,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(VersionedStorageContract::class),
             $app->make(StorageViewSync::class),
             $app->bound(StorageViewCounter::class) ? $app->make(StorageViewCounter::class) : null,
-            // A large schema's витрина is built by the queue; the queue is resolved only then.
-            static function (string $schemaId) use ($app): void {
-                if ($app->bound(JobTypeRegistry::class) && $app->bound(DurableQueueDispatcher::class) && $app->bound(QueueClock::class)) {
-                    $app->make(StorageViewRebuildQueue::class)->enqueue($schemaId);
-                }
-            },
+            self::viewBuilds($app),
             DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
             $app->make(StorageMetrics::class),
         ));
@@ -1292,6 +1308,16 @@ final class StorageServiceProvider extends ServiceProvider
 
     /** The space area, where access can tell it (larena/access installed); null otherwise: nobody is limited. */
     /** The versioned storage with the authorizer its record rights are asked through. */
+    /** A large schema's витрина is built by the queue; the queue is resolved only then. */
+    private static function viewBuilds(Application $app): \Closure
+    {
+        return static function (string $schemaId) use ($app): void {
+            if ($app->bound(JobTypeRegistry::class) && $app->bound(DurableQueueDispatcher::class) && $app->bound(QueueClock::class)) {
+                $app->make(StorageViewRebuildQueue::class)->enqueue($schemaId);
+            }
+        };
+    }
+
     private static function versionedStorage(Application $app, ActorOperationAuthorizer $authorizer): VersionedStorage
     {
         /** @var DatabaseManager $database */
