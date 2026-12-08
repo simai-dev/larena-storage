@@ -51,8 +51,8 @@ require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
 // gives out a storage (`records_storage`) answered 302/403/404 itself, while each record under its address was read by
 // anyone: the published read asked the space of a site's pages only, and a record is of another storage. Here the real
 // filter and the real decision of access on a database of its own: a node in a members' space with a published record,
-// read by the anonymous visitor, a signed-in stranger and a member; the same with the space archived; a node of the
-// site itself, whose records stay open; and the price, which does not grow with the records.
+// read by the anonymous visitor, a signed-in stranger and a member; the same with the space archived; spaces inside
+// spaces; a node of the site itself, whose records stay open; and the price, which does not grow with the records.
 
 const NODE_RECORDS_ADMIN = 'user:admin_identity:1';
 const NODE_RECORDS_MEMBER = 'user:admin_identity:3';
@@ -229,7 +229,9 @@ try {
     };
     $one = $queriesFor([$secret]);
     $many = $queriesFor($manyIds);
-    storageViewExpect($one === $many, 'the filter asks the database for every record: ' . $one . ' for one, ' . $many . ' for ' . count($manyIds));
+    // Not an exact match: core's scope registry keeps a scope's row for a second (DatabaseScopeRegistry::row()), so the
+    // read of the space itself is in one count or the other by the clock. A read for every record would add twelve.
+    storageViewExpect($many <= $one + 2, 'the filter asks the database for every record: ' . $one . ' for one, ' . $many . ' for ' . count($manyIds));
     storageViewExpect($one <= 16, 'the filter of a node\'s records costs ' . $one . ' reads');
 
     // A node not put out yet says where its records belong as well: they are not listed while it is closed.
@@ -255,6 +257,48 @@ try {
     storageViewExpect(!$reads(SpaceReadDecision::ANONYMOUS, $newsSchema, $secret), 'a node changed but not put out let its records go');
     $publication->publish(StarterSite::SCHEMA_ID, $news, NODE_RECORDS_SITE, 'en', $updated->revision, NODE_RECORDS_ADMIN);
     storageViewExpect($reads(SpaceReadDecision::ANONYMOUS, $newsSchema, $secret), 'the records of a storage no page gives out any more stay closed');
+
+    // ===== Spaces inside spaces: a node's records are read only when every space on the node's way up is read. =====
+    // A public space inside a members' one: the inner one opens nothing the outer one closes.
+    $outer = $page('outer');
+    $inner = $page('inner', $outer);
+    $innerSchema = $storage('workbench.inner');
+    $page('inner-news', $inner, 'workbench.inner');
+    $innerRecord = $record('workbench.inner', $innerSchema, 'inner-record');
+    $spaceSetup->create(NODE_RECORDS_SITE, $outer, 'Outer', NODE_RECORDS_ADMIN);
+    $scopes->setSpaceReading($spaceRef($outer), SpaceReading::Members);
+    $spaceSetup->addMember(SitePageSpaces::scopeRefOf($outer), NODE_RECORDS_MEMBER, 'reader', NODE_RECORDS_ADMIN);
+    $scopes->create($spaceRef($inner), 'Inner', 'actor:installer', ScopeRef::parse(NODE_RECORDS_SITE));
+    $scopes->setSpaceReading($spaceRef($inner), SpaceReading::Public);
+    storageViewExpect(!$reads(SpaceReadDecision::ANONYMOUS, $innerSchema, $innerRecord) && !$reads(NODE_RECORDS_STRANGER, $innerSchema, $innerRecord),
+        'a public space inside a closed one opened the records of its node');
+    storageViewExpect($reads(NODE_RECORDS_MEMBER, $innerSchema, $innerRecord), 'a member of the outer space does not read the records of a node in a public space inside it');
+    // The outer one archived: nobody, though the node's own space is public and live.
+    $scopes->archive($spaceRef($outer), NODE_RECORDS_ADMIN);
+    foreach ($everyone as $actor => $who) {
+        storageViewExpect(!$reads((string) $actor, $innerSchema, $innerRecord), $who . ' reads a record of a node in a public space under an archived one');
+    }
+
+    // A members' space inside a public one: the node of the inner one is closed, a node of the outer one beside it is not.
+    $hall = $page('hall');
+    $vault = $page('vault', $hall);
+    $vaultSchema = $storage('workbench.vault');
+    $hallSchema = $storage('workbench.hall');
+    $page('vault-news', $vault, 'workbench.vault');
+    $page('hall-news', $hall, 'workbench.hall');
+    $vaultRecord = $record('workbench.vault', $vaultSchema, 'vault-record');
+    $hallRecord = $record('workbench.hall', $hallSchema, 'hall-record');
+    $scopes->create($spaceRef($hall), 'Hall', 'actor:installer', ScopeRef::parse(NODE_RECORDS_SITE));
+    $scopes->setSpaceReading($spaceRef($hall), SpaceReading::Public);
+    $spaceSetup->create(NODE_RECORDS_SITE, $vault, 'Vault', NODE_RECORDS_ADMIN);
+    $scopes->setSpaceReading($spaceRef($vault), SpaceReading::Members);
+    $spaceSetup->addMember(SitePageSpaces::scopeRefOf($vault), NODE_RECORDS_MEMBER, 'reader', NODE_RECORDS_ADMIN);
+    storageViewExpect(!$reads(SpaceReadDecision::ANONYMOUS, $vaultSchema, $vaultRecord) && !$reads(NODE_RECORDS_STRANGER, $vaultSchema, $vaultRecord),
+        'a closed space inside a public one left the records of its node open');
+    storageViewExpect($reads(NODE_RECORDS_MEMBER, $vaultSchema, $vaultRecord), 'a member of the inner space does not read the records of its node');
+    foreach ($everyone as $actor => $who) {
+        storageViewExpect($reads((string) $actor, $hallSchema, $hallRecord), $who . ' lost a record of a node in a public space');
+    }
 } finally {
     Container::setInstance($previousContainer);
     @unlink($path);
