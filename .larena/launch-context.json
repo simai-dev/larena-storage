@@ -485,6 +485,7 @@
     "src/Contracts/StoragePackageRecords.php",
     "src/PackageRecords/PackageRecordAuthorizer.php",
     "src/PackageRecords/PackageRecordStore.php",
+    "tests/Integration/VersionedStorageDatabaseTest.php",
     "src/Contracts/StorageSchemaVersion.php",
     "tests/Integration/VersionedStorageSwitchPrimaryTest.php",
     "src/Contracts/StorageRecordHistoryPage.php",

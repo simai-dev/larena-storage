@@ -28,9 +28,8 @@ interface StoragePackageSchemas
     public const ACTOR_PREFIX = 'system:package:';
 
     /**
-     * The owner of the storages people make in the admin. It is no package for this contract or for
-     * StoragePackageRecords: under that name a caller would register schemas among people's storages and reach their
-     * records with no right asked.
+     * The owner of the storages people make in the admin. It is no package for this contract: under that name a
+     * caller would register schemas among people's storages.
      */
     public const PEOPLE_STORAGES_OWNER = 'larena/storage';
 

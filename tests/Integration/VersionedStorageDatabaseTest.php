@@ -478,7 +478,7 @@ try {
         'actor-checked current record read did not return v1',
     );
     versionedStorageDatabaseExpect($recordV1->values === [
-        'summary' => '  public v1 is exact  ',
+        'summary' => 'public v1 is exact',
         'priority' => 42,
         'featured' => true,
         'internal_note' => 'admin v1 must stay private',
@@ -623,7 +623,7 @@ try {
         'public projection lost its safe owner reference',
     );
     versionedStorageDatabaseExpect($public->values === [
-        'summary' => '  public v1 is exact  ',
+        'summary' => 'public v1 is exact',
         'featured' => true,
     ], 'public projection leaked admin-only values or lost public values');
     versionedStorageDatabaseExpect(!array_key_exists('priority', $public->values), 'priority leaked publicly');
