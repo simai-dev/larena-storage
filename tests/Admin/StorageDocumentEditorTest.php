@@ -432,8 +432,9 @@ try {
 
 // Once the pinned Framework carries sf-editor, the page draws it hidden, with the port's addresses, edition, capabilities and rights.
 $lock = json_decode((string) file_get_contents(dirname(__DIR__, 2) . '/vendor/larena/ui/resources/sf/runtime-lock.json'), true);
-$lock['components']['sf-editor'] = ['source' => 'pro/smart/editor', 'javascript' => 'pro/smart/editor/js/editor.min.js', 'css' => 'pro/smart/editor/css/editor.min.css',
-    'requires' => [], 'attributes' => ['heading', 'caption', 'label', 'preferences-key', 'screen'], 'package' => 'pro'];
+// The editor's set and files are the pinned lock's own (the set `editor`; a lock no longer has the set `pro`): only what the node needs is fixed here.
+$lock['components']['sf-editor'] = ['requires' => [], 'attributes' => ['heading', 'caption', 'label', 'preferences-key', 'screen']]
+    + $lock['components']['sf-editor'];
 $withEditor = new StorageDocumentEditorController($editorService, new DocumentEditorConfig(), $words, $pages,
     new SourceBackedComponentRegistry(FrontendRuntimeLock::fromArray($lock)));
 $bound = $editorService->bind($editor, 'workbench.pages', $record->recordId, 'body');
