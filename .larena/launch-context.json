@@ -476,6 +476,8 @@
     "tests/Integration/ArchivedSpaceStaysClosedTest.php",
     "tests/Integration/ClosedSpaceMenuTest.php",
     "tests/Integration/SpaceNodeRecordsStayClosedTest.php",
+    "tests/Integration/ClosedPageRedirectsTest.php",
+    "src/SiteRedirect/SiteRedirectTargets.php",
     "tests/Integration/SpaceAuthorPagesTest.php",
     "tests/Integration/AdminRecordTreeLevelsTest.php",
     "src/Contracts/AdminRecordTreeLevels.php",
