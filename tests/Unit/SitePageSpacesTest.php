@@ -57,6 +57,9 @@ $tree = (new ReflectionClass(Larena\Storage\SitePage\SitePageTree::class))->newI
 $reader = new SitePageSpaces($tree, $scopes);
 assert($reader->isSpaceRoot($root) === true, 'a live space scope makes its page a root');
 assert($reader->isSpaceRoot($inner) === false, 'an archived space scope makes no root');
+// ...but it stays a boundary of the published read (security remark 2026-12-08: archiving hides its pages).
+assert($reader->isReadBoundary($inner) === true && $reader->isReadBoundary($root) === true, 'a space scope, live or archived, is a read boundary');
+assert($reader->isReadBoundary($outside) === false && $reader->isReadBoundary('NOT-A-RECORD') === false, 'a page with no space scope is no read boundary');
 assert($reader->isSpaceRoot($outside) === false, 'a page with no space scope is no root');
 assert($reader->isSpaceRoot('NOT-A-RECORD') === false, 'an id no scope can be named by is no root');
 
