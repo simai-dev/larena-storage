@@ -309,6 +309,83 @@ $workbench->createStructure($scope, ['structure_id' => 'workbench.notes', 'label
 ]], $admin);
 $note = $gateway->dispatch($admin, null, 'record.create', ['structure_id' => 'workbench.notes', 'values' => ['title' => 'Заметка']]);
 assert($note['status'] === 'ok' && !array_key_exists('publication', $note['redirect']) && is_string($note['redirect']['record_id']));
+
+// What the section's form says after «Сохранить» (the record card says the same, both through publicationWords()), in the
+// package's own words: each outcome its own, and a refused publication of an existing record «saved, not published», with
+// why when the refusal has words (the form used to say the plain «Запись сохранена»).
+$words = static function (string $locale) {
+    $lines = require __DIR__.'/../../resources/lang/'.$locale.'/admin.php';
+
+    return new class ($lines) implements \Illuminate\Contracts\Translation\Translator {
+        /** @param array<string, mixed> $lines */
+        public function __construct(private readonly array $lines)
+        {
+        }
+
+        public function get($key, array $replace = [], $locale = null): mixed
+        {
+            $value = $this->lines;
+            foreach (explode('.', substr((string) $key, strlen('larena-storage::admin.'))) as $part) {
+                if (!is_array($value) || !array_key_exists($part, $value)) {
+                    return $key;
+                }
+                $value = $value[$part];
+            }
+
+            return $value;
+        }
+
+        public function choice($key, $number, array $replace = [], $locale = null): string { return (string) $key; }
+        public function getLocale(): string { return 'ru'; }
+        public function setLocale($locale): void {}
+    };
+};
+$ru = $words('ru');
+$en = $words('en');
+$update = static fn (string $recordId, string $title): array => $gateway->dispatch($admin, null, 'record.update', ['structure_id' => 'workbench.pages',
+    'record_id' => $recordId, 'expected_revision' => $workbench->readRecord($scope, 'workbench.pages', $recordId, $admin)->revision,
+    'values' => ['title' => $title, 'slug' => 'offers']]);
+$servicesId = $dispatch('Предложения', 'offers')['redirect']['record_id'];
+$saidPublished = $update($servicesId, 'Услуги: опубликовано');
+assert($saidPublished['status'] === 'ok' && $saidPublished['redirect']['publication'] === StoragePublishOnSave::PUBLISHED && !isset($saidPublished['redirect']['publication_reason']));
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidPublished['redirect']) === 'Сохранено и опубликовано.');
+// Refused with a reason of its own words: saved, the earlier revision stays out, and the form says both.
+$refuse->reason = 'site_record_address_taken';
+$saidHeld = $update($servicesId, 'Услуги: отказ');
+assert($saidHeld['status'] === 'ok' && $saidHeld['redirect']['publication'] === StoragePublishOnSave::HELD && $saidHeld['redirect']['publication_reason'] === 'site_record_address_taken');
+assert($head->publishedRevision($servicesId, 'ru') === 2 && $workbench->readRecord($scope, 'workbench.pages', $servicesId, $admin)->revision === 3);
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidHeld['redirect'])
+    === 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия. Этот адрес уже занят другой записью этого хранилища или страницей её раздела.');
+assert(str_starts_with((string) StorageSectionGateway::publicationWords($en, 'record.update', $saidHeld['redirect']), 'Saved, not published:'));
+// Refused without words of its own: «saved, not published» alone, never the plain notice.
+$refuse->reason = 'some_other_reason';
+$saidHeld = $update($servicesId, 'Услуги: отказ без слов');
+assert($saidHeld['redirect']['publication'] === StoragePublishOnSave::HELD && $saidHeld['redirect']['publication_reason'] === StoragePublishOnSave::REFUSED);
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidHeld['redirect'])
+    === 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия.');
+// A new record refused: created, a draft, with why.
+$refuse->reason = 'site_record_slug_taken';
+$saidHeld = $dispatch('Новая с отказом', 'offers-two');
+assert(StorageSectionGateway::publicationWords($ru, 'record.create', $saidHeld['redirect'])
+    === 'Запись создана, но не опубликована: она осталась черновиком. Этот адрес уже есть у другой записи этого хранилища.');
+$refuse->reason = null;
+// The other outcomes, each in its own words, for a save, a «Вернуть» and a new record, in both languages.
+foreach ([$ru, $en] as $said) {
+    $texts = [];
+    foreach ([['record.update', StoragePublishOnSave::PUBLISHED], ['record.update', StoragePublishOnSave::SCHEDULED], ['record.update', StoragePublishOnSave::SENT],
+        ['record.update', StoragePublishOnSave::SAVED], ['record.update', StoragePublishOnSave::HELD], ['record.create', StoragePublishOnSave::PUBLISHED],
+        ['record.create', StoragePublishOnSave::SCHEDULED], ['record.create', StoragePublishOnSave::SENT], ['record.create', StoragePublishOnSave::HELD]] as [$action, $outcome]) {
+        $text = StorageSectionGateway::publicationWords($said, $action, ['publication' => $outcome]);
+        assert(is_string($text) && $text !== '' && !str_contains($text, 'larena-storage::'));
+        $texts[] = $text;
+    }
+    assert(count(array_unique($texts)) === count($texts));
+    assert(StorageSectionGateway::publicationWords($said, 'record.revert', ['publication' => StoragePublishOnSave::HELD]) === $texts[4]);
+}
+// Nothing to say of a publication: a storage the site does not publish, another action, a new record's SAVED.
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', []) === null);
+assert(StorageSectionGateway::publicationWords($ru, 'record.archive', ['publication' => StoragePublishOnSave::PUBLISHED]) === null);
+assert(StorageSectionGateway::publicationWords($ru, 'record.create', ['publication' => StoragePublishOnSave::SAVED]) === null);
 \Illuminate\Container\Container::setInstance($previous);
 
 echo "StoragePublishOnSaveTest passed.\n";

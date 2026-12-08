@@ -1517,14 +1517,11 @@ final readonly class StorageSectionController
                 return $redirect->with('status', $this->fieldChanges()->started($this->current($request, $structure)));
             }
 
-            // A record of a storage the site publishes: out at once, scheduled, or sent to «Изменения к публикации».
-            $publication = is_array($receipt['redirect'] ?? null) ? ($receipt['redirect']['publication'] ?? null) : null;
-            if (in_array($action, ['record.update', 'record.revert'], true) && in_array($publication, [StoragePublishOnSave::PUBLISHED, StoragePublishOnSave::SCHEDULED, StoragePublishOnSave::SENT, StoragePublishOnSave::SAVED], true)) {
-                $done = 'notice_record_'.$publication;
-            }
-            // A new record says the same truth: created and out, scheduled, or a draft (Z-027).
-            if ($action === 'record.create' && in_array($publication, StoragePublishOnSave::CREATED, true)) {
-                $done = 'notice_record_create_'.$publication;
+            // A record of a storage the site publishes says where the write went: out at once, scheduled, sent to be
+            // checked, or saved and not put out, with why (a new record in its own words, Z-027) — as the record card does.
+            $words = StorageSectionGateway::publicationWords($this->translator, (string) $action, is_array($receipt['redirect'] ?? null) ? $receipt['redirect'] : []);
+            if ($words !== null) {
+                return $redirect->with('status', $words);
             }
 
             return $redirect->with('status', (string) $this->translator->get('larena-storage::admin.section.'.$done));
