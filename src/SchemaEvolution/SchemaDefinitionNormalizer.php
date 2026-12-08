@@ -12,6 +12,7 @@ use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Throwable;
 
 final readonly class SchemaDefinitionNormalizer
@@ -188,6 +189,10 @@ final readonly class SchemaDefinitionNormalizer
      * always passes plaintext (StorageFieldSealer opens the envelopes first), so its values are validated before
      * they are encrypted.
      *
+     * Values the schema refuses are StorageValuesRejected: the reason code is the first refused field's
+     * (storage_record_unknown_field, storage_record_required_field_missing, storage_record_field_invalid), and every
+     * refused field is named with its rule.
+     *
      * @param array<array-key, mixed> $values
      * @return array<string, mixed>
      */
@@ -206,9 +211,12 @@ final readonly class SchemaDefinitionNormalizer
             );
             $fields[(string) $field['key']] = $field;
         }
+        // Every refused field is named (StorageValuesRejected), in the order the check always had: the fields the
+        // schema has not, then the schema's fields in their order. The reason code is the first one's.
+        $violations = [];
         foreach ($values as $key => $_value) {
             if (!is_string($key) || !isset($fields[$key])) {
-                throw new StorageRejected('storage_record_unknown_field');
+                $violations[] = ['field' => (string) $key, 'rule' => StorageValuesRejected::UNKNOWN_FIELD, 'detail' => null];
             }
         }
 
@@ -216,11 +224,15 @@ final readonly class SchemaDefinitionNormalizer
         foreach ($fields as $key => $field) {
             if (!array_key_exists($key, $values)) {
                 if (($field['required'] ?? false) === true) {
-                    throw new StorageRejected('storage_record_required_field_missing');
+                    $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::REQUIRED_FIELD_MISSING, 'detail' => null];
                 }
                 continue;
             }
             if ($sealedAsStored && ($field['encrypted'] ?? false) === true && StorageFieldEnvelope::isEnvelope($values[$key])) {
+                // A bad envelope has its own refusal; a field refused before it still comes first, as it always did.
+                if ($violations !== []) {
+                    throw new StorageValuesRejected($violations);
+                }
                 StorageFieldEnvelope::fromValue($values[$key]);
                 $normalized[$key] = $values[$key];
                 continue;
@@ -232,13 +244,18 @@ final readonly class SchemaDefinitionNormalizer
                 is_array($field['constraints'] ?? null) ? $field['constraints'] : [],
             );
             if (!$result->canBePersistedByOwner()) {
-                throw new StorageRejected('storage_record_field_invalid');
+                $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::FIELD_INVALID, 'detail' => $result->errors[0] ?? null];
+                continue;
             }
             // An empty string is no value: Property turns a value of spaces alone into one (larena-property#4).
             if (($result->normalizedValue === [] || $result->normalizedValue === '') && ($field['required'] ?? false) === true) {
-                throw new StorageRejected('storage_record_required_field_missing');
+                $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::REQUIRED_FIELD_MISSING, 'detail' => null];
+                continue;
             }
             $normalized[$key] = $result->normalizedValue;
+        }
+        if ($violations !== []) {
+            throw new StorageValuesRejected($violations);
         }
 
         return $normalized;

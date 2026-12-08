@@ -9,6 +9,44 @@
 # Record values are returned as a list of key and value pairs because the REST
 # contract schema is closed at every level and a record's fields depend on its
 # structure.
+#
+# One record over the administration API (/api/v1/admin/storage/…): create, read
+# and update, for a schema of any package. An outside system calls them on the
+# token API — the same paths under /api/v1/token/admin/storage/… with
+# `Authorization: Bearer <token>` — as the token's subject: Access decides for
+# that subject (`storage.record.create`, `.read`, `.update`), and Storage's Audit
+# events name it. A token reaches only the operations it lists. Archive, restore
+# and removal are not offered here.
+#
+# Values are sent and returned as `[{key, value}]`. A value is a string, a number,
+# a boolean, null or a list of those; a structured stored value (an encrypted
+# field's envelope among them) is returned as its JSON text. An update replaces
+# the record's values as a whole: a field that is not sent loses its value, so
+# read the record first and send every field the next version keeps.
+#
+# Times (`updated_at`) are ISO 8601 with the offset (`2026-12-08T10:15:00+00:00`):
+# when the returned version was written. `updated_by` is the subject that wrote
+# it (`user:…`, `service:…`), a reference and nothing more.
+#
+# Refusals (the error `code` of the envelope): 404 `storage_schema_unknown`,
+# `storage_record_unknown` (no such record in that schema); 409
+# `storage_record_revision_conflict` (read the record again and repeat),
+# `storage_record_owner_conflict` (the owner ref is taken),
+# `storage_record_schema_not_current`; 422 `storage_record_reason_required`,
+# `storage_record_reason_invalid`, `storage_record_required_field_missing`,
+# `storage_record_unknown_field`, `storage_record_field_invalid`,
+# `storage_record_values_invalid`, `request_invalid`; and REST's own 401, 403
+# `access_denied`, 422 `request_validation_failed` (with the violated paths) and
+# 429.
+#
+# A 422 for values the schema refuses names every refused field in
+# `error.details.violations`, a list of `{code, path, message}`: `path` is
+# `body.values.<field key>` (the key of the field, not its place in the list),
+# `code` is the rule — `unknown_field`, `required_field_missing`,
+# `field_duplicate`, or the field type's own code for a value it refuses
+# (`property_email_invalid`, `property_string_max_length`, …; `field_invalid` when
+# the type gives none) — and `message` is a fixed text. The error `code` is the
+# first violation's (`storage_record_…`). The refused value is never returned.
 schema: larena.api.contract.v1
 package: larena/storage
 version: 1.0.0
@@ -211,3 +249,199 @@ operations:
       summary: List published site records with filters, search and sort
       description: Returns one page of the published records of a role or structure in a scope and locale, public fields only, filtered, searched and sorted by public fields, with an opaque cursor bound to the query and the scope. An invalid query, or a filter, search or sort on a field that is not public, is 422 invalid_query; a storage too large to list before its site витрина is ready is 503 site_view_not_ready.
       tags: [Site]
+
+  - key: storage.record.create
+    method: POST
+    path: /api/v1/admin/storage/records
+    handler:
+      operation_ref: storage.record.create
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.create]
+    request:
+      path: *empty_request_object
+      query: *empty_request_object
+      body:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: &schema_id {type: string, pattern: '^[a-z][a-z0-9_.:-]{1,119}$', maxLength: 120}
+          # The schema version the values are written for; the schema's current one when left out.
+          schema_version: &schema_version {type: integer, minimum: 1}
+          # The record's key in its schema, the caller's own id (`client:cli_…`): one record per owner ref.
+          owner_ref: &owner_ref {type: string, pattern: '^[a-z][a-z0-9_.:-]{1,190}$', maxLength: 191}
+          values: &values
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                key: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', maxLength: 64}
+                value:
+                  type: [string, integer, number, boolean, 'null', array]
+                  items: {type: [string, integer, number, boolean, 'null']}
+              required: [key, value]
+          # Why the write is made, 1-500 characters; it goes to the Audit event.
+          reason: &reason {type: string, minLength: 1, maxLength: 500}
+        required: [schema_id, owner_ref, values]
+    response:
+      status: 201
+      schema: &written_record
+        type: object
+        additionalProperties: false
+        properties:
+          record:
+            type: object
+            additionalProperties: false
+            properties:
+              schema_id: *schema_id
+              record_id: &record_id {type: string, pattern: '^record-[a-f0-9]{32}$', maxLength: 39}
+              revision: {type: integer, minimum: 1}
+              owner_ref: *owner_ref
+              # When the written version was written.
+              updated_at: &updated_at {type: string, format: date-time}
+            required: [schema_id, record_id, revision, owner_ref, updated_at]
+        required: [record]
+    execution: &record_write_execution
+      mode: sync
+      timeout_seconds: 30
+      transactional: true
+    idempotency: &record_write_idempotency
+      required: true
+      header: Idempotency-Key
+      ttl_seconds: 86400
+    rate_limit: &record_write_rate_limit
+      max_attempts: 120
+      decay_seconds: 60
+    audit:
+      event: storage.record.create
+      summary_fields: [body.schema_id, body.owner_ref]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Create a record
+      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      tags: [Storage, Records]
+
+  - key: storage.record.read
+    method: GET
+    path: /api/v1/admin/storage/record
+    handler:
+      operation_ref: storage.record.read
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: false
+    access:
+      operations: [storage.record.read]
+    request:
+      path: *empty_request_object
+      query:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          # Exactly one of the two names the record.
+          owner_ref: *owner_ref
+          record_id: *record_id
+        required: [schema_id]
+      body: *empty_request_object
+    response:
+      status: 200
+      schema:
+        type: object
+        additionalProperties: false
+        properties:
+          record:
+            type: object
+            additionalProperties: false
+            properties:
+              schema_id: *schema_id
+              # The schema version the current values were written for.
+              schema_version: *schema_version
+              record_id: *record_id
+              # The current revision: what an update names as expected_revision.
+              revision: {type: integer, minimum: 1}
+              owner_ref: *owner_ref
+              # true: the record is in the archive; false: it is active.
+              archived: {type: boolean}
+              # When the current version was written, and the subject that wrote it (`user:…`, `service:…`).
+              updated_at: *updated_at
+              updated_by: {type: string, minLength: 1, maxLength: 191}
+              values: *values
+            required: [schema_id, schema_version, record_id, revision, owner_ref, archived, updated_at, updated_by, values]
+        required: [record]
+    execution:
+      mode: sync
+      timeout_seconds: 30
+      transactional: false
+    idempotency:
+      required: false
+      header: Idempotency-Key
+      ttl_seconds: 86400
+    rate_limit:
+      max_attempts: 240
+      decay_seconds: 60
+    audit:
+      event: storage.record.read
+      summary_fields: [query.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Read a record
+      description: Returns the current version of one record of a schema, named by its owner ref or by its record id (exactly one of the two) - its values as stored, its revision, whether it is archived, and when and by which subject its current version was written. Needs storage.record.read. 404 storage_schema_unknown or storage_record_unknown; a record of another schema is not there.
+      tags: [Storage, Records]
+
+  - key: storage.record.update
+    method: PUT
+    path: /api/v1/admin/storage/records/{record_id}
+    handler:
+      operation_ref: storage.record.update
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.update]
+    request:
+      path:
+        type: object
+        additionalProperties: false
+        properties:
+          record_id: *record_id
+        required: [record_id]
+      query: *empty_request_object
+      body:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          schema_version: *schema_version
+          # The revision the caller read; the write is refused when the record has moved on.
+          expected_revision: {type: integer, minimum: 1}
+          # Every field of the next version: a field left out loses its value.
+          values: *values
+          # Required when the schema's changes need a reason.
+          reason: *reason
+        required: [schema_id, expected_revision, values]
+    response:
+      status: 200
+      schema: *written_record
+    execution: *record_write_execution
+    idempotency: *record_write_idempotency
+    rate_limit: *record_write_rate_limit
+    audit:
+      event: storage.record.update
+      summary_fields: [path.record_id, body.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Update a record
+      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      tags: [Storage, Records]

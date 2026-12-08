@@ -153,6 +153,7 @@ use Larena\Storage\Runtime\PublishedKeyUniqueness;
 use Larena\Storage\Runtime\PublishedRecordsArePublic;
 use Larena\Storage\Runtime\ReadContractOperationHandlers;
 use Larena\Storage\Runtime\RecordOperationHandlers;
+use Larena\Storage\Compatibility\Rest\RecordApiHandlers;
 use Larena\Storage\Runtime\SchemaOperationHandlers;
 use Larena\Storage\Runtime\WorkbenchOperationHandlers;
 use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
@@ -890,6 +891,16 @@ final class StorageServiceProvider extends ServiceProvider
         }
         if ($this->app->bound(JobTypeRegistry::class)) {
             self::registerQueueJobs($this->app->make(JobTypeRegistry::class), $this->app);
+        }
+        // One record over the administration API (api.yaml: create, read, update), where REST is composed. Read by
+        // name: Storage does not require REST.
+        $restHandlers = 'Larena\\Rest\\Contracts\\OperationHandlerRegistry';
+        if (interface_exists($restHandlers) && $this->app->bound($restHandlers)) {
+            RecordApiHandlers::register(
+                $this->app->make($restHandlers),
+                fn (): RecordOperationHandlers => $this->app->make(RecordOperationHandlers::class),
+                fn (): VersionedStorageContract => $this->app->make(VersionedStorageContract::class),
+            );
         }
 
         // Scheduled publications are published by the sweep, never by a read. The
