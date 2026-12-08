@@ -3,14 +3,20 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Filesystem\Contracts\PersistentLogicalFileInspector;
+use Larena\Filesystem\ValueObjects\PersistentLogicalFileInspection;
+use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\StoragePublicationQueue;
 use Larena\Storage\Admin\StoragePublishOnSave;
+use Larena\Storage\Admin\StorageSectionGateway;
 use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\PublicationReview;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
+use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
@@ -63,9 +69,7 @@ $review = new class implements PublicationReview {
 $refuse = new class {
     public ?string $reason = null;
 };
-$saver = new StoragePublishOnSave($publication,
-    static fn (string $actor, string $operation): bool => $actor === $admin,
-    static function (string $actor, string $operation, array $input) use ($lifecycle, $refuse): ?string {
+$execute = static function (string $actor, string $operation, array $input) use ($lifecycle, $refuse): ?string {
         if ($refuse->reason !== null) {
             return $refuse->reason;
         }
@@ -74,7 +78,8 @@ $saver = new StoragePublishOnSave($publication,
             : $lifecycle->publish($input['schema_id'], $input['record_id'], $input['scope_ref'], $input['locale'], $input['revision'], $actor);
 
         return null;
-    }, $review);
+    };
+$saver = new StoragePublishOnSave($publication, static fn (string $actor, string $operation): bool => $actor === $admin, $execute, $review);
 $queue = new StoragePublicationQueue($connection);
 // The workbench's own rights are the fixture's administrator's: the write runs as him, the publication as the person.
 $write = static fn (string $actor, string $recordId, string $title) => static fn (): int => $workbench->updateRecord($scope, 'workbench.pages', $recordId,
@@ -165,5 +170,222 @@ $lifecycle->unpublish($schemaId, $page->recordId, 'site:main', 'ru', $admin);
 assert($saver->locales($schemaId, $page->recordId, 'site:main', ['ru']) === []);
 $back = $saver->save($admin, $schemaId, $page->recordId, 'site:main', $write($admin, $page->recordId, 'Снята'));
 assert($back['outcome'] === StoragePublishOnSave::SAVED && $head->of($page->recordId, 'ru')?->state->value === 'draft');
+
+// «Сохранить» of a new record (Z-027): the administrator creates it and it is out at once in the site's main language.
+$newPage = static fn (string $title, string $slug) => static function () use ($workbench, $scope, $admin, $title, $slug): array {
+    $record = $workbench->createRecord($scope, 'workbench.pages', ['title' => $title, 'slug' => $slug], $admin);
+
+    return [$record->recordId, $record->revision];
+};
+$created = $saver->create($admin, $schemaId, 'site:main', $newPage('Контакты', 'contacts'));
+assert($created['outcome'] === StoragePublishOnSave::PUBLISHED && $created['locales'] === ['ru'] && $created['revision'] === 1);
+assert($head->publishedRevision($created['record_id'], 'ru') === 1 && $head->of($created['record_id'], 'en') === null);
+assert($workbench->readRecord($scope, 'workbench.pages', $created['record_id'], $admin)->values['title'] === 'Контакты');
+// Whoever may not publish creates a draft: the record is there and nothing of it is out.
+$createdDraft = $saver->create($editor, $schemaId, 'site:main', $newPage('Черновик', 'draft'));
+assert($createdDraft['outcome'] === StoragePublishOnSave::SENT && $createdDraft['locales'] === []);
+assert($head->of($createdDraft['record_id'], 'ru') === null);
+assert($workbench->readRecord($scope, 'workbench.pages', $createdDraft['record_id'], $admin)->revision === 1);
+// «Проверять перед публикацией»: the administrator's new record is a draft too.
+$review->on = true;
+$createdChecked = $saver->create($admin, $schemaId, 'site:main', $newPage('На проверке', 'checked'));
+assert($createdChecked['outcome'] === StoragePublishOnSave::SENT && $head->of($createdChecked['record_id'], 'ru') === null);
+$review->on = false;
+// A refused publication keeps the new record, a draft, with the reason.
+$refuse->reason = 'storage_publication_guard_refused';
+$createdHeld = $saver->create($admin, $schemaId, 'site:main', $newPage('Отказано', 'refused'));
+assert($createdHeld['outcome'] === StoragePublishOnSave::HELD && $createdHeld['reason'] === 'storage_publication_guard_refused'
+    && $createdHeld['locales'] === [] && $head->publishedRevision($createdHeld['record_id'], 'ru') === null);
+assert($workbench->readRecord($scope, 'workbench.pages', $createdHeld['record_id'], $admin)->revision === 1);
+$refuse->reason = null;
+// «Опубликовать позже»: refused before anything is created for whoever may not schedule; scheduled for who may.
+$before = $connection->table('larena_storage_records')->count();
+try {
+    $saver->create($editor, $schemaId, 'site:main', $newPage('x', 'x'), [], $later);
+    throw new LogicException('whoever may not schedule does not create');
+} catch (StorageRejected $refused) {
+    assert($refused->reasonCode === 'storage_publication_schedule_denied');
+}
+assert($connection->table('larena_storage_records')->count() === $before);
+$createdLater = $saver->create($admin, $schemaId, 'site:main', $newPage('Завтра', 'tomorrow'), [], $later);
+assert($createdLater['outcome'] === StoragePublishOnSave::SCHEDULED && $head->of($createdLater['record_id'], 'ru')?->state->value === 'scheduled'
+    && $head->publishedRevision($createdLater['record_id'], 'ru') === null);
+
+// The Storage section's «Сохранить» of a new record (record.create of the gateway) goes the same way and its receipt
+// says where the record went, for the page's notice.
+$rights = new class {
+    public bool $publish = true;
+};
+// The storage is bound to a publishable role in the site (the registry's own tables, as the migration makes them).
+$connection->getSchemaBuilder()->create(DatabaseStructureRoleRegistry::ROLES_TABLE, static function (\Illuminate\Database\Schema\Blueprint $table): void {
+    $table->string('role_ref', 140)->primary();
+    $table->string('role_code', 120);
+    $table->unsignedInteger('role_version')->default(1);
+    $table->string('title', 191);
+    $table->json('required_fields');
+    $table->json('optional_fields');
+    $table->json('required_relations');
+    $table->string('lifecycle', 24);
+    $table->string('owner_package', 120);
+    $table->string('status', 16)->default('active');
+    $table->string('created_by', 191);
+    $table->string('correlation_id', 191)->nullable();
+    $table->timestamps();
+});
+$connection->getSchemaBuilder()->create(DatabaseStructureRoleRegistry::BINDINGS_TABLE, static function (\Illuminate\Database\Schema\Blueprint $table): void {
+    $table->string('binding_id', 190)->primary();
+    $table->string('role_ref', 140);
+    $table->string('schema_id', 120);
+    $table->string('scope_ref', 80);
+    $table->string('status', 16)->default('active');
+    $table->timestamp('conformance_checked_at')->nullable();
+    $table->string('bound_by', 191);
+    $table->string('correlation_id', 191)->nullable();
+    $table->timestamps();
+});
+$roles = new DatabaseStructureRoleRegistry($connection);
+(new StarterStructureRoles($roles))->install($admin);
+$connection->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)->insert(['binding_id' => 'binding-pages', 'role_ref' => StarterStructureRoles::SITE_RECORD_REF,
+    'schema_id' => $schemaId, 'scope_ref' => 'site:main', 'status' => 'active', 'bound_by' => $admin]);
+assert($publication->siteOf($schemaId) === 'site:main');
+$container = new \Illuminate\Container\Container();
+$container->instance(StoragePublishOnSave::class, new StoragePublishOnSave($publication,
+    static fn (string $actor, string $operation): bool => $rights->publish, $execute, $review));
+$previous = \Illuminate\Container\Container::getInstance();
+\Illuminate\Container\Container::setInstance($container);
+$gateway = new StorageSectionGateway(
+    new class implements ActorOperationAuthorizer {
+        public function assertAllowed(string $actor, string $operation): void
+        {
+        }
+    },
+    new class ($scope) implements StorageSectionScope {
+        public function __construct(private readonly string $scope)
+        {
+        }
+
+        public function scopeForActor(string $actor): string
+        {
+            return $this->scope;
+        }
+
+        public function fileBelongsToScope(string $logicalRef, string $scopeRef): bool
+        {
+            return false;
+        }
+    },
+    $workbench,
+    new class implements PersistentLogicalFileInspector {
+        public function inspect(string $logicalRef): PersistentLogicalFileInspection
+        {
+            throw new RuntimeException('not_used');
+        }
+    },
+);
+$dispatch = static fn (string $title, string $slug, array $more = []): array => $gateway->dispatch($admin, null, 'record.create',
+    ['structure_id' => 'workbench.pages', 'values' => ['title' => $title, 'slug' => $slug]] + $more);
+$viaGateway = $dispatch('Услуги', 'services');
+assert($viaGateway['status'] === 'ok' && $viaGateway['redirect']['publication'] === StoragePublishOnSave::PUBLISHED);
+assert($head->publishedRevision($viaGateway['redirect']['record_id'], 'ru') === 1);
+// Without the right to publish: a draft.
+$rights->publish = false;
+$viaGateway = $dispatch('Цены', 'prices');
+assert($viaGateway['status'] === 'ok' && $viaGateway['redirect']['publication'] === StoragePublishOnSave::SENT);
+assert($head->of($viaGateway['redirect']['record_id'], 'ru') === null);
+assert($workbench->readRecord($scope, 'workbench.pages', $viaGateway['redirect']['record_id'], $admin)->values['title'] === 'Цены');
+$rights->publish = true;
+// «Проверять перед публикацией»: a draft.
+$review->on = true;
+$viaGateway = $dispatch('Отзывы', 'reviews');
+assert($viaGateway['redirect']['publication'] === StoragePublishOnSave::SENT && $head->of($viaGateway['redirect']['record_id'], 'ru') === null);
+$review->on = false;
+// A time that is not ahead is refused and nothing is created.
+$before = $connection->table('larena_storage_records')->count();
+$viaGateway = $dispatch('Вчера', 'yesterday', ['publish_at' => '2000-01-01 00:00:00']);
+assert($viaGateway['status'] === 'rejected' && $connection->table('larena_storage_records')->count() === $before);
+// A storage the site does not publish: the record is only created, and the receipt says nothing of a publication.
+$workbench->createStructure($scope, ['structure_id' => 'workbench.notes', 'label' => 'Notes', 'fields' => [
+    publishedSiteViewField('title', 10, 'string', 'public', ['max_length' => 200], true),
+]], $admin);
+$note = $gateway->dispatch($admin, null, 'record.create', ['structure_id' => 'workbench.notes', 'values' => ['title' => 'Заметка']]);
+assert($note['status'] === 'ok' && !array_key_exists('publication', $note['redirect']) && is_string($note['redirect']['record_id']));
+
+// What the section's form says after «Сохранить» (the record card says the same, both through publicationWords()), in the
+// package's own words: each outcome its own, and a refused publication of an existing record «saved, not published», with
+// why when the refusal has words (the form used to say the plain «Запись сохранена»).
+$words = static function (string $locale) {
+    $lines = require __DIR__.'/../../resources/lang/'.$locale.'/admin.php';
+
+    return new class ($lines) implements \Illuminate\Contracts\Translation\Translator {
+        /** @param array<string, mixed> $lines */
+        public function __construct(private readonly array $lines)
+        {
+        }
+
+        public function get($key, array $replace = [], $locale = null): mixed
+        {
+            $value = $this->lines;
+            foreach (explode('.', substr((string) $key, strlen('larena-storage::admin.'))) as $part) {
+                if (!is_array($value) || !array_key_exists($part, $value)) {
+                    return $key;
+                }
+                $value = $value[$part];
+            }
+
+            return $value;
+        }
+
+        public function choice($key, $number, array $replace = [], $locale = null): string { return (string) $key; }
+        public function getLocale(): string { return 'ru'; }
+        public function setLocale($locale): void {}
+    };
+};
+$ru = $words('ru');
+$en = $words('en');
+$update = static fn (string $recordId, string $title): array => $gateway->dispatch($admin, null, 'record.update', ['structure_id' => 'workbench.pages',
+    'record_id' => $recordId, 'expected_revision' => $workbench->readRecord($scope, 'workbench.pages', $recordId, $admin)->revision,
+    'values' => ['title' => $title, 'slug' => 'offers']]);
+$servicesId = $dispatch('Предложения', 'offers')['redirect']['record_id'];
+$saidPublished = $update($servicesId, 'Услуги: опубликовано');
+assert($saidPublished['status'] === 'ok' && $saidPublished['redirect']['publication'] === StoragePublishOnSave::PUBLISHED && !isset($saidPublished['redirect']['publication_reason']));
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidPublished['redirect']) === 'Сохранено и опубликовано.');
+// Refused with a reason of its own words: saved, the earlier revision stays out, and the form says both.
+$refuse->reason = 'site_record_address_taken';
+$saidHeld = $update($servicesId, 'Услуги: отказ');
+assert($saidHeld['status'] === 'ok' && $saidHeld['redirect']['publication'] === StoragePublishOnSave::HELD && $saidHeld['redirect']['publication_reason'] === 'site_record_address_taken');
+assert($head->publishedRevision($servicesId, 'ru') === 2 && $workbench->readRecord($scope, 'workbench.pages', $servicesId, $admin)->revision === 3);
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidHeld['redirect'])
+    === 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия. Этот адрес уже занят другой записью этого хранилища или страницей её раздела.');
+assert(str_starts_with((string) StorageSectionGateway::publicationWords($en, 'record.update', $saidHeld['redirect']), 'Saved, not published:'));
+// Refused without words of its own: «saved, not published» alone, never the plain notice.
+$refuse->reason = 'some_other_reason';
+$saidHeld = $update($servicesId, 'Услуги: отказ без слов');
+assert($saidHeld['redirect']['publication'] === StoragePublishOnSave::HELD && $saidHeld['redirect']['publication_reason'] === StoragePublishOnSave::REFUSED);
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidHeld['redirect'])
+    === 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия.');
+// A new record refused: created, a draft, with why.
+$refuse->reason = 'site_record_slug_taken';
+$saidHeld = $dispatch('Новая с отказом', 'offers-two');
+assert(StorageSectionGateway::publicationWords($ru, 'record.create', $saidHeld['redirect'])
+    === 'Запись создана, но не опубликована: она осталась черновиком. Этот адрес уже есть у другой записи этого хранилища.');
+$refuse->reason = null;
+// The other outcomes, each in its own words, for a save, a «Вернуть» and a new record, in both languages.
+foreach ([$ru, $en] as $said) {
+    $texts = [];
+    foreach ([['record.update', StoragePublishOnSave::PUBLISHED], ['record.update', StoragePublishOnSave::SCHEDULED], ['record.update', StoragePublishOnSave::SENT],
+        ['record.update', StoragePublishOnSave::SAVED], ['record.update', StoragePublishOnSave::HELD], ['record.create', StoragePublishOnSave::PUBLISHED],
+        ['record.create', StoragePublishOnSave::SCHEDULED], ['record.create', StoragePublishOnSave::SENT], ['record.create', StoragePublishOnSave::HELD]] as [$action, $outcome]) {
+        $text = StorageSectionGateway::publicationWords($said, $action, ['publication' => $outcome]);
+        assert(is_string($text) && $text !== '' && !str_contains($text, 'larena-storage::'));
+        $texts[] = $text;
+    }
+    assert(count(array_unique($texts)) === count($texts));
+    assert(StorageSectionGateway::publicationWords($said, 'record.revert', ['publication' => StoragePublishOnSave::HELD]) === $texts[4]);
+}
+// Nothing to say of a publication: a storage the site does not publish, another action, a new record's SAVED.
+assert(StorageSectionGateway::publicationWords($ru, 'record.update', []) === null);
+assert(StorageSectionGateway::publicationWords($ru, 'record.archive', ['publication' => StoragePublishOnSave::PUBLISHED]) === null);
+assert(StorageSectionGateway::publicationWords($ru, 'record.create', ['publication' => StoragePublishOnSave::SAVED]) === null);
+\Illuminate\Container\Container::setInstance($previous);
 
 echo "StoragePublishOnSaveTest passed.\n";

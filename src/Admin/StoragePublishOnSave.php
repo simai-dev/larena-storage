@@ -47,6 +47,12 @@ final readonly class StoragePublishOnSave
     public const SENT = 'sent';
 
     /**
+     * The outcomes a new record's notice has words for (`notice_record_create_*`); SAVED, a site without languages,
+     * reads as the plain «Запись создана».
+     */
+    public const CREATED = [self::PUBLISHED, self::SCHEDULED, self::SENT, self::HELD];
+
+    /**
      * @param Closure(string, string): bool $allowed whether the person may run a declared operation
      * @param Closure(string, string, array<string, mixed>): ?string $execute runs one, answering why it was refused
      */
@@ -150,26 +156,60 @@ final readonly class StoragePublishOnSave
      */
     public function save(string $actor, string $schemaId, string $recordId, string $site, Closure $write, array $written = [], ?string $later = null): array
     {
+        $done = $this->written($actor, $schemaId, $site, static fn (): array => [$recordId, $write()], $written, $later);
+        unset($done['record_id']);
+
+        return $done;
+    }
+
+    /**
+     * «Сохранить» of a new record (tester remark Z-027): created and, by the same rules as a save, put out in the
+     * site's main language (or scheduled for $later). Whoever may not publish, and everyone while the site checks
+     * changes first, creates a draft (SENT); a refused publication keeps the record a draft (HELD, with the reason).
+     *
+     * @param Closure(): array{0: string, 1: int} $write creates the record; answers its id and revision
+     * @param list<string> $written the languages the write wrote
+     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string}
+     *
+     * @throws StorageRejected
+     */
+    public function create(string $actor, string $schemaId, string $site, Closure $write, array $written = [], ?string $later = null): array
+    {
+        return $this->written($actor, $schemaId, $site, $write, $written, $later);
+    }
+
+    /**
+     * @param Closure(): array{0: string, 1: int} $write answers the record's id and its new revision
+     * @param list<string> $written
+     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string}
+     *
+     * @throws StorageRejected
+     */
+    private function written(string $actor, string $schemaId, string $site, Closure $write, array $written, ?string $later): array
+    {
         if ($later !== null && !$this->schedules($actor)) {
             throw new StorageRejected('storage_publication_schedule_denied');
         }
         if ($later === null && !$this->publishesNow($actor, $site)) {
-            return ['revision' => $write(), 'outcome' => self::SENT, 'locales' => []];
+            [$recordId, $revision] = $write();
+
+            return ['record_id' => $recordId, 'revision' => $revision, 'outcome' => self::SENT, 'locales' => []];
         }
-        $revision = $write();
+        [$recordId, $revision] = $write();
         $locales = $this->locales($schemaId, $recordId, $site, $written);
         $out = [];
         foreach ($locales as $locale) {
             $why = $this->putOut($actor, $schemaId, $recordId, $site, $locale, $revision, $later);
             if ($why !== null) {
-                return ['revision' => $revision, 'outcome' => self::HELD, 'locales' => $out,
+                return ['record_id' => $recordId, 'revision' => $revision, 'outcome' => self::HELD, 'locales' => $out,
                     'reason' => str_starts_with($why, 'site_') || str_starts_with($why, 'storage_publication_') ? $why : self::REFUSED];
             }
             $out[] = $locale;
         }
 
         // A record taken back from the site in every language is only saved: it stays back.
-        return ['revision' => $revision, 'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales];
+        return ['record_id' => $recordId, 'revision' => $revision,
+            'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales];
     }
 
     /**
