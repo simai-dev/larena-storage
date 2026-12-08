@@ -471,6 +471,8 @@
     "src/SitePage/SpaceRecordArea.php",
     "tests/Integration/SpaceRecordAreaTest.php",
     "tests/Integration/ArchivedSpaceStaysClosedTest.php",
+    "tests/Integration/ClosedSpaceMenuTest.php",
+    "tests/Integration/SpaceNodeRecordsStayClosedTest.php",
     "tests/Integration/SpaceAuthorPagesTest.php",
     "tests/Integration/AdminRecordTreeLevelsTest.php",
     "src/Contracts/AdminRecordTreeLevels.php",

@@ -16,6 +16,12 @@ use Throwable;
  *
  * Kept under the addresses' generation, which every publication of a page moves, so a menu on every page reads nothing
  * but the cache. Without a cache it is read once per request.
+ *
+ * The pages are the site's, for no reader in particular: one list is kept for every visitor, so it names the pages of a
+ * closed space and of an archived one too, with their titles. Whoever shows them to a reader passes each through
+ * PublishedReadVisibility, the check the page itself makes (security check 2026-12-08: Root's menu of the site's
+ * structure did not; tests/Integration/ClosedSpaceMenuTest.php). Nothing about a reader may be kept here: a space is
+ * closed, opened and archived with no publication, so the generation does not move with it.
  */
 final class SitePageMenu
 {

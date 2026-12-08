@@ -24,6 +24,10 @@ use Larena\Storage\Contracts\PublishedReadVisibility;
  *
  * An archived space stays on that way (security remark 2026-12-08): its pages, and the pages of the spaces inside it,
  * are read by nobody until it is restored.
+ *
+ * The records a dynamic node gives out (site_record@v1) lie where their node lies (security remark 2026-12-08): the
+ * filter of such a storage asks the spaces of the page that gives it out (SitePageSpaces::readPathOfRecords()), so a
+ * record's own page, the lists, the menu of the storage's tree, the site map and REST close with the node's page.
  */
 final readonly class SpacePublishedReadVisibility implements PublishedReadVisibility
 {
@@ -43,17 +47,28 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
             return $inner;
         }
         $schemaId = $roleRefOrSchemaId === SitePagePath::ROLE ? $this->tree->schemaOf($scopeRef) : $roleRefOrSchemaId;
-        if ($schemaId === null || $this->tree->sitesOf($schemaId) === []) {
+        if ($schemaId === null) {
             return $inner;
         }
         // A new memory of the space roots for every filter: this object lives as long as the process (a queue worker,
         // Octane), and a page that becomes a space root later must be closed at once, not on the next start.
         $spaces = new SitePageSpaces($this->tree, $this->scopes);
+        if ($this->tree->sitesOf($schemaId) !== []) {
+            $spaceOf = static fn (string $recordId): array => $spaces->readPathOf($schemaId, $recordId);
+        } else {
+            // Not a site's pages: the records a dynamic node gives out lie where the node lies, every one of them, so
+            // the node's spaces are found once for the filter. Any other storage is answered by the wrapped visibility.
+            $path = $spaces->readPathOfRecords($schemaId, $scopeRef);
+            if ($path === []) {
+                return $inner;
+            }
+            $spaceOf = static fn (string $recordId): array => $path;
+        }
         $scopes = $this->scopes;
 
         return self::narrow(
             $inner,
-            static fn (string $recordId): array => $spaces->readPathOf($schemaId, $recordId),
+            $spaceOf,
             static function (string $space) use ($scopes): ?ScopeRecord {
                 $ref = ScopeRef::tryParse($space);
 
