@@ -7,6 +7,9 @@ namespace Larena\Storage\SitePage;
 use Larena\Core\Contracts\ScopeRegistry;
 use Larena\Core\Enums\ScopeStatus;
 use Larena\Core\Scope\ScopeRef;
+use Larena\Storage\Runtime\DatabasePublicationLifecycle;
+use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
+use Larena\Storage\Runtime\StarterStructureRoles;
 
 /**
  * Which space a site page is in (stage «Э1», owner 2026-12-01; larena-specs storage TZ, storage.structure_roles): a
@@ -17,12 +20,22 @@ use Larena\Core\Scope\ScopeRef;
  * pages are worked on as the site's own again), but it stays a boundary of the published read: readPathOf() names it,
  * so nobody reads its pages on the site until the space is restored (security remark 2026-12-08: archiving hides).
  *
+ * A record a dynamic node gives out (site_record@v1, SiteRecordAddresses) lies where its node lies: readPathOfRecords()
+ * names the spaces of the pages that give a storage out, so the records of a node in a closed or an archived space are
+ * read as the node's own page is (security remark 2026-12-08: the node answered 302/403/404 while its records were open).
+ *
  * Nothing is written here and no field is added to the pages: whether a page is a space root is whether its scope
  * exists. A core without the space kind has no spaces, and every page is in the site.
  */
 final class SitePageSpaces
 {
     public const KIND = 'space';
+
+    private const STRUCTURES = 'larena_storage_workbench_structures';
+
+    private const RECORDS = 'larena_storage_records';
+
+    private const VERSIONS = 'larena_storage_record_versions';
 
     /** @var array<string, bool> record id => whether it is a live space root, for this object's life */
     private array $roots = [];
@@ -89,6 +102,89 @@ final class SitePageSpaces
         }
 
         return $path;
+    }
+
+    /**
+     * Every space that decides who reads the records of a storage a dynamic node gives out, whatever the record: the
+     * read paths (readPathOf()) of the pages that give the storage out, together. Empty for a storage no page gives out
+     * and for one whose pages lie in the site itself, so such a storage is read as before.
+     *
+     * A page gives a storage out when the revision it has out on the site names it (`records_storage`), in any language,
+     * and also when its current revision does, unless the page is archived: a node taken off the site, or not yet put
+     * out, still says where its records belong, so they do not show in a list or a search while their node is closed.
+     * One storage is given out by one page (SitePageRecordValidator); should two give it out for a while (one by the
+     * revision it has out, another by its current one), every space of both is asked: a record is not handed out by an
+     * open address while a closed node holds it too. The filter knows a record, not the address it is asked at.
+     *
+     * Asked once for a filter, not for a record: two reads for the storage, two for its pages, and the way up of each.
+     *
+     * @return list<string>
+     */
+    public function readPathOfRecords(string $recordsRoleRefOrSchemaId, string $scopeRef): array
+    {
+        $database = $this->tree->connection();
+        $role = $recordsRoleRefOrSchemaId === StarterStructureRoles::SITE_RECORD_REF;
+        // Asked by the role, the read takes one of the site's storages of records: every one of them is counted.
+        $bound = $database->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)
+            ->where('role_ref', StarterStructureRoles::SITE_RECORD_REF)->where('status', 'active')
+            ->where($role ? 'scope_ref' : 'schema_id', $role ? $scopeRef : $recordsRoleRefOrSchemaId)
+            ->orderBy('scope_ref')->get(['schema_id', 'scope_ref']);
+        $sites = array_values(array_unique(array_map('strval', $bound->pluck('scope_ref')->all())));
+        if ($sites === []) {
+            return [];
+        }
+        // An archived storage is counted as well: what it has out is still read.
+        $storages = array_values(array_unique(array_map('strval', $database->table(self::STRUCTURES)
+            ->whereIn('storage_schema_id', array_values(array_unique(array_map('strval', $bound->pluck('schema_id')->all()))))
+            ->pluck('structure_id')->all())));
+        if ($storages === []) {
+            return [];
+        }
+        $path = [];
+        foreach (in_array($scopeRef, $sites, true) ? [$scopeRef] : $sites as $site) {
+            $pagesSchema = $this->tree->schemaOf($site);
+            foreach ($pagesSchema === null ? [] : $this->givingOut($pagesSchema, $site, $storages) as $node) {
+                foreach ($this->readPathOf($pagesSchema, $node) as $space) {
+                    $path[$space] = true;
+                }
+            }
+        }
+
+        return array_keys($path);
+    }
+
+    /**
+     * The pages of a site that give out one of the storages: by the revision out on the site in any language, or by the
+     * current revision of a page that is not archived.
+     *
+     * @param list<string> $storages storage ids
+     * @return list<string>
+     */
+    private function givingOut(string $pagesSchema, string $site, array $storages): array
+    {
+        $database = $this->tree->connection();
+        $field = 'v.values_json->' . SiteRecordAddresses::SECTION_FIELD;
+        $nodes = [];
+        foreach ($database->table(DatabasePublicationLifecycle::STATES_TABLE . ' as s')
+            ->join(self::VERSIONS . ' as v', static function ($join): void {
+                $join->on('v.schema_id', '=', 's.schema_id')->on('v.record_id', '=', 's.record_id')->on('v.revision', '=', 's.published_revision');
+            })
+            ->where('s.schema_id', $pagesSchema)->where('s.scope_ref', $site)->whereIn($field, $storages)
+            ->distinct()->pluck('s.record_id')->all() as $recordId) {
+            $nodes[(string) $recordId] = true;
+        }
+        foreach ($database->table(self::RECORDS . ' as r')
+            ->join(self::VERSIONS . ' as v', static function ($join): void {
+                $join->on('v.schema_id', '=', 'r.schema_id')->on('v.record_id', '=', 'r.record_id')->on('v.revision', '=', 'r.current_revision');
+            })
+            ->where('r.schema_id', $pagesSchema)->whereIn($field, $storages)->get(['r.record_id', 'v.values_json']) as $row) {
+            $values = json_decode((string) $row->values_json, true);
+            if (!is_array($values) || ($values['larena_record_state'] ?? null) !== 'archived') {
+                $nodes[(string) $row->record_id] = true;
+            }
+        }
+
+        return array_map('strval', array_keys($nodes));
     }
 
     /**
