@@ -6,6 +6,7 @@ namespace Larena\Storage\SiteRedirect;
 
 use Closure;
 use Illuminate\Http\Request;
+use Larena\Access\Runtime\SpaceReadDecision;
 use Larena\Core\Site\CurrentSite;
 use Larena\Core\Site\SiteLanguageFolders;
 use Larena\Core\Site\SiteMap;
@@ -30,6 +31,13 @@ use Symfony\Component\HttpFoundation\Response;
  * language's folder wherever that language is served: on its own domain the rule `/en/old` answers `/old`, its target
  * `/en/new` is `/new`, and a target outside the language goes to the site's main domain. So the rules of two languages on
  * two domains never answer each other's addresses (step 4.7).
+ *
+ * A rule that leads to a page of the site answers only the reader the page is shown to (SiteRedirectTargets, security
+ * remark 2026-12-08: the rule a rename leaves told everyone the new address of a page of a closed or an archived
+ * space). For anyone else there is no rule: the request passes on and gets what the old address gets without one, so
+ * nothing tells a hidden rule from none. The reader is the one the application names for the request ($reader), else
+ * the anonymous visitor: where the middleware runs before the reader is known (ahead of the session), a rule to a
+ * closed page answers nobody. A request no rule answers asks nothing more than before.
  */
 final readonly class SiteRedirectMiddleware
 {
@@ -40,6 +48,8 @@ final readonly class SiteRedirectMiddleware
      * @param Closure(): string $defaultSite the default site's scope ref
      * @param list<string> $skipped
      * @param (Closure(string, string): bool)|null $kept whether a site keeps a first segment out of its site-root rule
+     * @param (Closure(): SiteRedirectTargets)|null $targets asked only when a rule answers; without it every rule answers everyone
+     * @param (Closure(Request): string)|null $reader who reads the request, as the site page reads; else the anonymous visitor
      */
     public function __construct(
         private SiteRedirectCache $maps,
@@ -49,6 +59,8 @@ final readonly class SiteRedirectMiddleware
         private ?Closure $kept = null,
         private ?SiteLanguageFolders $folders = null,
         private ?SiteMapStore $domains = null,
+        private ?Closure $targets = null,
+        private ?Closure $reader = null,
     ) {
     }
 
@@ -92,6 +104,11 @@ final readonly class SiteRedirectMiddleware
             return null;
         }
         $target = $hit['target'];
+        // A target inside the site is a page's address or nobody's; a page is led to only for whom it is shown.
+        if ($this->targets !== null && !SiteRedirectPath::isAbsolute($target)
+            && !($this->targets)()->shows($site, $target, $this->reader === null ? SpaceReadDecision::ANONYMOUS : ($this->reader)($request))) {
+            return null;
+        }
         $location = SiteRedirectPath::isAbsolute($target) ? $target : $this->location($request, $current, $site, $folder, $language, $target);
         $query = $request->getQueryString();
         if ($query !== null && $query !== '') {
