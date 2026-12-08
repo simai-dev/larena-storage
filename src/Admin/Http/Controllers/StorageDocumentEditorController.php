@@ -73,7 +73,8 @@ final readonly class StorageDocumentEditorController
         if (!$rights['save']) {
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
-        $editor = $this->editorNode($bound, $rights, $base, $recordPath);
+        // «История» opens the record's page: offered only to a reader that page shows the history to.
+        $editor = $this->editorNode($bound, $rights, $base, $this->editor->historyShown($actor, $bound['binding']) ? $recordPath : null);
         if ($editor === null) {
             // The pinned Framework has no page editor yet: the page says so instead of a blank editor.
             $parts[] = AdminSfElement::alert($this->word('waiting_text'), 'info', $this->word('waiting_title'));
@@ -183,7 +184,8 @@ final readonly class StorageDocumentEditorController
      * The editor's page settings (sf-editor `page-settings`, Editor set 1.7.0), which alone draw its page buttons:
      * `publish` where the port announces publish and the reader may publish — $rights is the port's own answer
      * (DocumentPortRights, the one document.publish is checked against), not a second reckoning; `history` where the
-     * port announces history and the admin has a place that shows it. No count: the versions are not counted by any
+     * port announces history and the admin has a place that shows it to this reader (the record's page, which reads
+     * the history under storage.workbench.record.history: StorageDocumentEditor::historyShown()). No count: the versions are not counted by any
      * read the page already makes. The page's name, address, template and theme are not given: the editor would
      * draw them as fields to change, and this page saves none of them.
      *

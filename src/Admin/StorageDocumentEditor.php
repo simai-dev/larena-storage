@@ -132,6 +132,22 @@ final readonly class StorageDocumentEditor
     }
 
     /**
+     * Whether the record's page shows this reader the record's history: the read that page itself makes (the
+     * workbench's recordHistory, `storage.workbench.record.history` in the record's scope), asked for one version. A
+     * reader it refuses is refused the record's page too, so the editor offers them no «История».
+     */
+    public function historyShown(string $actor, DocumentPortBinding $binding): bool
+    {
+        try {
+            $this->workbench->recordHistory($binding->scopeRef, $binding->structureId, $binding->recordId, $actor, 1);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * A picture or file the reader adds to the page: kept by the safe file service as a public file of the record's
      * site, answered as `media:<id>` and its address. The reader must be able to save the page and to attach files;
      * a kind the service refuses is `invalid` with the service's diagnostic.

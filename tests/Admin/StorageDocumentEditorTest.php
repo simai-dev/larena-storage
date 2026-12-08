@@ -489,4 +489,8 @@ documentEditorExpect($node instanceof AdminSfElement && $readOnly instanceof Adm
     && json_decode($node->host['data-larena-document-rights'], true)['save'] === true
     && json_decode($readOnly->host['data-larena-document-rights'], true)['save'] === false, 'the editor is told when the reader may not save');
 
+// «История» opens the record's page, which reads the history under storage.workbench.record.history: a reader that read
+// refuses is offered no «История» (the page gives the editor no record's page for them).
+documentEditorExpect($editorService->historyShown($editor, $bound['binding']) && $editorService->historyShown($reader, $bound['binding'])
+    && !$editorService->historyShown($stranger, $bound['binding']), 'the history is offered to whom the record\'s page shows it');
 echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, the editor's page buttons.\n";
