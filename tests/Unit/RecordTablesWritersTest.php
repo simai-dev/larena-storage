@@ -13,6 +13,11 @@ use Larena\Storage\SitePage\SitePageSpaces;
 //
 // The list is closed: a file that starts to write these tables, or one more write in a listed file, stops this test.
 // Then either the write goes through one of the writers, or it asks the rule, or it is a decision recorded here.
+//
+// What this scan does not see: it finds writers by the text of the code — `->table(<a name it knows>)` and a write verb
+// in one statement. A write through a table name built at run time (a variable, a concatenation, a name another class
+// returns), raw SQL (`DB::statement`, `DB::insert`, `unprepared`) or a statement put together from pieces in another
+// place passes it unnoticed. It is a ratchet against the ordinary new writer, not a proof that no other write exists.
 $root = dirname(__DIR__, 2);
 $tables = [
     'larena_storage_records',

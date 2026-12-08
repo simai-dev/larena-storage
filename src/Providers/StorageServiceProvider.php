@@ -41,6 +41,7 @@ use Larena\Storage\SiteRedirect\PublicationObserverChain;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
 use Larena\Storage\SiteRedirect\SiteRedirectInvalidation;
 use Larena\Storage\SiteRedirect\SiteRedirectMiddleware;
+use Larena\Storage\SiteRedirect\SiteRedirectTargets;
 use Larena\Storage\SiteRedirect\SiteRedirectRules;
 use Larena\Storage\SiteRedirect\SiteRedirects;
 use Larena\Storage\SiteRedirect\SiteRedirectsStorage;
@@ -86,6 +87,7 @@ use Larena\Storage\Contracts\LocaleFallbackResolver;
 use Larena\Storage\Contracts\PublicationObserver;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Http\Request;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\ServiceProvider;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
@@ -1024,6 +1026,14 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (string $site, string $segment): bool => $app->make(SitePageRules::class)->keepsSegment($site, $segment),
             $app->bound(SiteLanguageFolders::class) ? $app->make(SiteLanguageFolders::class) : null,
             $app->bound(SiteMapStore::class) ? $app->make(SiteMapStore::class) : null,
+            // Asked only when a rule answers: a rule to a page of the site leads only the reader the page is shown to.
+            static fn (): SiteRedirectTargets => new SiteRedirectTargets($app->make(SitePageAddressCache::class), $app->make(PublishedReadVisibility::class), $app->make(SiteLanguages::class)),
+            // The reader the site's sign-in put on the request, where it has run before this middleware; else the visitor.
+            static function (Request $request) use ($app): string {
+                $actor = $request->attributes->get((string) $app->make('config')->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'));
+
+                return is_string($actor) && $actor !== '' ? $actor : SpaceReadDecision::ANONYMOUS;
+            },
         ));
     }
 
