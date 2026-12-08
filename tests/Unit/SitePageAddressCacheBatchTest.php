@@ -19,6 +19,12 @@ $store = new class extends ArrayStore {
 
     private bool $inside = false;
 
+    /** Counts from zero again (a call, so the analyser does not take the counter for a constant). */
+    public function countAgain(): void
+    {
+        $this->reads = 0;
+    }
+
     public function get($key): mixed
     {
         $this->reads += $this->inside ? 0 : 1;
@@ -64,11 +70,11 @@ $make = static fn (): SitePageAddressCache => new SitePageAddressCache(
 
 $records = [...array_keys($addresses), 'record-none'];
 $batch = $make();
-$store->reads = 0;
+$store->countAgain();
 $found = $batch->addressesOf('site:main', 'en', $records);
 assert($store->reads === 2, 'the generation and one read of the parts, not one a page: ' . $store->reads);
 assert($found === $addresses, 'every reachable page, the unknown one left out');
-$store->reads = 0;
+$store->countAgain();
 assert($batch->addressesOf('site:main', 'en', ['record-5', 'record-80']) === ['record-5' => '/docs/page-5', 'record-80' => '/docs/page-80']);
 assert($batch->addressOf('site:main', 'en', 'record-7') === '/docs/page-7');
 assert($store->reads === 0, 'parts read once are not read again');
@@ -80,7 +86,7 @@ foreach ($records as $record) {
 }
 
 // Addresses to pages, at once.
-$store->reads = 0;
+$store->countAgain();
 $pages = $make()->resolveMany('site:main', 'en', ['/docs/page-1', '/docs/page-2', '/docs/page-60', '/nowhere']);
 assert($pages === ['/docs/page-1' => 'record-1', '/docs/page-2' => 'record-2', '/docs/page-60' => 'record-60']);
 assert($store->reads === 2, 'one read of the parts: ' . $store->reads);

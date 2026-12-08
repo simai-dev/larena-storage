@@ -135,9 +135,6 @@ use Larena\Storage\Registry\StorageOperationProvider;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
-use Larena\Storage\Contracts\StoragePackageRecords;
-use Larena\Storage\PackageRecords\PackageRecordAuthorizer;
-use Larena\Storage\PackageRecords\PackageRecordStore;
 use Larena\Storage\Admin\StorageSectionBindings;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
@@ -640,24 +637,6 @@ final class StorageServiceProvider extends ServiceProvider
             self::versionedStorage($app, new PackageSchemaAuthorizer()),
             $app->make(PropertyTypeRegistry::class),
         ));
-        // A package keeps the records of its own schemas with no person, through a versioned storage and a search of
-        // its own that let only a package actor work with records (no schema, no purge); no route or operation offers it.
-        $this->app->singleton(StoragePackageRecords::class, static function (Application $app): StoragePackageRecords {
-            $authorizer = new PackageRecordAuthorizer();
-            $storage = self::versionedStorage($app, $authorizer);
-
-            return new PackageRecordStore($storage, new DatabaseStorageRecordSearch(
-                $app->make(DatabaseManager::class)->connection(),
-                $app->make(PropertyTypeRegistry::class),
-                $authorizer,
-                $storage,
-                $app->make(StorageViewSync::class),
-                $app->bound(StorageViewCounter::class) ? $app->make(StorageViewCounter::class) : null,
-                self::viewBuilds($app),
-                DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
-                $app->make(StorageMetrics::class),
-            ));
-        });
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(
             $app->make(DatabaseManager::class)->connection(),
