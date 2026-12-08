@@ -11,6 +11,7 @@ use Larena\Filesystem\Contracts\PersistentLogicalFileInspector;
 use Larena\Property\Contracts\PropertyFieldDefinition;
 use Larena\Property\Contracts\PropertyReferenceLabelResolver;
 use Larena\Property\Contracts\PropertyRenderContext;
+use Larena\Storage\Contracts\StorageWorkbenchStructure;
 
 /** Resolve Storage workbench labels only through the current actor and scope. */
 final readonly class StorageReferenceLabelResolver implements PropertyReferenceLabelResolver
@@ -42,15 +43,67 @@ final readonly class StorageReferenceLabelResolver implements PropertyReferenceL
         };
     }
 
-    private function fileLabel(string $reference, PropertyRenderContext $context): ?string
+    /**
+     * The labels of one answer (a page of a list, the lanes of a board), for the actor and the scope of $context: the
+     * same labels {@see self::resolveLabel()} gives, each check asked once for the answer instead of once for every
+     * cell ({@see StorageReferenceLabelPage}). The records the answer's rows point at are read here, together.
+     *
+     * @param list<array<string, mixed>> $fields the fields the answer shows (key, type, constraints)
+     * @param iterable<array<array-key, mixed>> $rows the values of the answer's records, by field key
+     * @param StorageWorkbenchStructure|null $listed the structure the caller read through the workbench as this actor
+     *                                               in this scope, when its own records may be pointed at
+     */
+    public function page(array $fields, iterable $rows, PropertyRenderContext $context, ?StorageWorkbenchStructure $listed = null): PropertyReferenceLabelResolver
     {
-        $this->authorizer->assertAllowed($context->actorRef, 'filesystem.file.read');
-        if (!$this->scopes->fileBelongsToScope($reference, $context->scopeRef)) {
+        if ($context->actorRef === null || $context->scopeRef === null) {
+            return $this;
+        }
+        $page = new StorageReferenceLabelPage($this, $context->actorRef, $context->scopeRef, $listed);
+        $page->read($fields, $rows);
+
+        return $page;
+    }
+
+    /** @internal for {@see StorageReferenceLabelPage}: whether the actor works in the scope; throws when not. */
+    public function assertScope(string $actorRef, string $scopeRef): void
+    {
+        $this->scopes->assertActorScope($actorRef, $scopeRef);
+    }
+
+    /** @internal for {@see StorageReferenceLabelPage}: a person's label; Access asks the actor's right with it. */
+    public function personLabel(string $reference, string $actorRef): ?string
+    {
+        return $this->administrators->label($reference, $actorRef);
+    }
+
+    /** @internal for {@see StorageReferenceLabelPage}: the actor's right to read files; throws when not held. */
+    public function assertFilesReadable(string $actorRef): void
+    {
+        $this->authorizer->assertAllowed($actorRef, 'filesystem.file.read');
+    }
+
+    /** @internal for {@see StorageReferenceLabelPage}: a file's label once the actor's right is known. */
+    public function fileLabelIn(string $reference, string $scopeRef): ?string
+    {
+        if (!$this->scopes->fileBelongsToScope($reference, $scopeRef)) {
             return null;
         }
         $inspection = $this->files->inspect($reference);
         $label = $inspection->safeMetadata['display_name'] ?? null;
 
         return $inspection->isContentAttachable() && is_string($label) ? $label : null;
+    }
+
+    /** @internal for {@see StorageReferenceLabelPage}: the labels of records. */
+    public function recordReferences(): StorageRecordReferences
+    {
+        return $this->records;
+    }
+
+    private function fileLabel(string $reference, PropertyRenderContext $context): ?string
+    {
+        $this->assertFilesReadable((string) $context->actorRef);
+
+        return $this->fileLabelIn($reference, (string) $context->scopeRef);
     }
 }

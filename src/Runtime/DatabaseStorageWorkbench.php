@@ -89,7 +89,7 @@ use Larena\Storage\View\StorageViewSync;
 use stdClass;
 use Throwable;
 
-final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar
+final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar, \Larena\Storage\Contracts\StorageWorkbenchRecordBatch
 {
     private const STRUCTURE_RESOURCE = 'storage.workbench.structure';
     private const RECORD_RESOURCE = 'storage.workbench.record';
@@ -2987,6 +2987,43 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $structure = $this->readStructureInternal($scopeRef, $structureId);
 
         return $this->readRecordInternal($structure, $scopeRef, $recordId, $actor);
+    }
+
+    /**
+     * Several records read together ({@see \Larena\Storage\Contracts\StorageWorkbenchRecordBatch}): the checks of
+     * {@see self::readRecord()} asked once, then every record from its current version in one query.
+     */
+    public function readRecords(string $scopeRef, string $structureId, array $recordIds, string $actor): array
+    {
+        $this->assertStructureId($structureId);
+        $recordIds = array_values(array_unique($recordIds));
+        if (count($recordIds) > self::MAX_RECORDS) {
+            throw new StorageRejected('storage_workbench_record_batch_limit_exceeded');
+        }
+        foreach ($recordIds as $recordId) {
+            $this->assertRecordId($recordId);
+        }
+        $this->assertScope($actor, 'storage.workbench.record.read', $scopeRef, self::RECORD_RESOURCE);
+        $structure = $this->readStructureInternal($scopeRef, $structureId);
+        // A record outside the area of a person limited to spaces is not there for them.
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
+        if ($open !== null) {
+            $recordIds = array_values(array_intersect($recordIds, $open));
+        }
+        $records = [];
+        foreach ($this->storage->readAdminCurrentVersions($structure->schema->schemaId, $recordIds, $actor) as $recordId => $version) {
+            if ($this->recordScope($structure, $version->values) !== $scopeRef) {
+                continue;
+            }
+            try {
+                $records[$recordId] = $this->workbenchRecord($structure, $version);
+            } catch (StorageRejected) {
+                // A corrupt record is refused by its own read; here it is only left out.
+                continue;
+            }
+        }
+
+        return $records;
     }
 
     public function listRecords(StorageWorkbenchRecordQuery $query, string $actor): StorageWorkbenchRecordPage

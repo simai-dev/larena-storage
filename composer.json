@@ -299,7 +299,8 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageViewConfigPortTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSchemaScreensTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageChangeReasonTest.php",
-            "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSchemaRecordsSearchTest.php"
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSchemaRecordsSearchTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageListPortQueryCountTest.php"
         ],
         "test:content-compatibility": "@php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageContentVisibilityCompatibilityTest.php",
         "test:mysql-publication": "LARENA_STORAGE_PUBLICATION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PublicationMySqlRestartTest.php",

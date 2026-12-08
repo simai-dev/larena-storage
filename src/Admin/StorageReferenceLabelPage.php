@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Larena\Storage\Admin;
+
+use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Property\Contracts\PropertyFieldDefinition;
+use Larena\Property\Contracts\PropertyReferenceLabelResolver;
+use Larena\Property\Contracts\PropertyRenderContext;
+use Larena\Storage\Contracts\StorageWorkbenchStructure;
+use Throwable;
+
+/**
+ * The reference labels of one answer of a list, for one actor in one scope ({@see StorageReferenceLabelResolver::page()}).
+ *
+ * A list shows many cells that ask the same thing: every reference cell used to ask whether the actor works in the
+ * scope, and every author and file cell whether the actor may read people and files. The answer to each is the same
+ * for every cell of one answer, so it is asked once here and kept for this answer only (the object is made for one
+ * answer and dropped with it; nothing is kept between answers or requests). What a cell shows is what
+ * {@see StorageReferenceLabelResolver::resolveLabel()} shows: a refusal is raised to every cell it would have been
+ * raised to, and a label that is not there stays absent.
+ *
+ * - the scope: Access's `assertActorScope()`, once;
+ * - a person: read once for each different person (the right is asked by Access with each read);
+ * - a file: the right to read files once, then each different file once;
+ * - a record: the records the rows point at are read together by target structure ({@see StorageRecordReferences::labels()}):
+ *   the target's scope and rights once for each target structure, its records in one query.
+ */
+final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
+{
+    private bool $scopeAsked = false;
+    private ?Throwable $scopeRefused = null;
+    private bool $filesAsked = false;
+    private ?Throwable $filesRefused = null;
+    private ?Throwable $peopleRefused = null;
+    /** @var array<string, string|Throwable|null> */
+    private array $people = [];
+    /** @var array<string, string|Throwable|null> */
+    private array $fileLabels = [];
+
+    public function __construct(
+        private readonly StorageReferenceLabelResolver $single,
+        private readonly string $actorRef,
+        private readonly string $scopeRef,
+        // The structure the list itself read as this actor in this scope: its records' labels need no second read of it.
+        private readonly ?StorageWorkbenchStructure $listed = null,
+    ) {}
+
+    /**
+     * Reads the labels of the records the rows point at, together. Nothing is read for rows without references, and
+     * nothing when the actor does not work in the scope.
+     *
+     * @param list<array<string, mixed>> $fields
+     * @param iterable<array<array-key, mixed>> $rows
+     */
+    public function read(array $fields, iterable $rows): void
+    {
+        $targets = [];
+        foreach ($fields as $field) {
+            $target = is_array($field['constraints'] ?? null) ? ($field['constraints']['target_structure_id'] ?? null) : null;
+            if (($field['type'] ?? null) === 'record' && is_string($field['key'] ?? null) && is_string($target)) {
+                $targets[$field['key']] = $target;
+            }
+        }
+        if ($targets === []) {
+            return;
+        }
+        $wanted = [];
+        foreach ($rows as $values) {
+            foreach ($targets as $key => $target) {
+                $reference = $values[$key] ?? null;
+                if (is_string($reference) && $reference !== '') {
+                    $wanted[$target][$reference] = true;
+                }
+            }
+        }
+        if ($wanted === [] || !$this->worksInScope()) {
+            return;
+        }
+        $records = $this->single->recordReferences();
+        if ($this->listed !== null) {
+            $records->known($this->actorRef, $this->scopeRef, $this->listed);
+        }
+        foreach ($wanted as $target => $references) {
+            $records->labels($this->actorRef, $this->scopeRef, (string) $target, array_map('strval', array_keys($references)));
+        }
+    }
+
+    public function resolveLabel(PropertyFieldDefinition $field, int $version, string $reference, PropertyRenderContext $context): ?string
+    {
+        if ($context->actorRef !== $this->actorRef || $context->scopeRef !== $this->scopeRef) {
+            // Not this answer's actor and scope: asked as a single cell.
+            return $this->single->resolveLabel($field, $version, $reference, $context);
+        }
+        if (!$this->worksInScope()) {
+            throw $this->scopeRefused ?? new \RuntimeException('storage_page_scope_denied');
+        }
+
+        return match ($field->typeKey) {
+            'user' => $this->person($reference),
+            'file' => $this->file($reference),
+            'record' => is_string($field->constraints['target_structure_id'] ?? null)
+                ? $this->single->recordReferences()->label($this->actorRef, $this->scopeRef, $field->constraints['target_structure_id'], $reference)
+                : null,
+            // relation@1 is a legacy Content reference: its raw identifier never becomes a label.
+            default => null,
+        };
+    }
+
+    private function worksInScope(): bool
+    {
+        if (!$this->scopeAsked) {
+            $this->scopeAsked = true;
+            try {
+                $this->single->assertScope($this->actorRef, $this->scopeRef);
+            } catch (Throwable $refused) {
+                $this->scopeRefused = $refused;
+            }
+        }
+
+        return $this->scopeRefused === null;
+    }
+
+    private function person(string $reference): ?string
+    {
+        if ($this->peopleRefused !== null) {
+            throw $this->peopleRefused;
+        }
+        if (!array_key_exists($reference, $this->people)) {
+            try {
+                $this->people[$reference] = $this->single->personLabel($reference, $this->actorRef);
+            } catch (AccessMutationRejected $refused) {
+                // The actor may not read people: the same for every person of this answer.
+                throw $this->peopleRefused = $refused;
+            } catch (Throwable $failed) {
+                $this->people[$reference] = $failed;
+            }
+        }
+        $label = $this->people[$reference];
+        if ($label instanceof Throwable) {
+            throw $label;
+        }
+
+        return $label;
+    }
+
+    private function file(string $reference): ?string
+    {
+        if (!$this->filesAsked) {
+            $this->filesAsked = true;
+            try {
+                $this->single->assertFilesReadable($this->actorRef);
+            } catch (Throwable $refused) {
+                $this->filesRefused = $refused;
+            }
+        }
+        if ($this->filesRefused !== null) {
+            throw $this->filesRefused;
+        }
+        if (!array_key_exists($reference, $this->fileLabels)) {
+            try {
+                $label = $this->single->fileLabelIn($reference, $this->scopeRef);
+                $this->fileLabels[$reference] = $label;
+            } catch (Throwable $failed) {
+                $this->fileLabels[$reference] = $failed;
+            }
+        }
+        $label = $this->fileLabels[$reference];
+        if ($label instanceof Throwable) {
+            throw $label;
+        }
+
+        return $label;
+    }
+}
