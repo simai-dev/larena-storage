@@ -75,6 +75,17 @@ try {
     $refused(static fn () => $schemas->register('larena/other', $definition), 'storage_package_schema_owner_mismatch', 'another package\'s schema');
     $refused(static fn () => $schemas->register('Not A Package', ['owner_package' => 'Not A Package'] + $definition), 'storage_package_schema_package_invalid', 'a bad package name');
 
+    // Storage's own name owns the storages people make: no schema is registered under it, nothing is written.
+    $before = [$connection->table('larena_storage_schemas')->count(), $connection->table('larena_storage_schema_versions')->count(), count($audit->events)];
+    $refused(static fn () => $schemas->register('larena/storage', ['schema_id' => 'storage.as_people', 'owner_package' => 'larena/storage'] + $definition),
+        'storage_package_schema_package_reserved', 'a schema under larena/storage');
+    $refused(static fn () => $schemas->register('larena/storage', $definition), 'storage_package_schema_package_reserved', 'refused before the owner is compared');
+    $expect([$connection->table('larena_storage_schemas')->count(), $connection->table('larena_storage_schema_versions')->count(), count($audit->events)] === $before
+        && !$connection->table('larena_storage_schemas')->where('schema_id', 'storage.as_people')->exists(), 'no schema and no Audit event');
+    // The package's own registration is as before, and still returns its version without writing.
+    $expect($schemas->register('larena/server-registration', $definition)->definitionHash === $schema->definitionHash
+        && count($audit->events) === $before[2], 'its own registration is untouched');
+
     // 4. Its storage lets nobody do anything else: no records, no other actor, no new version.
     $refused(static fn () => $packageStorage->create('client:1', $schema->ref, ['name' => 'x'], 'system:package:larena/server-registration'),
         'storage_package_actor_denied', 'the package actor writes no record there');

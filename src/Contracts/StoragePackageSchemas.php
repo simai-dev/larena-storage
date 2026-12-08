@@ -28,10 +28,18 @@ interface StoragePackageSchemas
     public const ACTOR_PREFIX = 'system:package:';
 
     /**
+     * The owner of the storages people make in the admin. It is no package for this contract or for
+     * StoragePackageRecords: under that name a caller would register schemas among people's storages and reach their
+     * records with no right asked.
+     */
+    public const PEOPLE_STORAGES_OWNER = 'larena/storage';
+
+    /**
      * Registers the schema as version 1 under the package's actor (Audit `storage.schema.created`). Registered already
      * with the same definition: that version, nothing written, so a migration or a provider may run again. Registered
      * with another definition: StorageConflict storage_package_schema_changed (a change goes through schema evolution).
-     * A package name that is not `vendor/name` is storage_package_schema_package_invalid; a definition whose
+     * A package name that is not `vendor/name` is storage_package_schema_package_invalid, the name `larena/storage`
+     * (PEOPLE_STORAGES_OWNER) storage_package_schema_package_reserved, before anything is read or written; a definition whose
      * owner_package is another package's, storage_package_schema_owner_mismatch; a bad definition is refused as by
      * registerSchemaVersion().
      *
