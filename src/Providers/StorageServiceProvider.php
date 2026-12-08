@@ -787,6 +787,8 @@ final class StorageServiceProvider extends ServiceProvider
                 siteBindings: $app->bound(SiteBindings::class) ? $app->make(SiteBindings::class) : null,
                 // An import that would go above the plan's records limit is refused before its first record.
                 dataWrites: $app->make(StorageDataWrites::class),
+                // An import puts no page under a page of an archived space.
+                whyNotWritable: self::spaceWrites($app),
                 // A user@1 value keeps its user when Access knows it (larena_admin_identities); without Access every
                 // user counts as missing.
                 userExists: static function (string $userRef) use ($app): bool {
@@ -1345,7 +1347,7 @@ final class StorageServiceProvider extends ServiceProvider
      *
      * @return \Closure(string, string...): ?string
      */
-    private static function spaceWrites(Application $app): \Closure
+    public static function spaceWrites(Application $app): \Closure
     {
         return static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces(
             $app->make(SitePageTree::class),

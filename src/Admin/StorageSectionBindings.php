@@ -98,6 +98,8 @@ final class StorageSectionBindings
                 $app->make(\Larena\Admin\Contracts\RecordFilterOptionsGateway::class),
                 $app->make(StoragePropertyViewFileStore::class),
                 self::publicationActions($app),
+                null,
+                \Larena\Storage\Providers\StorageServiceProvider::spaceWrites($app),
             ));
         // The schemas packages declare for the admin's lists and record cards (D-1 of larena-server-registration#22): one
         // registry a package's provider fills after resolving it, the records through VersionedStorage, and the record
@@ -147,6 +149,7 @@ final class StorageSectionBindings
             $app->bound(\Larena\Access\Contracts\ActorOperationAuthorizer::class) ? $app->make(\Larena\Access\Contracts\ActorOperationAuthorizer::class) : null,
             $app->bound(\Larena\Core\Contracts\ScopeRefResolver::class) ? $app->make(\Larena\Core\Contracts\ScopeRefResolver::class) : null,
             $app->bound(\Larena\Core\Contracts\ScopeResourceBindings::class) ? $app->make(\Larena\Core\Contracts\ScopeResourceBindings::class) : null,
+            \Larena\Storage\Providers\StorageServiceProvider::spaceWrites($app),
         ));
         // «Опубликовать» in the section, for a storage bound to a publishable role.
         $app->scopedIf(StorageSectionPublication::class, static fn (Application $app): StorageSectionPublication => new StorageSectionPublication(

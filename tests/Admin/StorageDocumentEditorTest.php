@@ -30,7 +30,12 @@ use Larena\Filesystem\Runtime\UnrecordedPersistentFileAuditTrail;
 use Larena\Filesystem\Services\SafeFileService;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\Http\Controllers\StorageDocumentEditorController;
+use Larena\Admin\Record\AdminRecordLayoutStore;
+use Larena\Setting\Runtime\ViewSettings;
 use Larena\Storage\Admin\StorageDocumentEditor;
+use Larena\Storage\Admin\StoragePropertyViewFileStore;
+use Larena\Storage\Admin\StoragePropertyViewPort;
+use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\DocumentPort\DatabaseDocumentPorts;
 use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\DocumentPort\DocumentPortRights;
@@ -104,6 +109,27 @@ final class DocumentEditorWords implements \Illuminate\Contracts\Translation\Tra
     public function choice($key, $number, array $replace = [], $locale = null) { return $this->get($key, $replace); }
     public function getLocale() { return 'ru'; }
     public function setLocale($locale) {}
+}
+
+/** The rule the two ways of a file are given: it remembers what it was asked and answers as its space is. */
+final class DocumentEditorSpaceRule
+{
+    public bool $archived = false;
+
+    /** @var list<array{0: string, 1: list<string>}> */
+    public array $asked = [];
+
+    public function why(string $schemaId, string ...$recordIds): ?string
+    {
+        $this->asked[] = [$schemaId, array_values($recordIds)];
+
+        return $this->archived ? SitePageSpaces::ARCHIVED : null;
+    }
+
+    public function forget(): void
+    {
+        $this->asked = [];
+    }
 }
 
 function documentEditorExpect(bool $condition, string $message, mixed $context = null): void
@@ -449,4 +475,74 @@ documentEditorExpect($node instanceof AdminSfElement && $readOnly instanceof Adm
     && json_decode($node->host['data-larena-document-rights'], true)['save'] === true
     && json_decode($readOnly->host['data-larena-document-rights'], true)['save'] === false, 'the editor is told when the reader may not save');
 
-echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page.\n";
+// 8. No file is taken for a record of an archived space (larena-specs: an archived scope takes no write). The rule is
+// asked before the file is accepted, by both ways a file reaches a record — the editor's picture and a file field of
+// the record card — so no file is kept that the record could not name; in a live space both work as before. The rule
+// itself (SitePageSpaces::whyNotWritable()) is ArchivedSpaceWritesTest's; here it is what the two ways are given.
+$space = new DocumentEditorSpaceRule();
+$rule = $space->why(...);
+$pagesSchema = $workbench->readStructure($scope, 'workbench.pages', $editor)->schema->schemaId;
+$guarded = new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
+    null, null, ['ru', 'en'], $files, $authorizer, $scopes, $resources, $rule), new DocumentEditorConfig(), $words, $pages);
+$uploadTo = static function (UploadedFile $file) use ($guarded, $record, $editor): array {
+    $request = Request::create('https://larena.test/admin/x/media', 'POST', [], [], ['file' => $file]);
+    $request->attributes->set('larena_access_actor', $editor);
+
+    return json_decode((string) $guarded->media($request, 'workbench.pages', $record->recordId, 'body')->getContent(), true);
+};
+$kept = static fn (): array => [$connection->table('larena_files')->count(), count($blobs->disk->files), count($resources->bound)];
+$before = $kept();
+$space->archived = true;
+$refused = $uploadTo($file('hero.png', (string) $png));
+documentEditorExpect($refused['answer'] === 'refused' && $refused['reason'] === 'access-denied'
+    && $refused['data']['diagnostics'][0]['code'] === SitePageSpaces::ARCHIVED, 'the editor took a picture for a page of an archived space', $refused);
+documentEditorExpect($kept() === $before, 'a picture refused for an archived space was kept', $kept());
+documentEditorExpect($space->asked === [[$pagesSchema, [$record->recordId]]], 'the editor did not ask the rule for the record', $space->asked);
+$space->archived = false;
+$taken = $uploadTo($file('hero.png', (string) $png));
+documentEditorExpect($taken['answer'] === 'applied' && $kept()[0] === $before[0] + 1, 'the editor takes no picture for a page of a live space', $taken);
+
+// The record card's file field: the panel opens the record, then hands the file over.
+$workbench->createStructure($scope, ['structure_id' => 'workbench.scans', 'label' => 'Scans', 'fields' => [
+    publishedSiteViewField('title', 10, 'string', 'public', ['max_length' => 200]),
+    publishedSiteViewField('scan', 20, 'file', 'admin'),
+]], $editor);
+$scan = $workbench->createRecord($scope, 'workbench.scans', ['title' => 'Scan'], $editor);
+$scansSchema = $workbench->readStructure($scope, 'workbench.scans', $editor)->schema->schemaId;
+$cardGateway = new class ($scope) implements StorageWorkbenchGateway {
+    public function __construct(private string $scope) {}
+
+    public function snapshot(string $actor, ?string $requestedScope, array $query = []): array
+    {
+        return ['status' => 'ok', 'scope_ref' => $this->scope, 'permissions' => ['record.update' => true],
+            'selected_structure' => ['structure_id' => $query['structure_id'] ?? null, 'label' => 'Scans', 'archived' => false]];
+    }
+
+    public function dispatch(string $actor, ?string $requestedScope, string $action, array $payload): array
+    {
+        return ['status' => 'unavailable'];
+    }
+};
+$card = new StoragePropertyViewPort($cardGateway, $workbench, new AdminRecordLayoutStore(ViewSettings::on($connection)),
+    fileStore: new StoragePropertyViewFileStore($files, $capsule->getDatabaseManager(), $authorizer, $scopes, $resources), whyNotWritable: $rule);
+$attach = static fn (): array => $card->raise($editor, $scope, 'field.upload', ['collection' => 'workbench.scans', 'record_id' => $scan->recordId,
+    'field' => 'scan', 'file' => $file('scan.png', (string) $png)]);
+$before = $kept();
+$space->archived = true;
+$space->forget();
+$refused = $attach();
+documentEditorExpect($refused['answer'] !== 'applied' && !isset($refused['file']), 'the record card took a file for a record of an archived space', $refused);
+documentEditorExpect($kept() === $before, 'a file refused for an archived space was kept', $kept());
+documentEditorExpect($space->asked === [[$scansSchema, [$scan->recordId]]], 'the record card did not ask the rule for the record', $space->asked);
+$space->archived = false;
+$taken = $attach();
+documentEditorExpect($taken['answer'] === 'applied' && is_string($taken['file']['value'] ?? null) && $kept()[0] === $before[0] + 1
+    && $connection->table('larena_files')->where('logical_ref', $taken['file']['value'])->value('visibility') === 'private',
+    'the record card takes no file for a record of a live space', $taken);
+// The words a person reads for the refusal, in both languages.
+foreach (['ru', 'en'] as $language) {
+    $said = (require __DIR__ . '/../../resources/lang/' . $language . '/admin.php')['site_pages']['refusals'][SitePageSpaces::ARCHIVED] ?? null;
+    documentEditorExpect(is_string($said) && $said !== '', 'the refusal of an archived space has no words in ' . $language);
+}
+
+echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space.\n";

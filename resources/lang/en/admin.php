@@ -902,6 +902,7 @@ return [
             'site_page_slug_reserved' => 'The system itself uses this address (admin or api, for example). Choose another.',
             'site_page_slug_invalid' => 'An address is latin letters, digits, «-» and «_», starting with a letter or a digit.',
             'site_page_home_fixed' => 'The home page is always at «/»: while it is published, its address and place do not change.',
+            'storage_record_space_archived' => 'The space is archived: its pages and records cannot be changed until the space is restored.',
         ],
     ],
     'first_run' => [

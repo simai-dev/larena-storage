@@ -152,6 +152,10 @@ final class DatabaseStorageSitePack implements StorageSitePack
         // The site's data rules (larena/licensing): an import whose records do not all fit under the plan's limit is
         // refused before it starts; each record is asked again where it is written (VersionedStorage).
         private readonly ?StorageDataWrites $dataWrites = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable()): an import puts no page under a page of an
+        // archived space; each record is asked again where it is written (VersionedStorage).
+        /** @var (Closure(string, string...): ?string)|null */
+        private readonly ?Closure $whyNotWritable = null,
     ) {
         $this->runs = new StorageSitePackRuns($database);
         $this->files = $files ?? new UnavailableStorageSitePackFiles();
@@ -677,6 +681,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
                     $this->emit($type, $current, $current->correlationId, ['package_id' => $current->packageId] + $details);
                 },
                 $this->siteBindings,
+                $this->whyNotWritable,
             );
             $importer->walk($source, $run->phase, self::decode($row->cursor), self::ints(self::decode($row->counts_json)), (int) $row->done);
         } finally {
