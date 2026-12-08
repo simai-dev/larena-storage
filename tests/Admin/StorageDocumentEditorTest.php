@@ -444,9 +444,53 @@ documentEditorExpect($node instanceof AdminSfElement && $node->tag === 'sf-edito
     && $node->host === ['hidden' => '', 'data-larena-document-port' => $base . '/port', 'data-larena-document-media' => $base . '/media',
         'data-larena-document-port-edition' => '1.0.1', 'data-larena-document-capabilities' => '["history"]',
         'data-larena-document-rights' => '{"save":true,"publish":false}'], 'the editor carries its port', $node);
+
+// 8. The editor's page buttons (sf-editor page-settings, Editor set 1.7.0: the port's capabilities draw none). The page
+// gives `publish` only for a page with a site to a reader the port lets publish, and `history` where the record's
+// page shows it; nothing else of the page's settings (no name, address, template, theme: the editor would let the
+// person change them and this page saves none).
+$recordPage = '/admin/storage/workbench.pages?record_id=' . $record->recordId . '&record_mode=view&record_page=1';
+$siteBinding = new DocumentPortBinding($bound['binding']->scopeRef, 'workbench.pages', $record->recordId, 'body', 'site:main',
+    $bound['binding']->target, $bound['binding']->languages);
+$onSite = ['binding' => $siteBinding] + $bound;
+$settingsOf = static fn (mixed $node): mixed => $node instanceof AdminSfElement ? json_decode((string) json_encode($node->props['page-settings'] ?? null), true) : false;
+$namedOf = static fn (mixed $node): mixed => $node instanceof AdminSfElement ? json_decode($node->host['data-larena-document-page'] ?? 'null', true) : false;
+$publisher = $withEditor->editorNode($onSite, ['save' => true, 'publish' => true], $base, $recordPage);
+$note = 'Черновик сохраняется сам. Посетители увидят изменения после публикации.';
+documentEditorExpect($settingsOf($publisher) === ['publish' => ['note' => $note], 'history' => []]
+    && $publisher instanceof AdminSfElement && json_encode($publisher->props['page-settings']) === json_encode(['publish' => ['note' => $note], 'history' => new stdClass()]),
+    'a page of a site gives its publisher publish and history', $settingsOf($publisher));
+$named = $namedOf($publisher);
+documentEditorExpect(is_array($named) && $named['settings'] === ['publish' => ['note' => $note], 'history' => []] && $named['history_url'] === $recordPage
+    && $named['words']['status_published'] === 'Опубликована' && $named['words']['unsaved'] === 'Не опубликовано: последние изменения не сохранены.'
+    && array_keys($named['words']['reasons']) === ['access-denied', 'session-expired', 'stale-revision', 'environment-changed', 'storage-unavailable']
+    && !in_array('larena-storage::admin.section.document_editor.page.reasons.access-denied', $named['words']['reasons'], true)
+    && array_keys($named['words']['save_reasons']) === ['access-denied', 'session-expired', 'stale-revision', 'storage-unavailable']
+    && str_starts_with($named['words']['save_reasons']['stale-revision'], 'Изменения не сохранены'),
+    'the page names the record\'s page and its words for the script', $named);
+$author = $withEditor->editorNode($onSite, ['save' => true, 'publish' => false], $base, $recordPage);
+documentEditorExpect($settingsOf($author) === ['history' => []] && $namedOf($author)['settings'] === ['history' => []],
+    'a reader who may not publish gets history only', $settingsOf($author));
+$siteless = $withEditor->editorNode($bound, ['save' => true, 'publish' => true], $base, $recordPage);
+documentEditorExpect($settingsOf($siteless) === ['history' => []], 'a record without a site has no publish, whatever the rights say', $settingsOf($siteless));
+// Without a place that shows the history there is no «История», and a page with neither button says nothing of the page.
+$alone = $withEditor->editorNode($onSite, ['save' => true, 'publish' => true], $base);
+documentEditorExpect($settingsOf($alone) === ['publish' => ['note' => $note]] && $namedOf($alone)['history_url'] === null, 'no history without the record\'s page', $settingsOf($alone));
+documentEditorExpect($node instanceof AdminSfElement && !array_key_exists('page-settings', $node->props) && !array_key_exists('data-larena-document-page', $node->host),
+    'a page with neither button gives no page settings');
+foreach ([$publisher, $author, $siteless, $alone] as $one) {
+    documentEditorExpect(array_diff(array_keys((array) $settingsOf($one)), ['publish', 'history']) === [], 'only publish and history are given', $settingsOf($one));
+}
+// The page itself: the editor's rights are the port's own, so the admin who may not publish here gets history, on the record's page.
+documentEditorExpect(str_contains($html, 'data-larena-document-page="') && str_contains($html, 'data-sf-settings') && str_contains($html, '"page-settings":{"history":{}}')
+    && !str_contains($html, '"publish"'), 'the page draws the editor with its page settings', ['html' => $html]);
 $readOnly = $withEditor->editorNode($bound, ['save' => false, 'publish' => false], $base);
 documentEditorExpect($node instanceof AdminSfElement && $readOnly instanceof AdminSfElement
     && json_decode($node->host['data-larena-document-rights'], true)['save'] === true
     && json_decode($readOnly->host['data-larena-document-rights'], true)['save'] === false, 'the editor is told when the reader may not save');
 
-echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page.\n";
+// «История» opens the record's page, which reads the history under storage.workbench.record.history: a reader that read
+// refuses is offered no «История» (the page gives the editor no record's page for them).
+documentEditorExpect($editorService->historyShown($editor, $bound['binding']) && $editorService->historyShown($reader, $bound['binding'])
+    && !$editorService->historyShown($stranger, $bound['binding']), 'the history is offered to whom the record\'s page shows it');
+echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, the editor's page buttons.\n";
