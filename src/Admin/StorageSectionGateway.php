@@ -673,7 +673,10 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         return ['scope_ref' => $scopeRef, 'structure_id' => $structure->structureId] + $this->background($structure);
     }
 
-    /** @param array<string, mixed> $payload @return array<string, string> */
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, string>
+     */
     private function createRecord(string $actor, string $scopeRef, array $payload): array
     {
         $structureId = $this->structureId($payload);
@@ -681,9 +684,70 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $values = $this->recordValues($payload['values'] ?? null, $structure, $scopeRef);
         // One more record: refused at the plan's limit, after the grace period above it, and in a removed addon's storage.
         $this->writes?->assert($scopeRef, $structure->schema->schemaId, StorageDataWrites::CREATE);
-        $record = $this->workbench->createRecord($scopeRef, $structureId, $values, $actor);
+        $create = function () use ($scopeRef, $structureId, $values, $actor): array {
+            $record = $this->workbench->createRecord($scopeRef, $structureId, $values, $actor);
 
-        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $record->recordId];
+            return [$record->recordId, $record->revision];
+        };
+        // «Сохранить» of a new record publishes as a save does (Z-027): in a storage the site publishes, out at once
+        // for whoever may publish while the site does not check changes first, else a draft.
+        $saver = StorageSectionBindings::publishOnSave(\Illuminate\Container\Container::getInstance());
+        $site = $saver?->siteOf($structure->schema->schemaId);
+        if ($saver === null || $site === null) {
+            return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $create()[0]];
+        }
+        $done = $saver->create($actor, $structure->schema->schemaId, $site, $create, [], $this->publishAt($payload));
+
+        return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $done['record_id'], 'publication' => $done['outcome']]
+            + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : []);
+    }
+
+    /**
+     * «Опубликовать позже» of a write: a UTC time ahead, or null for now.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function publishAt(array $payload): ?string
+    {
+        $later = $payload['publish_at'] ?? null;
+        if ($later !== null && (!is_string($later) || preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $later) !== 1 || strtotime($later.' UTC') <= time())) {
+            throw new InvalidArgumentException('storage_publication_time_invalid');
+        }
+
+        return $later;
+    }
+
+    /**
+     * What the page says after «Сохранить» of a record of a storage the site publishes (a receipt's `redirect`): out at
+     * once, scheduled, sent to be checked, or saved and not put out, with why where the refusal has words of its own (a
+     * page's or a record's address). A new record has its own words; SAVED of a new record, a site without languages,
+     * has none. Null where the write says nothing of a publication, so the page keeps its plain notice.
+     *
+     * @param array<string, mixed> $redirect
+     */
+    public static function publicationWords(\Illuminate\Contracts\Translation\Translator $translator, string $action, array $redirect): ?string
+    {
+        $publication = $redirect['publication'] ?? null;
+        $create = $action === 'record.create';
+        if (!is_string($publication) || !in_array($action, ['record.create', 'record.update', 'record.revert'], true)
+            || !in_array($publication, $create ? StoragePublishOnSave::CREATED : [...StoragePublishOnSave::CREATED, StoragePublishOnSave::SAVED], true)) {
+            return null;
+        }
+        $key = 'larena-storage::admin.section.notice_record_'.($create ? 'create_' : '').$publication;
+        $text = $translator->get($key);
+        if (!is_string($text) || $text === $key) {
+            return null;
+        }
+        $reason = $redirect['publication_reason'] ?? null;
+        if ($publication === StoragePublishOnSave::HELD && is_string($reason) && (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_'))) {
+            $whyKey = 'larena-storage::admin.site_pages.refusals.'.$reason;
+            $why = $translator->get($whyKey);
+            if (is_string($why) && $why !== $whyKey) {
+                $text .= ' '.rtrim($why, '.').'.';
+            }
+        }
+
+        return $text;
     }
 
     /**
@@ -732,7 +796,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      *
      * @param array<string, mixed> $payload
      * @param \Closure(): int $write
-     * @return array{publication?: string}
+     * @return array{publication?: string, publication_reason?: string}
      */
     private function published(string $actor, StorageWorkbenchStructure $structure, string $recordId, array $payload, \Closure $write): array
     {
@@ -743,12 +807,10 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
 
             return [];
         }
-        $later = $payload['publish_at'] ?? null;
-        if ($later !== null && (!is_string($later) || preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\z/D', $later) !== 1 || strtotime($later.' UTC') <= time())) {
-            throw new InvalidArgumentException('storage_publication_time_invalid');
-        }
 
-        return ['publication' => $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $later)['outcome']];
+        $done = $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $this->publishAt($payload));
+
+        return ['publication' => $done['outcome']] + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : []);
     }
 
     /**

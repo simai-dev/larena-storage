@@ -430,7 +430,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $values @return array<string,mixed> */
     protected function createObject(string $actor, string $scope, string $collection, array $values): array
     {
-        return $this->gateway->dispatch($actor, $scope, 'record.create', ['structure_id' => $collection, 'values' => $values]);
+        $receipt = $this->gateway->dispatch($actor, $scope, 'record.create', ['structure_id' => $collection, 'values' => $values]);
+        // A new record of a storage the site publishes says where it went: out at once, scheduled, or a draft (Z-027).
+        return $this->withPublicationWords($receipt, 'record.create');
     }
 
     /** Deleting moves the record to the storage's archive, where it can be restored or purged. */
@@ -456,11 +458,23 @@ final class StoragePropertyViewPort extends PropertyViewPort
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.update', ['structure_id' => $collection, 'record_id' => $recordId,
             'expected_revision' => $revision, 'values' => $values]);
         // A record the site publishes says where the save went: out at once, or to «Изменения к публикации».
-        $publication = is_array($receipt['redirect'] ?? null) ? ($receipt['redirect']['publication'] ?? null) : null;
-        if (($receipt['status'] ?? null) === 'ok' && is_string($publication)) {
-            $container = \Illuminate\Container\Container::getInstance();
-            $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.section.notice_record_'.$publication) : null;
-            if (is_string($text) && !str_starts_with($text, 'larena-storage::')) {
+        return $this->withPublicationWords($receipt, 'record.update');
+    }
+
+    /**
+     * The receipt with the section's words about the publication of the write, the ones the section's form says.
+     *
+     * @param array<string,mixed> $receipt
+     * @return array<string,mixed>
+     */
+    private function withPublicationWords(array $receipt, string $action): array
+    {
+        $container = \Illuminate\Container\Container::getInstance();
+        if (($receipt['status'] ?? null) === 'ok' && is_array($receipt['redirect'] ?? null) && $container->bound('translator')) {
+            $translator = $container->make('translator');
+            $text = $translator instanceof \Illuminate\Contracts\Translation\Translator
+                ? StorageSectionGateway::publicationWords($translator, $action, $receipt['redirect']) : null;
+            if ($text !== null) {
                 $receipt['message'] = $text;
             }
         }
