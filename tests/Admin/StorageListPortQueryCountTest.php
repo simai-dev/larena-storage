@@ -506,7 +506,7 @@ try {
             if (!in_array($definition['type'], ['record', 'user', 'file'], true)) {
                 continue;
             }
-            if ($stored[$definition['key']] === null) {
+            if (($stored[$definition['key']] ?? null) === null) {
                 continue;
             }
             $label = $single->resolveLabel(PropertyFieldDefinition::make($definition['key'], $definition['type'], 'lang:' . $definition['key'],
