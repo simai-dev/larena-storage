@@ -191,6 +191,21 @@ try {
     foreach (['', 'server-registration', 'Larena/Server', 'larena/server-registration/x', 'user:1', '*/*'] as $bad) {
         $refused(static fn () => $records->read($bad, 'server_registration.client', 'client:cli_1'), 'storage_package_record_package_invalid', 'a bad package name «' . $bad . '»');
     }
+    // Storage's own name owns every storage people made: it is no package here, for any operation, before anything is read.
+    $own = 'larena/storage';
+    $reserved = 'storage_package_record_package_reserved';
+    $refused(static fn () => $records->importRecord($own, 'x:1', $personal, null, [['name' => 'x']]), $reserved, 'larena/storage imports');
+    $refused(static fn () => $records->create($own, 'x:1', $personal, ['name' => 'x']), $reserved, 'larena/storage creates');
+    $refused(static fn () => $records->update($own, $personalRecord->ownerRef, $personalRecord->ref, $personal, ['name' => 'x'], null, 'r'), $reserved, 'larena/storage updates');
+    $refused(static fn () => $records->archive($own, $personalRecord->ownerRef, $personalRecord->ref, $personal, $personalRecord->values, null, 'r'), $reserved, 'larena/storage archives');
+    $refused(static fn () => $records->restore($own, $personalRecord->ownerRef, $personalRecord->ref, $personal, $personalRecord->values, null, 'r'), $reserved, 'larena/storage restores');
+    $refused(static fn () => $records->switchPrimary($own, $personal, 'is_main', null, $personalRecord->ref), $reserved, 'larena/storage switches');
+    $refused(static fn () => $records->read($own, 'storage.people_made', $personalRecord->ownerRef), $reserved, 'larena/storage reads');
+    $refused(static fn () => $records->readVersion($own, $personalRecord->ref), $reserved, 'larena/storage reads a version');
+    $refused(static fn () => $records->history($own, 'storage.people_made', $personalRecord->ref->recordId), $reserved, 'larena/storage reads the history');
+    $refused(static fn () => $records->search($own, new StorageRecordSearchQuery('storage.people_made')), $reserved, 'larena/storage lists');
+    $refused(static fn () => $records->read($own, 'server_registration.nothing', 'x:1'), $reserved, 'larena/storage is refused before the schema is looked for');
+    $expect($people->readAdminVersion($personalRecord->ref, 'user:1')->values['name'] === 'Запись человека', 'the record people made is as it was');
     // Its own schema named with a ref of another schema's record: the refs must agree.
     $refused(static fn () => $records->update($package, $foreignRecord->ownerRef, $foreignRecord->ref, $client, ['name' => 'x']), 'storage_package_record_schema_mismatch', 'a record of another schema under its own schema');
     $refused(static fn () => $records->switchPrimary($package, $client, 'is_main', null, $foreignRecord->ref), 'storage_package_record_schema_mismatch', 'a switch to another schema\'s record');
