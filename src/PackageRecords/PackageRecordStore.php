@@ -27,9 +27,6 @@ use Throwable;
  */
 final readonly class PackageRecordStore implements StoragePackageRecords
 {
-    /** The owner of the storages people make in the admin: their records are people's, never a package's own. */
-    public const PEOPLE_STORAGES_OWNER = 'larena/storage';
-
     public function __construct(private VersionedStorage $storage, private ?StorageRecordSearch $search = null)
     {
     }
@@ -142,7 +139,7 @@ final readonly class PackageRecordStore implements StoragePackageRecords
             throw new StorageRejected('storage_package_record_package_invalid');
         }
         // Storage's own name owns every storage people made: under it this contract would open them all with no right asked.
-        if ($package === self::PEOPLE_STORAGES_OWNER) {
+        if ($package === StoragePackageSchemas::PEOPLE_STORAGES_OWNER) {
             throw new StorageRejected('storage_package_record_package_reserved');
         }
         foreach ($sameSchema as $other) {
