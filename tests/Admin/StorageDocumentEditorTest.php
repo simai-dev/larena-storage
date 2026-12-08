@@ -464,7 +464,9 @@ $named = $namedOf($publisher);
 documentEditorExpect(is_array($named) && $named['settings'] === ['publish' => ['note' => $note], 'history' => []] && $named['history_url'] === $recordPage
     && $named['words']['status_published'] === 'Опубликована' && $named['words']['unsaved'] === 'Не опубликовано: последние изменения не сохранены.'
     && array_keys($named['words']['reasons']) === ['access-denied', 'session-expired', 'stale-revision', 'environment-changed', 'storage-unavailable']
-    && !in_array('larena-storage::admin.section.document_editor.page.reasons.access-denied', $named['words']['reasons'], true),
+    && !in_array('larena-storage::admin.section.document_editor.page.reasons.access-denied', $named['words']['reasons'], true)
+    && array_keys($named['words']['save_reasons']) === ['access-denied', 'session-expired', 'stale-revision', 'storage-unavailable']
+    && str_starts_with($named['words']['save_reasons']['stale-revision'], 'Изменения не сохранены'),
     'the page names the record\'s page and its words for the script', $named);
 $author = $withEditor->editorNode($onSite, ['save' => true, 'publish' => false], $base, $recordPage);
 documentEditorExpect($settingsOf($author) === ['history' => []] && $namedOf($author)['settings'] === ['history' => []],

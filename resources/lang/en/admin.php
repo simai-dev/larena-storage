@@ -112,6 +112,12 @@ return [
                 'published_now' => 'The page is published.',
                 'unsaved' => 'Not published: the latest changes are not saved.',
                 'refused' => 'Not published. Try again.',
+                'save_reasons' => [
+                    'access-denied' => 'The changes are not saved: you may not change this page. It cannot be published.',
+                    'session-expired' => 'The changes are not saved: sign in again. The page can be published once they are saved.',
+                    'stale-revision' => 'The changes are not saved: the page was changed elsewhere. The page can be published once they are saved.',
+                    'storage-unavailable' => 'The changes are not saved: the storage does not answer. The page can be published once they are saved.',
+                ],
                 'reasons' => [
                     'access-denied' => 'Not published: you may not publish this page.',
                     'session-expired' => 'Not published: sign in again and repeat.',

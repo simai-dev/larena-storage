@@ -204,12 +204,17 @@ final readonly class StorageDocumentEditorController
         return $settings;
     }
 
-    /** The page's words for form-state.js: the page's state, and why a publication was not made. @return array<string, mixed> */
+    /** The page's words for form-state.js: the page's state, why a publication was not made, and why publish is off after a save that was not kept. @return array<string, mixed> */
     private function pageWords(): array
     {
         $reasons = [];
         foreach (['access-denied', 'session-expired', 'stale-revision', 'environment-changed', 'storage-unavailable'] as $reason) {
             $reasons[$reason] = $this->word('page.reasons.' . $reason);
+        }
+
+        $saves = [];
+        foreach (['access-denied', 'session-expired', 'stale-revision', 'storage-unavailable'] as $reason) {
+            $saves[$reason] = $this->word('page.save_reasons.' . $reason);
         }
 
         return [
@@ -220,6 +225,7 @@ final readonly class StorageDocumentEditorController
             'unsaved' => $this->word('page.unsaved'),
             'refused' => $this->word('page.refused'),
             'reasons' => $reasons,
+            'save_reasons' => $saves,
         ];
     }
 
