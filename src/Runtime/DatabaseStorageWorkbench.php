@@ -69,6 +69,7 @@ use Larena\Storage\SchemaEvolution\StorageFieldChangeRunner;
 use Larena\Storage\SchemaEvolution\StorageFieldChanges;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
 use Larena\Storage\View\StorageViewBoard;
@@ -196,6 +197,9 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         // The records a person limited to spaces works on (stage «Э1», admin by scope): lists, cards and writes of a
         // person whose roles come only from a space reach the pages of those spaces only. Without it nobody is limited.
         private ?SpaceRecordArea $area = null,
+        // Says in the audit when a fields' re-encryption rewrote the records of an archived space (it writes past the
+        // archive).
+        private ?ArchivedSpaceMaintenance $archivedSpaces = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->events = $events ?? new NullStorageSecurityEventSink();
@@ -1263,6 +1267,18 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 'total' => $run->total,
             ] + ($reason === null ? [] : ['reason_code' => $reason]),
         ));
+        // A run that rewrote values (ended, or failed part of the way) names the archived spaces it wrote in.
+        $ended = in_array($type, [self::EVENT_ENABLED, self::EVENT_DISABLED, self::EVENT_ROTATED], true);
+        if ($this->archivedSpaces !== null && ($ended || ($type === self::EVENT_FAILED && $run->rewritten > 0))) {
+            $this->archivedSpaces->record(
+                ArchivedSpaceMaintenance::FIELD_ENCRYPTION,
+                $this->archivedSpaces->spaces($run->schemaId),
+                $actor,
+                $run->schemaId,
+                $correlationId,
+                ['run_ref' => $run->runRef, 'mode' => $run->mode, 'state' => $ended ? 'done' : 'failed', 'rewritten' => $run->rewritten],
+            );
+        }
     }
 
     /**

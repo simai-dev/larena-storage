@@ -10,6 +10,8 @@ use Larena\Storage\SitePage\SitePageSpaces;
 // space takes no write), at the four writers and at the SitePack import's own tree edge. The maintenance paths do not
 // ask it (coordinator decision 2026-12-08): they change how the values are kept or take back what a run has written,
 // and an archived space's records are converted, re-encrypted and rolled back with everybody else's.
+// Each of the three says so in the audit, with the archived spaces whose records it wrote (methodologist's check
+// 2026-12-09): `storage.record.archived_space_maintained`, ArchivedSpaceMaintenance.
 //
 // The list is closed: a file that starts to write these tables, or one more write in a listed file, stops this test.
 // Then either the write goes through one of the writers, or it asks the rule, or it is a decision recorded here.

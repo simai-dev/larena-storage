@@ -186,6 +186,63 @@ final class SitePageSpaces
     }
 
     /**
+     * The archived spaces that hold records of a storage: of the records named, or of every record of the schema. What
+     * the maintenance paths that write past whyNotWritable() say in the audit (ArchivedSpaceMaintenance): a schema
+     * migration, a fields' re-encryption and an import's rollback change the records of an archived space with
+     * everybody else's, and the event names the spaces. A storage of records a node gives out is counted by its node,
+     * as in whyNotWritable(). Nested archived spaces are all named.
+     *
+     * @param list<string>|null $recordIds null: every record of the schema
+     * @return list<string> space scopes, sorted
+     */
+    public function archivedSpacesOf(string $schemaId, ?array $recordIds = null): array
+    {
+        $archived = [];
+        foreach ($this->scopes->list(ScopeKind::Space, true) as $space) {
+            if (!$space->status->acceptsWrite()) {
+                $archived[$space->ref->identifier] = true;
+            }
+        }
+        if ($archived === []) {
+            return [];
+        }
+        $parents = $this->tree->parents($schemaId);
+        // Whether there is a record a node could give out: one of those named, or any record of the storage.
+        $any = $recordIds === null
+            ? $this->tree->connection()->table(self::RECORDS)->where('schema_id', $schemaId)->exists()
+            : $recordIds !== [];
+        if ($recordIds === null) {
+            // Every page with a parent, and the archived roots that are records of this storage themselves.
+            $own = $this->tree->connection()->table(self::RECORDS)->where('schema_id', $schemaId)
+                ->whereIn('record_id', array_map('strval', array_keys($archived)))->pluck('record_id')->all();
+            $recordIds = array_merge(array_map('strval', array_keys($parents)), array_map('strval', $own));
+        }
+        $found = [];
+        foreach (array_unique($recordIds) as $recordId) {
+            $seen = [];
+            for ($current = $recordId; $current !== null && !isset($seen[$current]); $current = $parents[$current] ?? null) {
+                if (isset($archived[$current])) {
+                    $found[$current] = true;
+                }
+                $seen[$current] = true;
+            }
+        }
+        if ($any) {
+            foreach ($this->nodesOf($schemaId, '') as [$pagesSchema, $node]) {
+                foreach ([$node, ...$this->tree->ancestors($pagesSchema, $node)] as $above) {
+                    if (isset($archived[$above])) {
+                        $found[$above] = true;
+                    }
+                }
+            }
+        }
+        $spaces = array_map(static fn (int|string $root): string => self::scopeRefOf((string) $root), array_keys($found));
+        sort($spaces);
+
+        return $spaces;
+    }
+
+    /**
      * Whether a page or a page above it is one of the roots.
      *
      * @param array<string, true> $roots

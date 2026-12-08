@@ -29,6 +29,7 @@ use Larena\Storage\SitePage\SitePagePlacement;
 use Larena\Storage\SitePage\SitePageRecordValidator;
 use Larena\Storage\SitePage\SitePageReservedSlugs;
 use Larena\Storage\SitePage\SitePageRules;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
@@ -668,6 +669,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(StorageSecurityEventSink::class),
                 $app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class),
                 $app->make(StorageViewSync::class),
+                self::archivedSpaceMaintenance($app),
             );
         });
         $this->app->alias(DatabaseStorageSchemaEvolution::class, StorageSchemaEvolutionContract::class);
@@ -727,6 +729,7 @@ final class StorageServiceProvider extends ServiceProvider
                 translations: static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),
                 // A person whose roles come only from a space works on the pages of that space (stage «Э1»).
                 area: self::spaceArea($app),
+                archivedSpaces: self::archivedSpaceMaintenance($app),
             );
         });
         $this->app->alias(DatabaseStorageWorkbench::class, StorageWorkbenchContract::class);
@@ -791,6 +794,8 @@ final class StorageServiceProvider extends ServiceProvider
                 dataWrites: $app->make(StorageDataWrites::class),
                 // An import puts no page under a page of an archived space.
                 whyNotWritable: self::spaceWrites($app),
+                // And its rollback says in the audit when it removed records of an archived space.
+                archivedSpaces: self::archivedSpaceMaintenance($app),
                 // A user@1 value keeps its user when Access knows it (larena_admin_identities); without Access every
                 // user counts as missing.
                 userExists: static function (string $userRef) use ($app): bool {
@@ -1363,6 +1368,21 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
         ))->whyNotWritable($schemaId, ...$recordIds);
+    }
+
+    /**
+     * The audit of the three writes that pass the archive — a schema migration, a fields' re-encryption and an import's
+     * rollback (ArchivedSpaceMaintenance): the archived spaces are read at the write, as in spaceWrites().
+     */
+    public static function archivedSpaceMaintenance(Application $app): ArchivedSpaceMaintenance
+    {
+        return new ArchivedSpaceMaintenance(
+            static fn (string $schemaId, ?array $recordIds): array => (new SitePageSpaces(
+                $app->make(SitePageTree::class),
+                $app->make(DatabaseScopeRegistry::class),
+            ))->archivedSpacesOf($schemaId, $recordIds),
+            $app->make(StorageSecurityEventSink::class),
+        );
     }
 
     private static function spaceArea(Application $app): ?SpaceRecordArea

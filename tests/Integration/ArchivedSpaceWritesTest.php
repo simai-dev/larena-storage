@@ -243,6 +243,7 @@ try {
         storageViewExpect($spaces->whyNotWritable($schema, $record) === null, 'a page is closed for writing while every space is live');
     }
     storageViewExpect($spaces->whyNotWritable($newsSchema) === null, 'a node\'s storage is closed for writing while every space is live');
+    storageViewExpect($spaces->archivedSpacesOf($schema) === [] && $spaces->archivedSpacesOf($newsSchema) === [], 'an archived space is named while every space is live');
     // While the space is live its people write in it.
     foreach ($people as $actor => $who) {
         $change($actor, $archiveNote, 'Changed by ' . $actor);
@@ -259,6 +260,15 @@ try {
         'a record of a node in an archived space is open for writing');
     storageViewExpect($spaces->whyNotWritable($schema, $about) === null && $spaces->whyNotWritable($schema, $liveNote) === null && $spaces->whyNotWritable($schema) === null,
         'a page outside the archived space is closed for writing');
+    // What the writes past the rule say in the audit (ArchivedSpaceMaintenance): the archived spaces that hold the
+    // records — of a whole storage, of the records named, and of a storage a node of the archived space gives out.
+    $archiveScope = SitePageSpaces::scopeRefOf($archiveRoot);
+    storageViewExpect($spaces->archivedSpacesOf($schema) === [$archiveScope], 'the pages\' storage does not name its archived space: ' . json_encode($spaces->archivedSpacesOf($schema)));
+    storageViewExpect($spaces->archivedSpacesOf($schema, [$nestedNote, $about]) === [$archiveScope] && $spaces->archivedSpacesOf($schema, [$archiveRoot]) === [$archiveScope],
+        'a page of the archived space does not name it');
+    storageViewExpect($spaces->archivedSpacesOf($schema, [$about, $loose, $liveRoot, $liveNote]) === [], 'a page outside the archived space names it');
+    storageViewExpect($spaces->archivedSpacesOf($newsSchema) === [$archiveScope] && $spaces->archivedSpacesOf($newsSchema, [$secret]) === [$archiveScope],
+        'a storage a node of the archived space gives out does not name the space');
     // Many records at once are asked by the tree's edges: the same answer.
     storageViewExpect($spaces->whyNotWritable($schema, $about, $loose, $liveRoot, $liveNote, $nestedOther) === SitePageSpaces::ARCHIVED
         && $spaces->whyNotWritable($schema, $about, $loose, $liveRoot, $liveNote, $about . '-x') === null, 'many records at once are answered wrong');
@@ -327,6 +337,7 @@ try {
     // every write passes again. =====
     $before = $footprint();
     $scopes->restore($spaceRef($archiveRoot), ARCHIVED_WRITES_ADMIN);
+    storageViewExpect((new SitePageSpaces($tree, $scopes))->archivedSpacesOf($schema) === [] && (new SitePageSpaces($tree, $scopes))->archivedSpacesOf($newsSchema) === [], 'a restored space is still named as archived');
     storageViewExpect($footprint() === $before, 'restoring a space wrote records of Storage');
     foreach ([$archiveRoot, $archiveNote, $nestedNote] as $record) {
         storageViewExpect($spaces->whyNotWritable($schema, $record) === null, 'a page of a restored space is still closed for writing');

@@ -12,6 +12,7 @@ use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseReadContracts;
 use Larena\Storage\SitePack\StorageSitePackRuns;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
 
@@ -45,9 +46,15 @@ try {
     $scopes = new DatabaseScopeRegistry($connection);
     $tree = new SitePageTree($connection, new DatabaseReadContracts($connection, new DatabaseLocalizedValues($connection)));
     // The rule as the application composes it, given to the import as the provider gives it.
+    // The rule, and the audit of the rollback that writes past it, as the application composes them.
+    $events = $installation['runtime']['events'];
+    $maintenance = new ArchivedSpaceMaintenance(
+        static fn (string $schemaId, ?array $recordIds): array => (new SitePageSpaces($tree, $scopes))->archivedSpacesOf($schemaId, $recordIds), $events);
+    $rule = static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces($tree, $scopes))->whyNotWritable($schemaId, ...$recordIds);
     $sitePack = ($installation['runtime']['sitePack'])([
         'siteLocales' => static fn (string $siteRef): array => ['ru', 'en'],
-        'whyNotWritable' => static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces($tree, $scopes))->whyNotWritable($schemaId, ...$recordIds),
+        'whyNotWritable' => $rule,
+        'archivedSpaces' => $maintenance,
     ]);
     $space = ScopeRef::parse(SitePageSpaces::scopeRefOf($blog));
     $scopes->create($space, 'Blog', 'actor:installer', ScopeRef::parse(SCENARIO_DEMO_SITE));
@@ -69,6 +76,42 @@ try {
     storageViewExpect($failed !== null && $failed->state === StorageSitePackRun::STATE_FAILED && $failed->reason === SitePageSpaces::ARCHIVED,
         'the refused import does not say why: ' . json_encode($failed));
     storageViewExpect(archivedSpacePackPages($connection) === $before, 'the refused import left pages or edges: ' . json_encode(archivedSpacePackPages($connection)));
+
+    // The records taken back never lay in the archived space (their edges were refused): the audit names no space.
+    storageViewExpect($events->of(ArchivedSpaceMaintenance::EVENT) === [], 'a rollback that removed nothing of an archived space says it did');
+
+    // ===== The space is archived while the import runs: its first page is already under «blog» when the second is
+    // refused. The rollback removes a record of an archived space — past the rule — and says so in the audit. =====
+    $scopes->restore($space, $admin);
+    $archivedOnTheWay = false;
+    $midway = ($installation['runtime']['sitePack'])([
+        'siteLocales' => static fn (string $siteRef): array => ['ru', 'en'],
+        'whyNotWritable' => $rule,
+        'archivedSpaces' => $maintenance,
+        // One edge a step: the first page is kept under «blog» before the second is asked.
+        'importChunk' => 1,
+    ]);
+    $planned = sitePackImportPlan($midway, SCENARIO_DEMO_SCOPE, $pack, $admin, $adding);
+    $midway->apply($planned->runRef, (string) $planned->planDigest, $admin, null, false);
+    $refused = null;
+    try {
+        // Between the steps of the run, as the job's heartbeat: the site's administrator archives the space.
+        $midway->process($planned->runRef, static function () use ($connection, $scopes, $space, $admin, $blog, $before, &$archivedOnTheWay): void {
+            if (!$archivedOnTheWay && $connection->table('larena_storage_record_relations')->where('relation_key', 'site_tree_parent')->where('to_record_id', $blog)
+                ->whereNotIn('from_record_id', array_keys($before))->exists()) {
+                $scopes->archive($space, $admin);
+                $archivedOnTheWay = true;
+            }
+        });
+    } catch (StorageRejected $rejected) {
+        $refused = $rejected->reasonCode;
+    }
+    storageViewExpect($archivedOnTheWay && $refused === SitePageSpaces::ARCHIVED, 'the import went on into a space archived on the way: ' . json_encode($refused));
+    storageViewExpect(archivedSpacePackPages($connection) === $before, 'the rollback left pages or edges: ' . json_encode(archivedSpacePackPages($connection)));
+    $said = $events->of(ArchivedSpaceMaintenance::EVENT);
+    storageViewExpect(count($said) === 1 && $said[0]->actor === $admin && $said[0]->subject === 'storage-schema:' . StarterSite::SCHEMA_ID
+        && $said[0]->payload['operation'] === ArchivedSpaceMaintenance::IMPORT_ROLLBACK && $said[0]->payload['archived_spaces'] === [$space->toString()]
+        && $said[0]->payload['run_ref'] === $planned->runRef, 'the rollback in an archived space is not in the audit: ' . json_encode(array_map(static fn ($event): array => $event->payload, $said)));
 
     // ===== The space is restored: the same pack is imported as ever, under the person's «blog». =====
     $scopes->restore($space, $admin);
