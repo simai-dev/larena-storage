@@ -533,6 +533,11 @@ $space->forget();
 $refused = $attach();
 documentEditorExpect($refused['answer'] !== 'applied' && !isset($refused['file']), 'the record card took a file for a record of an archived space', $refused);
 documentEditorExpect($kept() === $before, 'a file refused for an archived space was kept', $kept());
+// The words a person reads for the refusal, in both languages: what happened and who restores the space.
+foreach (['ru' => ['Пространство в архиве', 'администратор сайта'], 'en' => ['The space is archived', 'site administrator']] as $language => $parts) {
+    $said = (require __DIR__ . '/../../resources/lang/' . $language . '/admin.php')['site_pages']['refusals'][SitePageSpaces::ARCHIVED] ?? null;
+    documentEditorExpect(is_string($said) && str_contains($said, $parts[0]) && str_contains($said, $parts[1]), 'the refusal of an archived space has no words in ' . $language);
+}
 documentEditorExpect($space->asked === [[$scansSchema, [$scan->recordId]]], 'the record card did not ask the rule for the record', $space->asked);
 $space->archived = false;
 $taken = $attach();
