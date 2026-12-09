@@ -345,6 +345,30 @@ final readonly class SchemaDefinitionNormalizer
         return $decoded;
     }
 
+    /**
+     * The stored values of a record version (`values_json`): an object of field values. A version without a single
+     * value is a legal one — a record none of whose fields is filled — and it is stored as canonicalJson() writes an
+     * empty array, `[]`; it is read as no values, and so is `{}`. A list that is not empty is no set of values.
+     *
+     * @return array<string, mixed>
+     */
+    public function decodeValues(string $json, string $reason = 'storage_record_values_corrupt'): array
+    {
+        try {
+            $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        } catch (Throwable) {
+            throw new StorageRejected($reason);
+        }
+        if ($decoded === []) {
+            return [];
+        }
+        if (!is_array($decoded) || array_is_list($decoded)) {
+            throw new StorageRejected($reason);
+        }
+
+        return $decoded;
+    }
+
     public function canonicalize(mixed $value): mixed
     {
         if (!is_array($value)) {

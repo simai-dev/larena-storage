@@ -26,6 +26,13 @@ use Larena\Storage\SitePage\SpaceRecordArea;
  * update goes to the Audit event, and a schema whose changes need a reason refuses an update without one
  * (storage_record_reason_required).
  *
+ * A field sent with no value — `null`, an empty or blank string, an empty list — is a field without a value, as in the
+ * admin's card: it is left out of the written version, so an update clears it, and a required one is refused as
+ * storage_record_required_field_missing. A field the schema has not is refused whatever its value. Values still replace
+ * the record's values as a whole (a field that is not named loses its value too). A write whose every field is sent
+ * empty leaves the record without values (a schema with a required field refuses it); a write that names no field at
+ * all is refused as before (invalid_input).
+ *
  * A read (`storage.record.read`) gives the current version of one record of any schema, a package's own included, by
  * its owner ref or by its id: the values as stored (an encrypted field stays its envelope), the revision an update
  * names, whether the record is in the archive, and when and by whom that version was written. A record that is not
@@ -122,7 +129,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'storage.record.create' => $this->storage->create(
                 $this->string($context, 'owner_ref'),
                 $schema,
-                $this->values($context),
+                $this->withoutEmpty($schema, $this->values($context)),
                 $context->actorId,
                 $context->correlationId,
                 $this->reason($context),
@@ -131,7 +138,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 $this->string($context, 'owner_ref'),
                 new StorageRecordVersionRef($schema->schemaId, $this->string($context, 'record_id'), $this->positive($context, 'expected_revision')),
                 $schema,
-                $this->values($context),
+                $this->withoutEmpty($schema, $this->values($context)),
                 $context->actorId,
                 $context->correlationId,
                 $this->reason($context),
@@ -271,5 +278,44 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
 
         /** @var array<string, mixed> $values */
         return $values;
+    }
+
+    /**
+     * The values without the schema's fields that are sent empty: `null`, an empty or blank string (what a string type
+     * itself reads as no value) and an empty list. Such a field is left out of the version, as when it is not named, so
+     * the schema's own check answers for a required one. A key the schema has not stays, to be refused as an unknown
+     * field; a schema version that cannot be read changes nothing here, and the write refuses it in its own order.
+     *
+     * A write whose every field is sent empty leaves no value: the version is written without values, which Storage
+     * keeps and reads back (SchemaDefinitionNormalizer::decodeValues()).
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    private function withoutEmpty(StorageSchemaVersionRef $schema, #[\SensitiveParameter] array $values): array
+    {
+        $empty = array_filter($values, self::isEmptyValue(...));
+        if ($empty === []) {
+            return $values;
+        }
+        try {
+            $fields = $this->storage->schemaVersion($schema)->fields;
+        } catch (StorageRejected) {
+            return $values;
+        }
+        foreach ($fields as $field) {
+            $key = $field['key'] ?? null;
+            if (is_string($key) && array_key_exists($key, $empty)) {
+                unset($values[$key]);
+            }
+        }
+
+        return $values;
+    }
+
+    private static function isEmptyValue(mixed $value): bool
+    {
+        return $value === null || $value === []
+            || (is_string($value) && preg_match('/\A[\s\p{Z}\x{FEFF}]*\z/u', $value) === 1);
     }
 }
