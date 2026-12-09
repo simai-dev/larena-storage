@@ -902,6 +902,8 @@ final class StorageServiceProvider extends ServiceProvider
                 $this->app->make($restHandlers),
                 fn (): RecordOperationHandlers => $this->app->make(RecordOperationHandlers::class),
                 fn (): VersionedStorageContract => $this->app->make(VersionedStorageContract::class),
+                // A plaintext over REST goes the one way it goes in the admin: storage.workbench.record.decrypt, audited.
+                fn (): StorageFieldReveal => $this->app->make(StorageFieldReveal::class),
             );
         }
 

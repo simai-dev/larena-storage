@@ -110,7 +110,8 @@ names the record.
 ```
 
 `values` are ordered by key and hold only the fields that have a value (an
-empty list for a record without values).
+empty list for a record without values); an encrypted field is there as its
+sign, never as ciphertext (see «Encrypted Fields»).
 `updated_at` is ISO 8601 with the offset, `updated_by` the subject that wrote
 the current version. An archived record reads the same way, with `archived:
 true`.
@@ -129,7 +130,8 @@ true`.
 ```
 
 An update replaces the record's values as a whole. There is no partial update
-(PATCH).
+(PATCH). The one exception: an encrypted field that is not sent keeps its value
+(see «Encrypted Fields»).
 
 ## Clearing a Field
 
@@ -155,7 +157,7 @@ that was never filled: a read does not return its pair.
 | choice | cleared | |
 | choices | cleared | before this rule `[]` was stored as an empty list |
 | file, record reference | cleared | the reference is dropped; the file or the record it named is not touched |
-| encrypted field | cleared | the field is left out before anything is sealed |
+| encrypted field | cleared | the field is left out before anything is sealed; only an explicit empty value clears it, a pair left out keeps it |
 | required field, any type | refused | 422 `storage_record_required_field_missing`, the field named in `details.violations` with `required_field_missing` |
 | field the schema has not | refused | 422 `storage_record_unknown_field`, whatever the value |
 
@@ -186,11 +188,64 @@ What the rule does not change:
   import read values as they did; versions already stored are not rewritten, so
   an older version may still hold an empty string or an empty list.
 
+## Encrypted Fields
+
+An encrypted field never travels as its ciphertext, in either direction.
+
+**Read.** For each encrypted field of the record's schema the value is the
+sign, an object in place of the value:
+
+```json
+{"key": "passport", "value": {"encrypted": true, "present": true}}
+```
+
+`present` says whether the field has a value. An encrypted field is always in
+`values`, with `present: false` when it has none (unlike a plain field, which is
+left out). No envelope, nonce, key id or ciphertext is answered.
+
+**Plaintext.** `?reveal=passport,salary` (field keys, comma-separated, each
+once, at most 50) answers the named fields in plaintext, the others as signs.
+It needs `storage.workbench.record.decrypt` — the same right the admin's card
+reveals with: critical, so a token with the short pass does not reach it, and
+each reveal is audited (`storage.field.revealed`: the subject, the record, the
+field keys; never a value). Without the right: 403 `access_denied`, nothing is
+answered. A named field that is not an encrypted one: 422
+`storage_field_reveal_invalid` (`query.reveal`). A revealed field without a
+value stays the sign with `present: false`.
+
+**Write.**
+
+| What is sent for an encrypted field | Update | Create |
+|---|---|---|
+| nothing (the pair is left out) | the stored value is kept | no value |
+| the sign, as read | the stored value is kept | no value |
+| a plaintext | replaces the value (sealed by Storage) | sealed |
+| `null`, `""`, `[]` | cleared (see «Clearing a Field») | no value |
+| an encryption envelope (object or its JSON text) | 422 | 422 |
+
+- So a record read and sent back keeps its secrets, and a client that does not
+  know about a secret field cannot drop it. This is the one exception to «an
+  update replaces the values as a whole»; plain fields are replaced as before.
+- A sign means «do not change», whatever its `present` says: it is what the
+  read told, not an order. Only `{"encrypted": true}` with an optional boolean
+  `present` is a sign; any other object is refused (`request_validation_failed`
+  or `storage_record_values_invalid`). A sign for a field that is not encrypted
+  is 422 `storage_record_values_invalid` (`encrypted_sign_unexpected`); for a
+  field the schema has not, `storage_record_unknown_field`.
+- A required encrypted field needs a plaintext on create (a sign names no value:
+  `storage_record_required_field_missing`).
+- A value that is an encryption envelope is refused for any field, encrypted or
+  not: 422 `storage_record_encrypted_envelope_rejected`
+  (`body.values.<key>`: `encrypted_envelope_rejected`), nothing is written. It
+  is told by the envelope's exact structure (its five members and nothing else,
+  the format, the algorithm, the key id, the lengths), so a text that mentions
+  an envelope, or a broken one, is written as a text.
+
 ## Refusals (`error.code`)
 
 - 401: `token_required`, `token_invalid` (the shape of Auth, see above).
 - 403: `access_denied` (no role; also a record outside the area of a person
-  limited to spaces), `token_scope_denied` (the operation is not in the token's
+  limited to spaces, and a `reveal` without the right), `token_scope_denied` (the operation is not in the token's
   list; the shape of Auth).
 - 404: `storage_schema_unknown`, `storage_record_unknown` (a record of another
   schema among them).
@@ -206,6 +261,7 @@ What the rule does not change:
 - 422: `storage_record_reason_required`, `storage_record_reason_invalid`,
   `storage_record_required_field_missing`, `storage_record_unknown_field`,
   `storage_record_field_invalid`, `storage_record_values_invalid`,
+  `storage_record_encrypted_envelope_rejected`, `storage_field_reveal_invalid`,
   `request_invalid` (an empty `values` list among them),
   `request_validation_failed` (a request outside the declared schema, or a
   missing or unfit `Idempotency-Key`; the paths are in `details.violations`).
@@ -243,10 +299,11 @@ the cause): tell refusals apart by `error.code` and `details.violations`.
 
 1. Values are a list of pairs `[{key, value}]`, not an object; each pair needs
    both `key` and `value`. A value is a string, a number, a boolean, null or a
-   list of those; an object cannot be written. On a read a structured value (the
-   envelope of an encrypted field among them) comes as its JSON text.
-2. An update replaces the values as a whole: a field that is not sent loses its
-   value. Read the record first, then send the full set.
+   list of those; the only object is the sign of an encrypted field. On a read
+   any other structured value comes as its JSON text.
+2. An update replaces the values as a whole: a plain field that is not sent
+   loses its value. Read the record first, then send the full set — the signs
+   of the encrypted fields may go back as they came.
 3. To clear a field, send it with `null`, `""` or `[]` (see «Clearing a Field»).
    A required field cannot be cleared; an empty `values` list is refused.
 4. Translations of localized fields are neither read nor written by these
