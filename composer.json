@@ -202,6 +202,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SpaceRecordAreaTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/ArchivedSpaceStaysClosedTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/ClosedSpaceMenuTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SpaceReadPathOnceTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SpaceNodeRecordsStayClosedTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/ArchivedSpaceWritesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackArchivedSpaceTest.php",
