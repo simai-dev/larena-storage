@@ -27,6 +27,7 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\View\StorageViewSync;
 use stdClass;
 use Throwable;
@@ -46,6 +47,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
         private StorageSchemaEvolutionOwnerPolicyRegistry $ownerPolicies,
         // Rewrites the витрина rows of the migrated records in the apply transaction.
         private ?StorageViewSync $views = null,
+        // Says in the audit when the migrated records lie in an archived space (the migration writes past the archive).
+        private ?ArchivedSpaceMaintenance $archivedSpaces = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->compatibility = new OptionalFieldCompatibilityAnalyzer($this->normalizer);
@@ -467,6 +470,15 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     'result_hash' => $resultHash,
                     'record_count' => count($resultMaterial),
                 ]);
+                $migrated = array_map(static fn (array $record): string => (string) $record['record_id'], $resultMaterial);
+                $this->archivedSpaces?->record(
+                    ArchivedSpaceMaintenance::SCHEMA_MIGRATION,
+                    $this->archivedSpaces->spaces($plan->target->schemaId, $migrated),
+                    $actor,
+                    $plan->target->schemaId,
+                    $correlationId,
+                    ['plan_ref' => $planRef, 'result_ref' => $resultRef, 'record_count' => count($migrated)],
+                );
 
                 return new StorageSchemaMigrationResult(
                     $resultRef,

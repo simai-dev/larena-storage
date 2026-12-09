@@ -75,6 +75,10 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         private readonly ?Closure $observer = null,
         // Seals the translations of encrypted fields; without it they are refused.
         private readonly ?StorageFieldSealer $sealer = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space), asked before
+        // a translation is written.
+        /** @var (Closure(string, string...): ?string)|null */
+        private readonly ?Closure $whyNotWritable = null,
     ) {
         $this->types = $types ?? BuiltInPropertyTypes::builtIns();
     }
@@ -251,6 +255,10 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
 
         if ($revision < 1) {
             throw new LocalizedValueRejected('invalid_revision', 'A revision must be a positive integer.');
+        }
+        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, $recordId);
+        if ($why !== null) {
+            throw new LocalizedValueRejected($why, 'The record lies in an archived space: nothing is written to it until the space is restored.');
         }
 
         // The schema version of the revision decides which fields are localized,

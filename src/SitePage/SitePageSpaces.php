@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\SitePage;
 
 use Larena\Core\Contracts\ScopeRegistry;
+use Larena\Core\Enums\ScopeKind;
 use Larena\Core\Enums\ScopeStatus;
 use Larena\Core\Scope\ScopeRef;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
@@ -24,12 +25,21 @@ use Larena\Storage\Runtime\StarterStructureRoles;
  * names the spaces of the pages that give a storage out, so the records of a node in a closed or an archived space are
  * read as the node's own page is (security remark 2026-12-08: the node answered 302/403/404 while its records were open).
  *
+ * An archived space takes no write (larena-specs: an archived scope «blocks new writes bound to it»): whyNotWritable()
+ * is the one rule the four places where Storage writes ask — a record's version (VersionedStorage), its publication
+ * (DatabasePublicationLifecycle), its place in the tree (DatabaseRecordRelations) and its translations
+ * (DatabaseLocalizedValues) — so the admin, REST, commands, SitePack and jobs are all refused alike, whoever the
+ * person is. Restoring the space (core.scope.restore) opens the writes again: nothing is kept here.
+ *
  * Nothing is written here and no field is added to the pages: whether a page is a space root is whether its scope
  * exists. A core without the space kind has no spaces, and every page is in the site.
  */
 final class SitePageSpaces
 {
     public const KIND = 'space';
+
+    /** Why a write is refused: the record lies in an archived space. */
+    public const ARCHIVED = 'storage_record_space_archived';
 
     private const STRUCTURES = 'larena_storage_workbench_structures';
 
@@ -122,6 +132,149 @@ final class SitePageSpaces
      */
     public function readPathOfRecords(string $recordsRoleRefOrSchemaId, string $scopeRef): array
     {
+        $path = [];
+        foreach ($this->nodesOf($recordsRoleRefOrSchemaId, $scopeRef) as [$pagesSchema, $node]) {
+            foreach ($this->readPathOf($pagesSchema, $node) as $space) {
+                $path[$space] = true;
+            }
+        }
+
+        return array_keys($path);
+    }
+
+    /**
+     * Why nothing is written to these records now: ARCHIVED when one of them lies in an archived space, null when they
+     * are written as before. A page lies in an archived space when the space's root is the page itself or any page above
+     * it — a live space nested in an archived one is closed with it, as it is closed for reading (readPathOf()): the
+     * archived space is the boundary of everything under it. A record of a storage a dynamic node gives out lies where
+     * its node lies (readPathOfRecords()), so a storage is asked even with no record named (a new record of it).
+     *
+     * A new page has no place yet: its place is refused when it is put under a page (the tree's write asks with the
+     * parent among the records), and a page made at the top of the site is in no space.
+     *
+     * The price: one read of the site's spaces. Only a site that has an archived space pays for the way up of the
+     * records (one read each, the tree's edges once for many) and for the nodes of the storage.
+     *
+     * The maintenance paths do not ask: the schema migration, the fields' re-encryption and the rollback of an import —
+     * the closed list is tests/Unit/RecordTablesWritersTest.php.
+     */
+    public function whyNotWritable(string $schemaId, string ...$recordIds): ?string
+    {
+        $archived = [];
+        foreach ($this->scopes->list(ScopeKind::Space, true) as $space) {
+            if (!$space->status->acceptsWrite()) {
+                $archived[$space->ref->identifier] = true;
+            }
+        }
+        if ($archived === []) {
+            return null;
+        }
+        $recordIds = array_values(array_unique($recordIds));
+        $parents = count($recordIds) > 4 ? $this->tree->parents($schemaId) : null;
+        foreach ($recordIds as $recordId) {
+            if (self::under($archived, $recordId, $parents ?? $this->tree->ancestors($schemaId, $recordId), $parents !== null)) {
+                return self::ARCHIVED;
+            }
+        }
+        foreach ($this->nodesOf($schemaId, '') as [$pagesSchema, $node]) {
+            if (self::under($archived, $node, $this->tree->ancestors($pagesSchema, $node), false)) {
+                return self::ARCHIVED;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The archived spaces that hold records of a storage: of the records named, or of every record of the schema. What
+     * the maintenance paths that write past whyNotWritable() say in the audit (ArchivedSpaceMaintenance): a schema
+     * migration, a fields' re-encryption and an import's rollback change the records of an archived space with
+     * everybody else's, and the event names the spaces. A storage of records a node gives out is counted by its node,
+     * as in whyNotWritable(). Nested archived spaces are all named.
+     *
+     * @param list<string>|null $recordIds null: every record of the schema
+     * @return list<string> space scopes, sorted
+     */
+    public function archivedSpacesOf(string $schemaId, ?array $recordIds = null): array
+    {
+        $archived = [];
+        foreach ($this->scopes->list(ScopeKind::Space, true) as $space) {
+            if (!$space->status->acceptsWrite()) {
+                $archived[$space->ref->identifier] = true;
+            }
+        }
+        if ($archived === []) {
+            return [];
+        }
+        $parents = $this->tree->parents($schemaId);
+        // Whether there is a record a node could give out: one of those named, or any record of the storage.
+        $any = $recordIds === null
+            ? $this->tree->connection()->table(self::RECORDS)->where('schema_id', $schemaId)->exists()
+            : $recordIds !== [];
+        if ($recordIds === null) {
+            // Every page with a parent, and the archived roots that are records of this storage themselves.
+            $own = $this->tree->connection()->table(self::RECORDS)->where('schema_id', $schemaId)
+                ->whereIn('record_id', array_map('strval', array_keys($archived)))->pluck('record_id')->all();
+            $recordIds = array_merge(array_map('strval', array_keys($parents)), array_map('strval', $own));
+        }
+        $found = [];
+        foreach (array_unique($recordIds) as $recordId) {
+            $seen = [];
+            for ($current = $recordId; $current !== null && !isset($seen[$current]); $current = $parents[$current] ?? null) {
+                if (isset($archived[$current])) {
+                    $found[$current] = true;
+                }
+                $seen[$current] = true;
+            }
+        }
+        if ($any) {
+            foreach ($this->nodesOf($schemaId, '') as [$pagesSchema, $node]) {
+                foreach ([$node, ...$this->tree->ancestors($pagesSchema, $node)] as $above) {
+                    if (isset($archived[$above])) {
+                        $found[$above] = true;
+                    }
+                }
+            }
+        }
+        $spaces = array_map(static fn (int|string $root): string => self::scopeRefOf((string) $root), array_keys($found));
+        sort($spaces);
+
+        return $spaces;
+    }
+
+    /**
+     * Whether a page or a page above it is one of the roots.
+     *
+     * @param array<string, true> $roots
+     * @param array<array-key, string> $above the page's ancestors, or every child => parent edge of the tree
+     */
+    private static function under(array $roots, string $recordId, array $above, bool $edges): bool
+    {
+        if (isset($roots[$recordId])) {
+            return true;
+        }
+        if (!$edges) {
+            return array_intersect_key($roots, array_flip($above)) !== [];
+        }
+        $seen = [$recordId => true];
+        for ($current = $above[$recordId] ?? null; $current !== null && !isset($seen[$current]); $current = $above[$current] ?? null) {
+            if (isset($roots[$current])) {
+                return true;
+            }
+            $seen[$current] = true;
+        }
+
+        return false;
+    }
+
+    /**
+     * The pages that give out a storage of records, each with the schema of its site's pages: of the scope asked when
+     * the storage is one of its site's, else of every site the storage is bound in.
+     *
+     * @return list<array{0: string, 1: string}> pages schema, page
+     */
+    private function nodesOf(string $recordsRoleRefOrSchemaId, string $scopeRef): array
+    {
         $database = $this->tree->connection();
         $role = $recordsRoleRefOrSchemaId === StarterStructureRoles::SITE_RECORD_REF;
         // Asked by the role, the read takes one of the site's storages of records: every one of them is counted.
@@ -140,17 +293,15 @@ final class SitePageSpaces
         if ($storages === []) {
             return [];
         }
-        $path = [];
+        $nodes = [];
         foreach (in_array($scopeRef, $sites, true) ? [$scopeRef] : $sites as $site) {
             $pagesSchema = $this->tree->schemaOf($site);
             foreach ($pagesSchema === null ? [] : $this->givingOut($pagesSchema, $site, $storages) as $node) {
-                foreach ($this->readPathOf($pagesSchema, $node) as $space) {
-                    $path[$space] = true;
-                }
+                $nodes[] = [$pagesSchema, $node];
             }
         }
 
-        return array_keys($path);
+        return $nodes;
     }
 
     /**
