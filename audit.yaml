@@ -37,6 +37,9 @@ events:
   - type: storage.record.purged
     category: storage_record
     severity: security
+  - type: storage.record.archived_space_maintained
+    category: storage_record
+    severity: security
   - type: storage.workbench.structure.archived
     category: storage_structure
     severity: security

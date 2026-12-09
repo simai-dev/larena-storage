@@ -911,6 +911,7 @@ return [
         'language_folder_note' => 'The main language\'s folder changed.',
         'redirect_note' => 'The page\'s address changed.',
         'refusals' => [
+            'storage_record_space_archived' => 'The space is archived, so nothing in it can be changed: its pages, records and files stay as they are until the space is restored. The site administrator restores it: «Spaces» → «Restore».',
             'site_record_address_taken' => 'This address is already taken by another record of this storage or a page of its section.',
             'site_record_slug_taken' => 'Another record of this storage already has this address.',
             'site_record_slug_invalid' => 'An address is latin letters, digits, «-» and «_», starting with a letter or a digit.',

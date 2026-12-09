@@ -18,7 +18,9 @@ use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\VersionedStorage;
 use Larena\Storage\SchemaEvolution\DatabaseStorageSchemaEvolution;
+use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 
@@ -136,12 +138,27 @@ try {
     $propertyTypes = PropertyTypeRegistry::builtIns();
     $audit = new AuditEventPipeline(new DefaultAuditRedactor(), [$auditSink]);
     $storage = new VersionedStorage($opened['connection'], $propertyTypes, $authorizer, $audit);
+    /** @var list<array{0: string, 1: list<string>|null}> $askedOfSpaces */
+    $askedOfSpaces = [];
+    /** @var list<string> $archivedNow */
+    $archivedNow = ['space:record-0123456789abcdef0123456789abcdef'];
     $evolution = new DatabaseStorageSchemaEvolution(
         $opened['connection'],
         $propertyTypes,
         $authorizer,
         $audit,
         storageEvolutionOwnerPolicies(),
+        // A migration writes past the archive (an archived space takes no other write): it says in the audit which
+        // archived spaces hold the records it migrated. Here the spaces are the test's; SitePageSpaces::
+        // archivedSpacesOf() is ArchivedSpaceWritesTest's.
+        archivedSpaces: $archivedSpaces = new ArchivedSpaceMaintenance(
+            static function (string $schemaId, ?array $recordIds) use (&$askedOfSpaces, &$archivedNow): array {
+                $askedOfSpaces[] = [$schemaId, $recordIds];
+
+                return $archivedNow;
+            },
+            AuditStorageSecurityEventSink::fromObject($audit),
+        ),
     );
 
     $v1 = $storage->registerSchemaVersion(storageEvolutionDefinition(), null, 'user:admin:1', 'schema-v1');
@@ -192,6 +209,18 @@ try {
     storageEvolutionExpect(!array_key_exists('subtitle', $recordV2->values), 'new optional field was materialized');
     storageEvolutionExpect($recordV2->contentHash === $recordV1->contentHash, 'schema migration changed the exact record content hash');
     storageEvolutionExpect($v2StoredJson === $v1StoredJson, 'schema migration changed canonical values JSON');
+
+    $maintained = array_values(array_filter($auditSink->events, static fn (AuditEvent $event): bool => $event->type === ArchivedSpaceMaintenance::EVENT));
+    storageEvolutionExpect($askedOfSpaces === [['docara.page.evolution', [$recordV1->ref->recordId]]], 'the migration did not ask which archived spaces hold its records: ' . json_encode($askedOfSpaces));
+    storageEvolutionExpect(count($maintained) === 1 && $maintained[0]->actor === 'user:admin:1' && $maintained[0]->subject === 'storage-schema:docara.page.evolution'
+        && $maintained[0]->category === 'storage_record'
+        && $maintained[0]->payload['operation'] === ArchivedSpaceMaintenance::SCHEMA_MIGRATION && $maintained[0]->payload['archived_spaces'] === $archivedNow
+        && $maintained[0]->payload['plan_ref'] === $plan->planRef && $maintained[0]->payload['result_ref'] === $result->resultRef && $maintained[0]->payload['record_count'] === 1,
+        'a migration of an archived space\'s records is not in the audit: ' . json_encode($maintained));
+    // No archived space holds the records: nothing is said.
+    $archivedSpaces->record(ArchivedSpaceMaintenance::SCHEMA_MIGRATION, [], 'user:admin:1', 'docara.page.evolution', 'apply-none');
+    storageEvolutionExpect(count(array_filter($auditSink->events, static fn (AuditEvent $event): bool => $event->type === ArchivedSpaceMaintenance::EVENT)) === 1,
+        'a migration outside archived spaces is in the audit as one in them');
 
     $planRowBeforeRepeat = (array) $opened['connection']->table('larena_storage_schema_migration_plans')
         ->where('plan_ref', $plan->planRef)

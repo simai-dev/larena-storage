@@ -79,6 +79,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // The site's data rules (larena/licensing) asked before every record write, whoever writes: the admin, REST,
         // commands, SitePack, solutions and jobs all come through here. Without it every write goes as before.
         private ?StorageDataWrites $dataWrites = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space), asked before
+        // every record write, whoever writes. Without it every write goes as before.
+        /** @var (\Closure(string, string...): ?string)|null */
+        private ?\Closure $whyNotWritable = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -311,6 +315,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        $this->assertWritable($schema->schemaId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
@@ -412,6 +417,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        $this->assertWritable($schema->schemaId, ...($givenRecordId === null ? [] : [$givenRecordId]));
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
         $this->assertDataWrite($schema, $lastValues, StorageDataWrites::CREATE);
@@ -562,6 +568,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->assertWritable($expected->schemaId, $expected->recordId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
         return $this->writeNextVersion(
@@ -594,6 +601,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
+        // Archiving and restoring a record are writes of it: an archived space takes neither.
+        $this->assertWritable($expected->schemaId, $expected->recordId);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
             $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
@@ -619,6 +628,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw new StorageRejected('storage_record_history_prune_invalid');
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->assertWritable($schemaId, ...$recordIds);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         sort($recordIds, SORT_STRING);
 
@@ -767,7 +777,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.purge');
         $correlationId = $this->correlationId($correlationId, 'storage-record');
-        $recordIds = array_keys($expected);
+        $recordIds = array_map('strval', array_keys($expected));
+        $this->assertWritable((string) $schemaId, ...$recordIds);
         sort($recordIds, SORT_STRING);
 
         try {
@@ -1398,6 +1409,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->assertWritable($schema->schemaId, $to->recordId, ...($from === null ? [] : [$from->recordId]));
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
@@ -1864,6 +1876,15 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $scope = $values['larena_scope_ref'] ?? null;
         $this->dataWrites->assertRecord(is_string($scope) ? $scope : null, $schema->schemaId, $operation);
+    }
+
+    /** Refuses a write to records of an archived space (SitePageSpaces::ARCHIVED), before anything is written. */
+    private function assertWritable(string $schemaId, string ...$recordIds): void
+    {
+        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, ...$recordIds);
+        if ($why !== null) {
+            throw new StorageRejected($why);
+        }
     }
 
     private function assertActor(string $actor): void

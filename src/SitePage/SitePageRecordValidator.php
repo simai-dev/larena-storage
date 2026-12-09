@@ -12,6 +12,7 @@ use Larena\Storage\Contracts\StructureRoleRecordValidator;
 use Larena\Storage\Contracts\StructureRoleRecordWrite;
 use Larena\Storage\Enums\RelationDeletePolicy;
 use Larena\Storage\Enums\RelationKind;
+use Larena\Storage\Exceptions\RelationRejected;
 use Larena\Storage\Exceptions\StorageRejected;
 
 /**
@@ -111,14 +112,20 @@ final readonly class SitePageRecordValidator implements StructureRoleRecordValid
         if ($write->recordId !== null || $write->locale !== null || $parent === null || !$this->placement->places() || $this->relations === null) {
             return;
         }
-        ($this->relations)()->define(
-            new RelationDescriptor(SitePagePath::RELATION, RelationKind::TreeParent, RelationDeletePolicy::Restrict),
-            $write->schemaId,
-            $record->recordId,
-            $parent,
-            $write->actor,
-            null,
-            $write->correlationId,
-        );
+        try {
+            ($this->relations)()->define(
+                new RelationDescriptor(SitePagePath::RELATION, RelationKind::TreeParent, RelationDeletePolicy::Restrict),
+                $write->schemaId,
+                $record->recordId,
+                $parent,
+                $write->actor,
+                null,
+                $write->correlationId,
+            );
+        } catch (RelationRejected $refused) {
+            // The tree's own refusal of a place in an archived space is the write's: the page is not made, and the
+            // admin tells why as it tells any refused write.
+            throw $refused->reasonCode === SitePageSpaces::ARCHIVED ? new StorageRejected(SitePageSpaces::ARCHIVED, $refused) : $refused;
+        }
     }
 }
