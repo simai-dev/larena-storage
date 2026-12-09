@@ -55,6 +55,10 @@ final readonly class StorageDocumentEditor
         private ?ActorOperationAuthorizer $authorizer = null,
         private ?ScopeRefResolver $scopes = null,
         private ?ScopeResourceBindings $resources = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
+        // a file is taken for the record's document, so no file is kept that the document cannot name.
+        /** @var (\Closure(string, string...): ?string)|null */
+        private ?\Closure $whyNotWritable = null,
     ) {
     }
 
@@ -169,6 +173,17 @@ final readonly class StorageDocumentEditor
         }
         if (!$file instanceof UploadedFile) {
             return self::refused('invalid', 'file-missing');
+        }
+        if ($this->whyNotWritable !== null) {
+            try {
+                $why = ($this->whyNotWritable)($this->workbench->readStructure($bound['binding']->scopeRef, $structure, (string) $actor)->schema->schemaId, $recordId);
+            } catch (Throwable) {
+                return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
+            }
+            if ($why !== null) {
+                // The document's own save would be refused the same way: the file is not taken at all.
+                return self::refused(DocumentPort::reason($why), $why);
+            }
         }
         $site = $this->scopes->resolve($bound['binding']->siteScopeRef ?? $bound['binding']->scopeRef);
         if ($site === null) {

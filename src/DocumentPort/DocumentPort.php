@@ -12,6 +12,7 @@ use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Throwable;
+use Larena\Storage\SitePage\SitePageSpaces;
 
 /**
  * The server side of simai.document-port 1.0.1, draft 3 (SIMAI Framework, ui-source src/core/contracts/ports/simai.document-port;
@@ -164,7 +165,7 @@ final class DocumentPort
     {
         return match (true) {
             in_array($code, ['area_locked', 'document_area_locked'], true) => 'area-locked',
-            in_array($code, ['document_access_denied', 'storage_workbench_record_archived'], true),
+            in_array($code, ['document_access_denied', 'storage_workbench_record_archived', SitePageSpaces::ARCHIVED], true),
             str_ends_with($code, '_denied') => 'access-denied',
             in_array($code, ['storage_workbench_record_unknown', 'storage_workbench_structure_unknown', 'storage_record_not_found',
                 'document_not_found'], true), str_ends_with($code, '_not_found') => 'not-found',

@@ -31,6 +31,7 @@ use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
 use Larena\Storage\SitePack\DatabaseStorageSitePack;
 use Larena\Storage\SitePack\StorageSitePackExporter;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\View\StorageViewChecker;
 use Larena\Storage\View\StorageViewDdl;
 use Larena\Storage\View\StorageViewRebuilder;
@@ -95,6 +96,13 @@ function storageEncryptionRunRuntime(
         encryption: $sealer,
         encryptionJobs: $encryptionJobs,
         inlineEncryptionRunLimit: $inlineLimit,
+        // A re-encryption writes past the archive: it says in the audit which archived spaces hold the storage's
+        // records. The spaces are the scenario's (StorageEncryptionRunArchived); SitePageSpaces::archivedSpacesOf()
+        // is ArchivedSpaceWritesTest's.
+        archivedSpaces: new ArchivedSpaceMaintenance(
+            static fn (string $schemaId, ?array $recordIds): array => StorageEncryptionRunArchived::$spaces[$schemaId] ?? [],
+            $events,
+        ),
     );
 
     return [
@@ -107,6 +115,13 @@ function storageEncryptionRunRuntime(
         'events' => $events,
         'access' => $access,
     ];
+}
+
+/** The archived spaces that hold the records of a storage in the scenario: schema id => space scopes. */
+final class StorageEncryptionRunArchived
+{
+    /** @var array<string, list<string>> */
+    public static array $spaces = [];
 }
 
 /** No sentinel in any larena_storage_ table of the connection. @param list<string> $sentinels */
@@ -252,6 +267,9 @@ function storageEncryptionRunScenario(Connection $connection, StorageViewDdl $dd
     ];
     $structure = $workbench->createStructure($scope, storageEncryptionRunDescriptor('workbench.staff', $staff), $admin);
     $schemaId = $structure->schema->schemaId;
+    // The staff's records lie in an archived space all along; no other storage's do.
+    $archivedSpace = 'space:record-0123456789abcdef0123456789abcdef';
+    StorageEncryptionRunArchived::$spaces = [$schemaId => [$archivedSpace]];
     $records = [];
     for ($index = 1; $index <= 4; $index++) {
         $passport = $marker . '-P' . $index;
@@ -289,6 +307,12 @@ function storageEncryptionRunScenario(Connection $connection, StorageViewDdl $dd
     $enabled = $events->of('storage.field.encryption.enabled');
     storageViewExpect(count($started) === 1 && count($enabled) === 1 && $enabled[0]->payload['rewritten'] === 20 && $enabled[0]->payload['fields'] === ['notes', 'passport', 'salary'],
         $label . ': the enable is not audited with its counts');
+    $maintained = $events->of(ArchivedSpaceMaintenance::EVENT);
+    storageViewExpect(count($maintained) === 1 && $maintained[0]->actor === $admin && $maintained[0]->subject === 'storage-schema:' . $schemaId
+        && $maintained[0]->payload['operation'] === ArchivedSpaceMaintenance::FIELD_ENCRYPTION && $maintained[0]->payload['archived_spaces'] === [$archivedSpace]
+        && $maintained[0]->payload['run_ref'] === $enabled[0]->payload['run_ref'] && $maintained[0]->payload['mode'] === 'encrypt'
+        && $maintained[0]->payload['state'] === 'done' && $maintained[0]->payload['rewritten'] === 20,
+        $label . ': a re-encryption of an archived space\'s records is not in the audit: ' . json_encode(array_map(static fn ($event): array => $event->payload, $maintained)));
     foreach ($events->events as $event) {
         $payload = (string) json_encode($event->payload);
         storageViewExpect(!str_contains($payload, $marker) && !str_contains($payload, 'larena_enc') && !str_contains($payload, '9182736'), $label . ': ' . $event->type . ' carries a value');
@@ -544,6 +568,27 @@ function storageEncryptionRunScenario(Connection $connection, StorageViewDdl $dd
     $after['workbench']->purgeStructure($scope, 'workbench.tags', $tags->version, $admin);
     storageViewExpect($connection->table(StorageFieldEncryptionRuns::TABLE)->where('schema_id', $tags->schema->schemaId)->count() === 0, $label . ': a purge left its runs');
     storageViewExpect($plainStructure->encryptionRun === null, $label . ': a structure without encryption shows a run');
+
+    // Every run that rewrote the staff's values — switched on, switched off, rotated, or failed part of the way — said
+    // so once, with the archived space; no run of another storage did.
+    $ofStaff = static fn (string $type): array => array_values(array_filter($events->of($type), static fn ($event): bool => $event->subject === 'storage-schema:' . $schemaId));
+    $rewrote = array_merge($ofStaff(DatabaseStorageWorkbench::EVENT_ENABLED), $ofStaff(DatabaseStorageWorkbench::EVENT_DISABLED), $ofStaff(DatabaseStorageWorkbench::EVENT_ROTATED),
+        array_values(array_filter($ofStaff(DatabaseStorageWorkbench::EVENT_FAILED), static fn ($event): bool => $event->payload['rewritten'] > 0)));
+    $maintained = $events->of(ArchivedSpaceMaintenance::EVENT);
+    $runsOf = static function (array $list): array {
+        $refs = array_map(static fn ($event): string => (string) $event->payload['run_ref'] . '|' . (string) ($event->payload['state'] ?? ''), $list);
+        sort($refs);
+
+        return $refs;
+    };
+    storageViewExpect(count($rewrote) >= 2 && count($maintained) === count($rewrote)
+        && array_map(static fn (string $ref): string => explode('|', $ref)[0], $runsOf($maintained)) === array_map(static fn (string $ref): string => explode('|', $ref)[0], $runsOf($rewrote)),
+        $label . ': the runs that rewrote an archived space\'s records and the audit differ: ' . count($rewrote) . ' / ' . count($maintained));
+    foreach ($maintained as $event) {
+        storageViewExpect($event->subject === 'storage-schema:' . $schemaId && $event->payload['archived_spaces'] === [$archivedSpace]
+            && in_array($event->payload['mode'], ['encrypt', 'decrypt', 'rotate'], true), $label . ': a run outside the archived space is in the audit as one in it');
+    }
+    StorageEncryptionRunArchived::$spaces = [];
 }
 
 /**
