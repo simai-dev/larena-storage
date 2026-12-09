@@ -24,6 +24,7 @@ final readonly class StorageVersionAuditEventDescriptor implements AuditEventDes
             'storage.record.imported',
             'storage.record.purged',
             'storage.record.history_pruned',
+            'storage.record.archived_space_maintained',
             'storage.workbench.structure.archived',
             'storage.workbench.structure.restored',
             'storage.workbench.structure.purged',

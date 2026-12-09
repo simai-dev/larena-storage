@@ -44,9 +44,16 @@ final class StoragePropertyViewPort extends PropertyViewPort
         private ?StoragePropertyViewFileStore $fileStore = null,
         private ?StorageSectionPublicationActions $publication = null,
         private ?AdminIdentityLabelResolver $names = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
+        // a file is taken for a field of the record, so no file is kept that the record cannot name.
+        /** @var (\Closure(string, string...): ?string)|null */
+        private ?\Closure $whyNotWritable = null,
     ) {
         parent::__construct($layouts, $projector, $labels, $options);
     }
+
+    /** @var array{0: string, 1: string, 2: string}|null the record opened last: its collection, its schema and its id */
+    private ?array $opened = null;
 
     /** The kinds of change the history names, and the operations of Storage's versions each one covers. */
     public const HISTORY_KINDS = [
@@ -386,6 +393,8 @@ final class StoragePropertyViewPort extends PropertyViewPort
             return ['answer' => 'refused', 'reason' => 'record_unknown'];
         }
         $permissions = is_array($base['permissions'] ?? null) ? $base['permissions'] : [];
+        // What a file is taken for (storeFile(), which the panel calls right after it opened the record).
+        $this->opened = [$collection, $structure->schema->schemaId, $record->recordId];
         // A record of a publishable storage says where it is out; «Опубликовать» stands in the panel's foot.
         $binding = $this->publication?->binding($actor, $scope, $collection);
         $publication = $this->publication?->publication();
@@ -537,7 +546,18 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @return array<string,string>|null */
     protected function storeFile(string $actor, string $scope, string $collection, \Illuminate\Http\UploadedFile $file): ?array
     {
-        return $this->fileStore?->store($actor, $scope, $file);
+        if ($this->fileStore === null) {
+            return null;
+        }
+        // The file is for the record the panel has just opened: a record of an archived space takes no file, as its
+        // save would take no value (StorageRejected, SitePageSpaces::ARCHIVED). Nothing is stored before this.
+        $opened = $this->opened !== null && $this->opened[0] === $collection ? $this->opened : null;
+        $why = $this->whyNotWritable === null || $opened === null ? null : ($this->whyNotWritable)($opened[1], $opened[2]);
+        if ($why !== null) {
+            throw new StorageRejected($why);
+        }
+
+        return $this->fileStore->store($actor, $scope, $file);
     }
 
     protected function conflictReason(): string
@@ -567,7 +587,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
 
             return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : null;
         }
-        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_')) {
+        // The refusal of an archived space has its words with the site's pages' (owner 2026-12-08: the space is restored
+        // by the site's administrator, on «Пространства»).
+        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_') || $reason === \Larena\Storage\SitePage\SitePageSpaces::ARCHIVED) {
             $container = \Illuminate\Container\Container::getInstance();
             $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.site_pages.refusals.'.$reason) : null;
 

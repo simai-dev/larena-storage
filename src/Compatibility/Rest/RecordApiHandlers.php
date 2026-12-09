@@ -22,6 +22,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\RecordOperationHandlers;
+use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use stdClass;
 use Throwable;
@@ -80,6 +81,8 @@ final class RecordApiHandlers
         SpaceRecordArea::OUTSIDE => [404, 'storage_record_unknown'],
         SpaceRecordArea::DENIED => [403, 'access_denied'],
         'storage_record_schema_not_current' => [409, null],
+        // The record lies in an archived space: it is written again once the space is restored.
+        SitePageSpaces::ARCHIVED => [409, null],
         // The schema is there (its head was read): the named version is not one of its versions, so not the current one.
         'storage_schema_version_unknown' => [409, 'storage_record_schema_not_current'],
         'storage_record_reason_required' => [422, null],

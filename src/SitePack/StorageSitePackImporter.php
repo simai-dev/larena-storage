@@ -93,6 +93,10 @@ final class StorageSitePackImporter
         private readonly Closure $tick,
         private readonly Closure $emit,
         private readonly ?SiteBindings $siteBindings = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space). The tree's
+        // edges are written here, not through DatabaseRecordRelations, so the rule is asked here as well.
+        /** @var (Closure(string, string...): ?string)|null */
+        private readonly ?Closure $whyNotWritable = null,
     ) {
         $descriptor = is_array($import['descriptor'] ?? null) ? $import['descriptor'] : [];
         $keys = [];
@@ -587,6 +591,14 @@ final class StorageSitePackImporter
                 $counts['relations_dropped'] = ($counts['relations_dropped'] ?? 0) + 1;
 
                 return $counts;
+            }
+            // A page is not put under a page of an archived space (larena-specs: an archived scope takes no write), as
+            // the tree itself refuses it. The edge is written here because DatabaseRecordRelations::define() cannot
+            // write it as an import must: with the pack's own order, without failing on an edge a resumed run has
+            // written already, and without the tree's listeners. The run fails with the reason and leaves nothing.
+            $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, $from, $to);
+            if ($why !== null) {
+                throw new StorageRejected($why);
             }
             $childPath = $parentPath->child($from);
             $path = $childPath->toString();

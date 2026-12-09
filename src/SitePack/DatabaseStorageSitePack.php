@@ -39,6 +39,7 @@ use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use stdClass;
 use Throwable;
@@ -152,6 +153,12 @@ final class DatabaseStorageSitePack implements StorageSitePack
         // The site's data rules (larena/licensing): an import whose records do not all fit under the plan's limit is
         // refused before it starts; each record is asked again where it is written (VersionedStorage).
         private readonly ?StorageDataWrites $dataWrites = null,
+        // Why a record takes no write now (SitePageSpaces::whyNotWritable()): an import puts no page under a page of an
+        // archived space; each record is asked again where it is written (VersionedStorage).
+        /** @var (Closure(string, string...): ?string)|null */
+        private readonly ?Closure $whyNotWritable = null,
+        // Says in the audit when an import's rollback removed records of an archived space (it writes past the archive).
+        private readonly ?ArchivedSpaceMaintenance $archivedSpaces = null,
     ) {
         $this->runs = new StorageSitePackRuns($database);
         $this->files = $files ?? new UnavailableStorageSitePackFiles();
@@ -677,6 +684,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
                     $this->emit($type, $current, $current->correlationId, ['package_id' => $current->packageId] + $details);
                 },
                 $this->siteBindings,
+                $this->whyNotWritable,
             );
             $importer->walk($source, $run->phase, self::decode($row->cursor), self::ints(self::decode($row->counts_json)), (int) $row->done);
         } finally {
@@ -1096,6 +1104,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
         $row = $this->runs->row($runRef);
         if ($row !== null && (string) $row->kind === StorageSitePackRun::KIND_IMPORT) {
             $import = self::decode($row->options_json)['import'] ?? null;
+            $touched = is_array($import) ? $this->archivedSpacesOfRollback($row, $import) : [];
             if (is_array($import) && ($import['merge'] ?? false) === true) {
                 // Into an adopted structure: only the records this run wrote go, never those of a run that ended;
                 // the structure stays.
@@ -1112,6 +1121,14 @@ final class DatabaseStorageSitePack implements StorageSitePack
                     is_string($import['structure_id'] ?? null) ? $import['structure_id'] : null,
                     is_string($import['schema_id'] ?? null) ? $import['schema_id'] : null,
                 );
+            }
+            if ($touched !== [] && is_string($import['schema_id'] ?? null)) {
+                try {
+                    $this->archivedSpaces?->record(ArchivedSpaceMaintenance::IMPORT_ROLLBACK, $touched, (string) $row->actor, $import['schema_id'],
+                        $this->correlationId(is_string($row->correlation_id ?? null) ? $row->correlation_id : null), ['run_ref' => $runRef]);
+                } catch (Throwable) {
+                    // The rollback is done; an audit that cannot be written does not bring the records back.
+                }
             }
             $this->runs->clearIdsBut($runRef, StorageSitePackRuns::ID_KIND_FILE);
             if ($withArchive) {
@@ -1306,6 +1323,52 @@ final class DatabaseStorageSitePack implements StorageSitePack
             throw new StorageRejected(StorageEncryptionPolicy::UNAVAILABLE);
         }
         $this->keys->assertAvailable();
+    }
+
+    /**
+     * The archived spaces whose records an import's rollback is about to remove: asked before the records go, while
+     * the tree still says where they lie. A merge run removes only the records it wrote (the targets of its id map);
+     * a run into its own structure removes every record of it.
+     *
+     * @param array<array-key, mixed> $import
+     * @return list<string>
+     */
+    private function archivedSpacesOfRollback(stdClass $row, array $import): array
+    {
+        $schemaId = $import['schema_id'] ?? null;
+        if ($this->archivedSpaces === null || !is_string($schemaId) || (string) $row->state === StorageSitePackRun::STATE_DONE) {
+            return [];
+        }
+        try {
+            if (($import['merge'] ?? false) !== true) {
+                return $this->archivedSpaces->spaces($schemaId);
+            }
+            $targets = [];
+            $after = null;
+            $correlationId = (string) ($row->correlation_id ?? '');
+            do {
+                $rows = $this->runs->idsAfter((string) $row->run_ref, StorageSitePackRuns::ID_KIND_RECORD, null, $after, 500);
+                $mappedTo = [];
+                foreach ($rows as $mapped) {
+                    $after = (string) $mapped->source_ref;
+                    if (is_string($mapped->target_ref) && $mapped->target_ref !== '') {
+                        $mappedTo[] = $mapped->target_ref;
+                    }
+                }
+                // Only what the rollback removes (StorageSitePackImporter::discardMerged()): the records whose first
+                // version this run wrote, not the person's records the pack's were matched to.
+                if ($mappedTo !== [] && $correlationId !== '') {
+                    foreach ($this->database->table('larena_storage_record_versions')->where('schema_id', $schemaId)->whereIn('record_id', $mappedTo)
+                        ->where('revision', 1)->where('correlation_id', \Larena\Storage\Runtime\VersionedStorage::recordCorrelationId($correlationId))->pluck('record_id')->all() as $written) {
+                        $targets[] = (string) $written;
+                    }
+                }
+            } while (count($rows) === 500);
+
+            return $targets === [] ? [] : $this->archivedSpaces->spaces($schemaId, $targets);
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     /** @param array<string, int|string|bool|null> $details */

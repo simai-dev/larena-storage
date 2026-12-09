@@ -256,8 +256,8 @@ value stays the sign with `present: false`.
   the site's data rules (a plan's limit, the storage of a removed addon) is 409
   with the rule's own code or `storage_data_write_refused`.
 - 409 `storage_record_space_archived` — a write of a page into an archived
-  space. **After the release of the archive block**: this code is not in `main`
-  yet.
+  space (a create, an update, clearing a field among them): the record is
+  written again once the space is restored.
 - 422: `storage_record_reason_required`, `storage_record_reason_invalid`,
   `storage_record_required_field_missing`, `storage_record_unknown_field`,
   `storage_record_field_invalid`, `storage_record_values_invalid`,
