@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\DocumentPort;
 
 use Illuminate\Database\ConnectionInterface;
+use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -16,7 +17,9 @@ use Throwable;
  * ended) is session-expired, a reader who may not read the record is access-denied, a record that is not there is
  * not-found, a store that cannot be reached is storage-unavailable; else the port over the record with the rights
  * of the reader (an archived record is not written). The element announces `history`, and `publish` when the binding
- * names a site; `levels` (area inheritance) comes later, so every page carries all of its areas.
+ * names a site; `levels` (area inheritance) comes later, so every page carries all of its areas. Where the host
+ * binds a DocumentPublishCheck, a publication and a rollback ask it first: a document the site would not show is refused `invalid`
+ * with the check's diagnostics, and the draft stays as saved.
  */
 final readonly class DatabaseDocumentPorts
 {
@@ -25,6 +28,8 @@ final readonly class DatabaseDocumentPorts
         private StorageWorkbench $workbench,
         private PublicationLifecycle $publications,
         private DocumentPortRights $rights,
+        private ?LocalizedValues $translations = null,
+        private ?DocumentPublishCheck $publishCheck = null,
     ) {
     }
 
@@ -54,6 +59,9 @@ final readonly class DatabaseDocumentPorts
         }
         $element = new DocumentPortElement($binding->target, $binding->languages, $binding->capabilities(), $binding->limits, $rights);
 
-        return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor));
+        $check = $this->publishCheck;
+
+        return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
+            $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document));
     }
 }

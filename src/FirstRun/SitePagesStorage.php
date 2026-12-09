@@ -70,6 +70,14 @@ final readonly class SitePagesStorage
      */
     public const STATES_FIELD = 'node_states';
 
+    /**
+     * «Страница»: the page's document as the page editor writes it (Property composition@1: one Composition Document per
+     * language under the record's one revision; the document port stands on it, DocumentPort). The site shows the
+     * published revision's document of the request's language (SitePageDocument); a page that has one shows it instead
+     * of its `body` or `blocks`, which stay until the pages made before are moved.
+     */
+    public const DOCUMENT_FIELD = 'document';
+
     public const KIND_STATIC = 'static';
 
     public const KIND_DYNAMIC = 'dynamic';
@@ -95,6 +103,7 @@ final readonly class SitePagesStorage
         'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
         'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks', 'records_storage' => 'Gives out records of', 'visible_in_menu' => 'Show in menus',
         'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template', 'node_states' => 'States',
+        'document' => 'Page',
         'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
     ];
 
@@ -167,7 +176,7 @@ final readonly class SitePagesStorage
                 $added = [];
                 // A storage of records with addresses gets only what it shares with pages: the fields for search engines.
                 $wanted = $storage['records'] ? $this->seoFields($last)
-                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50), ...$this->nodeFields($last + 90)];
+                    : [...$this->contentFields($last), $this->recordsField($last + 40), $this->menuField($last + 50), ...$this->seoFields($last + 50), ...$this->nodeFields($last + 90), $this->documentField($last + 130)];
                 foreach ($wanted as $field) {
                     if (!in_array($field['key'], $present, true)) {
                         $added[] = $field;
@@ -312,6 +321,18 @@ final readonly class SitePagesStorage
         ];
     }
 
+    /**
+     * The page's document (DOCUMENT_FIELD): optional and public as the page's content is. It is not `localized`: its one
+     * value holds every language's document, so a publication of the record's revision publishes them together.
+     *
+     * @return array<string, mixed>
+     */
+    public function documentField(int $position, ?string $locale = null): array
+    {
+        return ['key' => self::DOCUMENT_FIELD, 'label' => $this->word(self::DOCUMENT_FIELD, $locale), 'position' => $position, 'type' => 'composition', 'type_version' => 1,
+            'required' => false, 'visibility' => 'public', 'constraints' => []];
+    }
+
     /** @return array<string, mixed> */
     private function menuField(int $position, ?string $locale = null): array
     {
@@ -356,6 +377,7 @@ final readonly class SitePagesStorage
             $this->menuField(100, $locale),
             ...$this->seoFields(100, $locale),
             ...$this->nodeFields(140, $locale),
+            $this->documentField(180, $locale),
         ]];
     }
 

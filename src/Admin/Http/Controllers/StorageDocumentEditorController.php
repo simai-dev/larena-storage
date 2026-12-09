@@ -226,6 +226,9 @@ final readonly class StorageDocumentEditorController
             'published_now' => $this->word('page.published_now'),
             'unsaved' => $this->word('page.unsaved'),
             'refused' => $this->word('page.refused'),
+            // A publication the site's check refused: the heading of the host's notice, and the note where the check gave no words of its own.
+            'not_published' => $this->word('page.not_published'),
+            'not_shown' => $this->word('page.not_shown'),
             'reasons' => $reasons,
             'save_reasons' => $saves,
         ];

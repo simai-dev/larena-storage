@@ -112,6 +112,8 @@ return [
                 'published_now' => 'The page is published.',
                 'unsaved' => 'Not published: the latest changes are not saved.',
                 'refused' => 'Not published. Try again.',
+                'not_published' => 'The page is not published',
+                'not_shown' => 'The page has a block the site cannot show yet. Remove or replace it to publish.',
                 'save_reasons' => [
                     'access-denied' => 'The changes are not saved: you may not change this page. It cannot be published.',
                     'session-expired' => 'The changes are not saved: sign in again. The page can be published once they are saved.',
@@ -126,6 +128,9 @@ return [
                     'storage-unavailable' => 'Not published: the storage does not answer. Try later.',
                 ],
             ],
+            'not_shown' => 'The block «:block» cannot be shown on the site yet. Remove or replace it and publish again. The draft is saved.',
+            'not_shown_fault' => 'The block «:block» holds something the site cannot show (:reason). Fix or remove it and publish again. The draft is saved.',
+            'not_shown_document' => 'The page cannot be shown on the site as it is (:reason), so it was not published. The draft is saved.',
         ],
         'jobs' => [
             'title' => 'Background jobs',
@@ -934,7 +939,7 @@ return [
             'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
             'visible_in_menu' => 'Show in menus',
             'records_storage' => 'Gives out records of',
-            'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template', 'node_states' => 'States',
+            'node_kind' => 'Node type', 'node_kind_static' => 'Static', 'node_kind_dynamic' => 'Dynamic', 'node_template' => 'Address template', 'node_states' => 'States', 'document' => 'Page',
             'slug' => 'Address', 'title' => 'Title', 'order_index' => 'Order', 'target' => 'Target', 'description' => 'Description',
             'content_mode' => 'Content form', 'body' => 'Text', 'blocks' => 'Blocks',
             'content_mode_text' => 'Text', 'content_mode_blocks' => 'Blocks',
