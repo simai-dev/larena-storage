@@ -107,11 +107,11 @@ try {
     };
     $versions = static fn (): int => $connection->table('larena_storage_record_versions')->count();
 
-    // What REST reads: the plain fields as they are, each encrypted one as the JSON text of its envelope.
+    // What REST reads: the plain fields as they are, each encrypted one as the sign that it has a value.
     [$revision, $seen] = $read();
     $expect($revision === 1 && ($seen['title'] ?? null) === 'Ada', 'the record is read over REST');
     foreach (array_keys($secrets) as $key) {
-        $expect(is_string($seen[$key] ?? null) && StorageFieldEnvelope::isEnvelope(json_decode($seen[$key], true)), $key . ' is read as its envelope');
+        $expect(($seen[$key] ?? null) === ['encrypted' => true, 'present' => true], $key . ' is read as the sign of a value');
     }
     // The values a client sends for the next version: the record's own service fields as read, the secrets in plaintext.
     $plain = array_diff_key($seen, $secrets);
@@ -140,7 +140,8 @@ try {
             }
             // The version is read: over REST, by the storage, by the workbench.
             [, $values] = $read();
-            $expect(!array_key_exists($key, $values) && array_keys($values) === array_values(array_diff(array_keys($seen), [$key])), $key . ' sent as ' . $form . ' is not read back, the other fields are');
+            $expect(($values[$key] ?? null) === ['encrypted' => true, 'present' => false] && array_keys($values) === array_keys($seen)
+                && $values === array_replace($seen, [$key => ['encrypted' => true, 'present' => false]]), $key . ' sent as ' . $form . ' is read as an encrypted field without a value, the other fields as they were');
             $current = $storage->readAdminCurrentVersion($schemaId, (string) $connection->table('larena_storage_records')->where('record_id', $recordId)->value('owner_ref'), $admin);
             $expect($current !== null && !array_key_exists($key, $current->values), $key . ' sent as ' . $form . ': the storage reads the version');
             $expect(!array_key_exists($key, $workbench->readRecord($scope, 'workbench.people', $recordId, $admin)->values), $key . ' sent as ' . $form . ': the workbench reads the version');
