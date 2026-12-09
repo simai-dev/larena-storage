@@ -9,7 +9,6 @@ use Larena\Access\Runtime\SpaceReadDecision;
 use Larena\Core\Contracts\ScopeRecord;
 use Larena\Core\Contracts\ScopeRegistry;
 use Larena\Core\Enums\ScopeKind;
-use Larena\Core\Scope\ScopeRef;
 use Larena\Storage\Contracts\PublishedReadVisibility;
 
 /**
@@ -43,7 +42,8 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
     {
         $inner = $this->inner->filterFor($actor, $roleRefOrSchemaId, $scopeRef);
         // Archived spaces are counted: a site whose only space is archived still has pages nobody reads.
-        if ($this->scopes->list(ScopeKind::Space, true) === []) {
+        $listed = $this->scopes->list(ScopeKind::Space, true);
+        if ($listed === []) {
             return $inner;
         }
         $schemaId = $roleRefOrSchemaId === SitePagePath::ROLE ? $this->tree->schemaOf($scopeRef) : $roleRefOrSchemaId;
@@ -52,7 +52,9 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
         }
         // A new memory of the space roots for every filter: this object lives as long as the process (a queue worker,
         // Octane), and a page that becomes a space root later must be closed at once, not on the next start.
-        $spaces = new SitePageSpaces($this->tree, $this->scopes);
+        // The spaces are the ones just listed, and a tree or a menu that asks many pages reads the tree once: before,
+        // every page a filter was asked cost a read of its edge and a read of the scope of each page above it.
+        $spaces = (new SitePageSpaces($this->tree, $this->scopes))->knowing($listed);
         if ($this->tree->sitesOf($schemaId) !== []) {
             $spaceOf = static fn (string $recordId): array => $spaces->readPathOf($schemaId, $recordId);
         } else {
@@ -64,16 +66,11 @@ final readonly class SpacePublishedReadVisibility implements PublishedReadVisibi
             }
             $spaceOf = static fn (string $recordId): array => $path;
         }
-        $scopes = $this->scopes;
 
         return self::narrow(
             $inner,
             $spaceOf,
-            static function (string $space) use ($scopes): ?ScopeRecord {
-                $ref = ScopeRef::tryParse($space);
-
-                return $ref === null ? null : $scopes->read($ref);
-            },
+            static fn (string $space): ?ScopeRecord => $spaces->knownSpace($space),
             $this->decision,
             $actor,
         );

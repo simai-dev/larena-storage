@@ -24,6 +24,26 @@
 # the record's values as a whole: a field that is not sent loses its value, so
 # read the record first and send every field the next version keeps.
 #
+# To clear a field, send it with no value: `null`, an empty (or blank) string or
+# an empty list, whatever the field's type. Such a field is left out of the
+# written version, as in the admin's card; a required field sent so is refused
+# with `required_field_missing`, and a field the schema has not is refused with
+# `unknown_field` whatever its value. A write whose every field is sent with no
+# value leaves the record without values (in a schema with no required field);
+# `values` itself must name at least one field (`request_invalid` otherwise).
+# docs/developer/record-rest-api.md has the whole contract.
+#
+# An encrypted field never travels as ciphertext. A read answers, for each
+# encrypted field of the record's schema, the sign `{"encrypted": true,
+# "present": true|false}` in place of a value; its plaintext is answered only
+# for the fields named in `reveal`, to a subject that holds
+# `storage.workbench.record.decrypt` (critical, audited as
+# `storage.field.revealed`), the right the admin reveals with. An update keeps
+# an encrypted field that is not sent, and one sent back as its sign; a
+# plaintext replaces it, and `null`, `""` or `[]` clear it. An encryption
+# envelope sent as a value (the object or its JSON text) is 422
+# `storage_record_encrypted_envelope_rejected`.
+#
 # Times (`updated_at`) are ISO 8601 with the offset (`2026-12-08T10:15:00+00:00`):
 # when the returned version was written. `updated_by` is the subject that wrote
 # it (`user:…`, `service:…`), a reference and nothing more.
@@ -280,9 +300,16 @@ operations:
               additionalProperties: false
               properties:
                 key: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', maxLength: 64}
+                # null, '' and [] are «no value»: in a write the field is left out of the version (cleared).
+                # The object is the sign of an encrypted field, in place of its value: a read answers it
+                # (`present`: the field has a value), and a write that sends it back leaves the field as it is.
                 value:
-                  type: [string, integer, number, boolean, 'null', array]
+                  type: [string, integer, number, boolean, 'null', array, object]
                   items: {type: [string, integer, number, boolean, 'null']}
+                  additionalProperties: false
+                  properties:
+                    encrypted: {type: boolean}
+                    present: {type: boolean}
               required: [key, value]
           # Why the write is made, 1-500 characters; it goes to the Audit event.
           reason: &reason {type: string, minLength: 1, maxLength: 500}
@@ -324,7 +351,7 @@ operations:
       version: v1
     docs:
       summary: Create a record
-      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). A field sent with no value (null, an empty string or an empty list) is left out of the record; a required one is refused. Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.read
@@ -348,6 +375,8 @@ operations:
           # Exactly one of the two names the record.
           owner_ref: *owner_ref
           record_id: *record_id
+          # Encrypted fields to answer in plaintext, their keys comma-separated: needs storage.workbench.record.decrypt.
+          reveal: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}(,[a-z][a-z0-9_]{0,63}){0,49}$', maxLength: 3250}
         required: [schema_id]
       body: *empty_request_object
     response:
@@ -394,7 +423,7 @@ operations:
       version: v1
     docs:
       summary: Read a record
-      description: Returns the current version of one record of a schema, named by its owner ref or by its record id (exactly one of the two) - its values as stored, its revision, whether it is archived, and when and by which subject its current version was written. Needs storage.record.read. 404 storage_schema_unknown or storage_record_unknown; a record of another schema is not there.
+      description: Returns the current version of one record of a schema, named by its owner ref or by its record id (exactly one of the two) - its values as stored (an encrypted field as the sign that it has a value, never its ciphertext; its plaintext only when named in reveal, which needs storage.workbench.record.decrypt), its revision, whether it is archived, and when and by which subject its current version was written. Needs storage.record.read. 404 storage_schema_unknown or storage_record_unknown; a record of another schema is not there.
       tags: [Storage, Records]
 
   - key: storage.record.update
@@ -424,7 +453,7 @@ operations:
           schema_version: *schema_version
           # The revision the caller read; the write is refused when the record has moved on.
           expected_revision: {type: integer, minimum: 1}
-          # Every field of the next version: a field left out loses its value.
+          # Every field of the next version: a field left out, or sent with no value, loses its value.
           values: *values
           # Required when the schema's changes need a reason.
           reason: *reason
@@ -443,5 +472,5 @@ operations:
       version: v1
     docs:
       summary: Update a record
-      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]

@@ -330,7 +330,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                         || !hash_equals((string) $version->content_hash, $expected->contentHash)) {
                         throw new StorageRejected('storage_schema_migration_record_incompatible');
                     }
-                    $values = $this->normalizer->decodeObject((string) $version->values_json, 'storage_record_values_corrupt');
+                    $values = $this->normalizer->decodeValues((string) $version->values_json);
                     if (!hash_equals(hash('sha256', $this->normalizer->canonicalJson($values)), $expected->contentHash)) {
                         throw new StorageRejected('storage_schema_migration_record_incompatible');
                     }
@@ -557,7 +557,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                 || !hash_equals((string) $headRow->current_hash, (string) $version->content_hash)) {
                 throw new StorageRejected('storage_schema_migration_record_incompatible');
             }
-            $values = $this->normalizer->decodeObject((string) $version->values_json, 'storage_record_values_corrupt');
+            $values = $this->normalizer->decodeValues((string) $version->values_json);
             if (!hash_equals(hash('sha256', $this->normalizer->canonicalJson($values)), (string) $headRow->current_hash)) {
                 throw new StorageRejected('storage_schema_migration_record_incompatible');
             }

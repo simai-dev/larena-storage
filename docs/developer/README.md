@@ -62,6 +62,9 @@ Canonical evidence:
 6. Read `docs/developer/testing.md` before changing implementation.
 7. Read `docs/developer/troubleshooting.md` when a smoke or evidence check
    reports a degraded state.
+8. Read `docs/developer/record-rest-api.md` when a client reaches records over
+   REST by a token: the envelope, idempotency, refusals and how a field is
+   cleared.
 
 ## Canonical Source Rules
 
