@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Larena\Storage\SitePage;
 
+use Larena\Core\Contracts\ScopeRecord;
 use Larena\Core\Contracts\ScopeRegistry;
 use Larena\Core\Enums\ScopeKind;
 use Larena\Core\Enums\ScopeStatus;
 use Larena\Core\Scope\ScopeRef;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
+use Larena\Storage\Runtime\RelationPath;
 use Larena\Storage\Runtime\StarterStructureRoles;
 
 /**
@@ -53,8 +55,45 @@ final class SitePageSpaces
     /** @var array<string, bool> record id => whether a space scope is named by it, live or archived */
     private array $boundaries = [];
 
+    /** @var array<string, ScopeRecord>|null root record id => its space scope, every one there is, once knowing() named them */
+    private ?array $known = null;
+
+    /** @var array<string, array<string, list<string>>> schema => record id => its read path, asked before (knowing()) */
+    private array $readPaths = [];
+
+    /** @var array<string, array<string, string>> schema => record id => tree path of every page under a space (knowing()) */
+    private array $under = [];
+
     public function __construct(private readonly SitePageTree $tree, private readonly ScopeRegistry $scopes)
     {
+    }
+
+    /**
+     * Every space scope there is, archived too, read by the caller in one list (ScopeRegistry::list(ScopeKind::Space,
+     * true)): this object then asks no scope again, and reads the tree once for many pages instead of once a page. For
+     * one who asks many pages in one go and lives no longer than that (the published read's filter): a tree and a menu
+     * asked the scope and the tree's edge of every page they drew. What is answered is what was answered before — a
+     * space scope exists exactly when the list has it, and a page's way up is read from its own edge.
+     *
+     * @param list<ScopeRecord> $spaces
+     */
+    public function knowing(array $spaces): self
+    {
+        $this->known = [];
+        foreach ($spaces as $space) {
+            $ref = $space->ref->toString();
+            if (str_starts_with($ref, self::KIND . ':')) {
+                $this->known[substr($ref, strlen(self::KIND) + 1)] = $space;
+            }
+        }
+
+        return $this;
+    }
+
+    /** The space scope a page is the root of, from the list knowing() was given; null when it is none or not listed. */
+    public function knownSpace(string $spaceRef): ?ScopeRecord
+    {
+        return str_starts_with($spaceRef, self::KIND . ':') ? ($this->known[substr($spaceRef, strlen(self::KIND) + 1)] ?? null) : null;
     }
 
     /** The scope of the space rooted at a page, whether or not it exists yet. */
@@ -104,9 +143,46 @@ final class SitePageSpaces
      */
     public function readPathOf(string $schemaId, string $recordId): array
     {
+        if ($this->known !== null) {
+            return $this->readPaths[$schemaId][$recordId] ??= $this->knownReadPathOf($schemaId, $recordId);
+        }
         $path = [];
         foreach ([$recordId, ...array_reverse($this->tree->ancestors($schemaId, $recordId))] as $candidate) {
             if ($this->isReadBoundary($candidate)) {
+                $path[] = self::scopeRefOf($candidate);
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * readPathOf() with the spaces known: the first page asked reads its own edge, as before (a page's own read asks
+     * one); a second page brings the edges of every page under a space in one read, and no page after it asks again. A
+     * page that read does not hold has no space above it, so it is in its own space when it is a root and in none
+     * otherwise — what its edge would have said.
+     *
+     * @return list<string>
+     */
+    private function knownReadPathOf(string $schemaId, string $recordId): array
+    {
+        if ($this->known === [] || $this->known === null) {
+            return [];
+        }
+        if (!isset($this->under[$schemaId])) {
+            if (($this->readPaths[$schemaId] ?? []) === []) {
+                $ancestors = $this->tree->ancestors($schemaId, $recordId);
+            } else {
+                $this->under[$schemaId] = $this->tree->pathsUnder($schemaId, array_map('strval', array_keys($this->known)));
+            }
+        }
+        if (!isset($ancestors)) {
+            $own = $this->under[$schemaId][$recordId] ?? null;
+            $ancestors = $own === null ? [] : array_values(array_diff(RelationPath::parse($own)->ancestorIds(), [$recordId]));
+        }
+        $path = [];
+        foreach ([$recordId, ...array_reverse($ancestors)] as $candidate) {
+            if (isset($this->known[$candidate])) {
                 $path[] = self::scopeRefOf($candidate);
             }
         }
@@ -389,6 +465,9 @@ final class SitePageSpaces
     /** Whether a page is the root of a live space: whether its space scope exists and is active. */
     public function isSpaceRoot(string $recordId): bool
     {
+        if ($this->known !== null) {
+            return isset($this->known[$recordId]) && $this->known[$recordId]->status === ScopeStatus::Active;
+        }
         if (!array_key_exists($recordId, $this->roots)) {
             $ref = ScopeRef::tryParse(self::scopeRefOf($recordId));
             $record = $ref === null ? null : $this->scopes->read($ref);
@@ -401,6 +480,9 @@ final class SitePageSpaces
     /** Whether a page is the root of a space the published read asks: its space scope exists, live or archived. */
     public function isReadBoundary(string $recordId): bool
     {
+        if ($this->known !== null) {
+            return isset($this->known[$recordId]);
+        }
         if (!array_key_exists($recordId, $this->boundaries)) {
             $ref = ScopeRef::tryParse(self::scopeRefOf($recordId));
             $this->boundaries[$recordId] = $ref !== null && $this->scopes->read($ref) !== null;

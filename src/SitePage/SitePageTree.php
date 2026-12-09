@@ -123,6 +123,35 @@ final readonly class SitePageTree
     }
 
     /**
+     * The tree path of every page that lies under one of the pages given, by its own edge: page => path. One read for
+     * a tree or a menu that asks many pages (SitePageSpaces), instead of ancestors() once a page. A path is matched by
+     * its segments, not by the path of the page above, so a page is found by what its own row says, as ancestors()
+     * reads it; a wildcard in an id can only bring a row too many, and the caller reads each path itself.
+     *
+     * @param list<string> $recordIds
+     * @return array<string, string>
+     */
+    public function pathsUnder(string $schemaId, array $recordIds): array
+    {
+        $paths = [];
+        foreach (array_chunk(array_values(array_unique($recordIds)), 40) as $chunk) {
+            $rows = $this->edges($schemaId)->where(static function ($query) use ($chunk): void {
+                foreach ($chunk as $recordId) {
+                    $query->orWhere('path', 'like', $recordId . RelationPath::SEPARATOR . '%')
+                        ->orWhere('path', 'like', '%' . RelationPath::SEPARATOR . $recordId . RelationPath::SEPARATOR . '%');
+                }
+            })->get(['from_record_id', 'path']);
+            foreach ($rows as $row) {
+                if (is_string($row->path) && $row->path !== '') {
+                    $paths[(string) $row->from_record_id] = $row->path;
+                }
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
      * The pages under a page, at most $limit.
      *
      * @return list<string>

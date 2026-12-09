@@ -484,6 +484,7 @@
     "tests/Integration/SpaceRecordAreaTest.php",
     "tests/Integration/ArchivedSpaceStaysClosedTest.php",
     "tests/Integration/ClosedSpaceMenuTest.php",
+    "tests/Integration/SpaceReadPathOnceTest.php",
     "tests/Integration/SpaceNodeRecordsStayClosedTest.php",
     "tests/Integration/ArchivedSpaceWritesTest.php",
     "tests/Integration/StorageSchemaEvolutionTest.php",
