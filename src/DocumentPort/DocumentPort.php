@@ -73,12 +73,18 @@ final class DocumentPort
         private readonly ?DocumentPortElement $element,
         private readonly ?DocumentPortStore $store,
         private readonly ?string $refusal,
+        private readonly ?\Closure $publishCheck = null,
     ) {
     }
 
-    public static function bound(DocumentPortElement $element, DocumentPortStore $store): self
+    /**
+     * @param (\Closure(string, array<string, mixed>): list<array<string, mixed>>)|null $publishCheck the host's check
+     *        of a document before it is published (DocumentPublishCheck for this element): the language and its
+     *        document in, the diagnostics that refuse the publication out
+     */
+    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null): self
     {
-        return new self($element, $store, null);
+        return new self($element, $store, null, $publishCheck);
     }
 
     /**
@@ -119,9 +125,9 @@ final class DocumentPort
         /** @var array<string, mixed> $payload */
         try {
             return match ($intent) {
-                'document.load' => $this->load(),
+                'document.load' => $this->withNotShown($this->load()),
                 'document.resolve' => $this->resolve($payload),
-                'document.save' => $this->save($payload),
+                'document.save' => $this->withNotShown($this->save($payload)),
                 'history.list' => $this->history($payload),
                 'document.restore' => $this->restore($payload),
                 'document.publish' => $this->publish($payload),
@@ -372,6 +378,11 @@ final class DocumentPort
         }
         $published = array_values(array_filter($languages ?? $element->languages,
             static fn (string $language): bool => array_key_exists($language, $current['values'])));
+        // A page the site would not show is not put out: the host's check names the blocks, the draft stays as saved.
+        $kept = $this->notShown($published, $current['values']);
+        if ($kept !== []) {
+            return self::refused('invalid', ['diagnostics' => $kept], 'not-shown-on-site');
+        }
         $publication = $this->store()->publish($revision, $published, null, ['intent' => 'document.publish', 'client_key' => $key, 'params_hash' => $hash]);
 
         return self::applied(['publication' => $publication]);
@@ -406,6 +417,12 @@ final class DocumentPort
         }
         if ($from === null) {
             return self::refused('not-found');
+        }
+        // The same rule as a publication: the site does not get a page it would not show. A publication made before
+        // the rule (or past the editor) may hold such a block; it is not put back, and what is out stays out.
+        $kept = $this->notShown($from['languages'], $this->store()->valuesAt($from['revision']) ?? []);
+        if ($kept !== []) {
+            return self::refused('invalid', ['diagnostics' => $kept], 'not-shown-on-site');
         }
         $made = $this->store()->publish($from['revision'], $from['languages'], $from['id'], ['intent' => 'document.rollback', 'client_key' => $key, 'params_hash' => $hash]);
 
@@ -806,6 +823,61 @@ final class DocumentPort
         }
 
         return $region;
+    }
+
+    /**
+     * The host's word ahead of a publication, beside the answer: an applied load or save of an element that can be
+     * published says under `not_shown` what the host's check finds in the stored draft (the diagnostics a publication
+     * would be refused with; an empty list when nothing), so the page editor's host can say it before the person
+     * presses «Опубликовать». It stands beside `data`, not in it: the port's own data stays as the contract has it,
+     * and a host hands the editor the answer without this key. No check bound: no key.
+     *
+     * @param array<string, mixed> $answer
+     * @return array<string, mixed>
+     */
+    private function withNotShown(array $answer): array
+    {
+        $values = $answer['data']['values'] ?? null;
+        if ($this->publishCheck === null || ($answer['answer'] ?? null) !== 'applied' || !is_array($values) || $this->element === null || !$this->element->has('publish')) {
+            return $answer;
+        }
+
+        // In the order of the element's languages, the main one first.
+        $languages = array_values(array_filter($this->element->languages, static fn (string $language): bool => array_key_exists($language, $values)));
+
+        return $answer + ['not_shown' => $this->notShown($languages, $values)];
+    }
+
+    /**
+     * What the host's check finds in the documents about to be published, as diagnostics of the port.
+     *
+     * @param list<string> $languages
+     * @param array<string, mixed> $values
+     * @return list<array<string, mixed>>
+     */
+    private function notShown(array $languages, array $values): array
+    {
+        if ($this->publishCheck === null) {
+            return [];
+        }
+        $found = [];
+        foreach ($languages as $language) {
+            $document = $values[$language] ?? null;
+            if (!is_array($document)) {
+                continue;
+            }
+            foreach (($this->publishCheck)($language, $document) as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $found[] = ['code' => is_string($entry['code'] ?? null) && $entry['code'] !== '' ? $entry['code'] : 'not-shown-on-site', 'severity' => 'error',
+                    'path' => is_string($entry['path'] ?? null) ? $entry['path'] : '/values/' . $language, 'language' => $language]
+                    + array_filter($entry, static fn (mixed $value, string|int $key): bool => is_string($key) && !in_array($key, ['code', 'severity', 'path', 'language'], true)
+                        && (is_scalar($value) || $value === null), ARRAY_FILTER_USE_BOTH);
+            }
+        }
+
+        return $found;
     }
 
     private function element(): DocumentPortElement

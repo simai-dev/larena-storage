@@ -6,6 +6,7 @@ namespace Larena\Storage\DocumentPort;
 
 use Illuminate\Database\ConnectionInterface;
 use JsonException;
+use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
@@ -19,9 +20,11 @@ use Larena\Storage\Exceptions\StorageRejected;
  *   larena_storage_record_versions, unique and never reused, so one revision stands for every language of the record.
  *   A save writes the record through the workbench (its access, role checks, history keep and витрина), with the
  *   record's other fields as they are; the workbench's compare-and-swap refuses a draft that moved.
- * - A publication is the record's revision published through the publication lifecycle in each of its languages
- *   (and taken down in the element's other languages), under the site scope of the binding; the head of each
- *   language is what the site reads.
+ * - A publication is the record's revision published through the publication lifecycle in each of its languages,
+ *   under the site scope of the binding; the head of each language is what the site reads. A language the
+ *   publication leaves out (no document at that revision) is taken down only when the page has nothing else to show
+ *   there: the site's main language, and a language whose live revision has the record's fields translated, stay
+ *   live at the revision they had, and the site shows them as it did (the page's text and blocks, no document).
  * - The drafts the history lists are the versions where the document changed: an edit of the record's other fields
  *   (title, slug) keeps the document as it was and makes no draft; it moves the revision of the draft it follows.
  *   The history is read a page at a time, newest first, in chunks of versions: never every version of the record.
@@ -48,6 +51,7 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
         private readonly PublicationLifecycle $publications,
         private readonly DocumentPortBinding $binding,
         private readonly string $actor,
+        private readonly ?LocalizedValues $translations = null,
     ) {
     }
 
@@ -280,7 +284,8 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
                     $this->publications->publish($this->schemaId(), $this->binding->recordId, $site, $language, $recordRevision, $this->actor, $correlation);
                     continue;
                 }
-                if ($this->publications->head($this->schemaId(), $this->binding->recordId, $site, $language)?->isPublished() === true) {
+                $head = $this->publications->head($this->schemaId(), $this->binding->recordId, $site, $language);
+                if ($head?->isPublished() === true && !$this->standsWithoutDocument($language, $head->publishedRevision)) {
                     $this->publications->unpublish($this->schemaId(), $this->binding->recordId, $site, $language, $this->actor, $correlation);
                 }
             }
@@ -288,6 +293,23 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
 
             return $this->publication($made, $id);
         });
+    }
+
+    /**
+     * Whether a live language the publication leaves out still has a page of its own: the main language (the
+     * binding's first: the record's own values are written in it), or a language whose live revision has translated
+     * fields. Where the translations cannot be read, only the main language stands.
+     */
+    private function standsWithoutDocument(string $language, ?int $liveRevision): bool
+    {
+        if ($language === ($this->binding->languages[0] ?? null)) {
+            return true;
+        }
+        if ($this->translations === null || $liveRevision === null) {
+            return false;
+        }
+
+        return $this->translations->read($this->schemaId(), $this->binding->recordId, $liveRevision, $language) !== [];
     }
 
     public function receipt(string $clientKey): ?array
