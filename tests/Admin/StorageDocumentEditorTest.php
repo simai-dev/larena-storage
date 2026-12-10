@@ -448,6 +448,9 @@ documentEditorExpect($shown['view'] === 'larena-storage::admin.document-editor' 
     && !str_contains($html, 'Редактор страницы ещё не подключён') && str_contains($html, '<sf-editor')
     && str_contains($html, 'data-larena-document-port="') && str_contains($html, 'hidden')
     && $shown['recordPath'] === '/admin/storage/workbench.pages?record_id=' . $record->recordId . '&record_mode=view&record_page=1', 'the page draws the pinned editor', ['html' => $html]);
+// «История» opens the record's card at its versions (coordinator 09.12), the way back to the record does not.
+documentEditorExpect(str_contains($html, 'record_page=1&amp;focus=history') || str_contains($html, 'record_page=1\\u0026focus=history') || str_contains($html, 'record_page=1&focus=history'),
+    'the editor\'s history opens the card at its versions', ['html' => $html]);
 // A reader without the right to change the record sees that the page is read only.
 documentEditorExpect(str_contains((string) $page($reader)['content'], 'Только просмотр'), 'a reader is told the page is read only');
 try {
@@ -482,7 +485,7 @@ $onSite = ['binding' => $siteBinding] + $bound;
 $settingsOf = static fn (mixed $node): mixed => $node instanceof AdminSfElement ? json_decode((string) json_encode($node->props['page-settings'] ?? null), true) : false;
 $namedOf = static fn (mixed $node): mixed => $node instanceof AdminSfElement ? json_decode($node->host['data-larena-document-page'] ?? 'null', true) : false;
 $publisher = $withEditor->editorNode($onSite, ['save' => true, 'publish' => true], $base, $recordPage);
-$note = 'Черновик сохраняется сам. Посетители увидят изменения после публикации.';
+$note = 'Черновик сохраняется сам. Посетители увидят изменения после публикации. Публикуется вся запись: будут опубликованы и изменения карточки.';
 documentEditorExpect($settingsOf($publisher) === ['publish' => ['note' => $note], 'history' => []]
     && $publisher instanceof AdminSfElement && json_encode($publisher->props['page-settings']) === json_encode(['publish' => ['note' => $note], 'history' => new stdClass()]),
     'a page of a site gives its publisher publish and history', $settingsOf($publisher));

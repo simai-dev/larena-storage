@@ -846,7 +846,9 @@ final readonly class StorageSectionController
             $restored = $mode === 'edit' && $canEdit && ($draft['action'] ?? null) === 'record.update' && ($draft['record_id'] ?? null) === $recordId
                 ? $typed($values) : null;
             if ($mode === 'view') {
-                $common['context'] += $this->sealedContext($request, $structure, $recordId, $encrypted, $values);
+                $common['context'] += $this->sealedContext($request, $structure, $recordId, $encrypted, $values)
+                    // «История» of the page editor opens the record's card at its versions (coordinator 09.12).
+                    + ['versions_open' => $request->query('focus') === 'history'];
             }
             $panel = new AdminRecordPanel(...[...$common,
                 'mode' => $mode === 'edit' && $canEdit ? 'edit' : 'view',
