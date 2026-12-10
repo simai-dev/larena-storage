@@ -21,6 +21,7 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SpaceRecordArea;
@@ -28,8 +29,8 @@ use stdClass;
 use Throwable;
 
 /**
- * One record over the administration API: create, read, update (`api.yaml`, /api/v1/admin/storage/…), for a schema of
- * any package. An outside system reaches them with a bearer token on the token API, as its subject: Access decides for
+ * The records of a schema over the administration API: create, read, update, and the screen of a schema's records —
+ * list, history, archive and restore (`api.yaml`, /api/v1/admin/storage/…), for a schema of any package. An outside system reaches them with a bearer token on the token API, as its subject: Access decides for
  * that subject, and Storage's Audit events name it.
  *
  * Each endpoint runs its registry operation through RecordOperationHandlers, with the caller of the request as the
@@ -59,6 +60,10 @@ use Throwable;
  * mentions one is a text. In an update an encrypted field is kept unless the caller says otherwise: a field that is
  * not sent, and a field sent back as its sign, keep the stored value; a plaintext replaces it; `null`, an empty string
  * and an empty list clear it, as for any field. So a record read and sent back keeps its secrets.
+ *
+ * A list and a history answer values as a read does without `reveal`: an encrypted field is its sign, in every record
+ * of a page and in every version of a history (a version's envelope is ciphertext, which never leaves). A refused query
+ * names what is wrong in `error.details.violations` (`query.sort`, `query.search_fields`, …).
  */
 final class RecordApiHandlers
 {
@@ -67,6 +72,14 @@ final class RecordApiHandlers
     public const UPDATE = RecordOperationHandlers::UPDATE;
 
     public const READ = RecordOperationHandlers::READ;
+
+    public const LIST = RecordOperationHandlers::LIST;
+
+    public const HISTORY = RecordOperationHandlers::HISTORY;
+
+    public const ARCHIVE = RecordOperationHandlers::ARCHIVE;
+
+    public const UNARCHIVE = RecordOperationHandlers::UNARCHIVE;
 
     /** A write sent an encryption envelope as a value: ciphertext is never taken from a caller. */
     public const ENVELOPE_REJECTED = 'storage_record_encrypted_envelope_rejected';
@@ -94,6 +107,25 @@ final class RecordApiHandlers
         self::ENVELOPE_REJECTED => [422, null],
         StorageFieldReveal::REASON_INVALID => [422, null],
         'invalid_input' => [422, 'request_invalid'],
+        // A list's search (StorageRecordSearch).
+        'storage_record_search_schema_unknown' => [404, 'storage_schema_unknown'],
+        'storage_schema_unknown' => [404, null],
+        DatabaseStorageRecordSearch::NOT_READY => [409, null],
+        'storage_record_list_area_too_large' => [422, null],
+    ];
+
+    /** A refused query of a list or a history => the parameter it names (`error.details.violations`), and the code shown. */
+    private const QUERY_REFUSALS = [
+        'storage_record_search_invalid' => ['query.page', 'storage_record_list_invalid'],
+        'storage_record_search_text_invalid' => ['query.search', 'storage_record_list_invalid'],
+        'storage_record_search_text_field_invalid' => ['query.search_fields', 'storage_record_list_invalid'],
+        StorageEncryptionPolicy::SEARCH_UNSUPPORTED => ['query.search_fields', StorageEncryptionPolicy::SEARCH_UNSUPPORTED],
+        'storage_record_search_fields_required' => ['query.search_fields', 'storage_record_search_fields_required'],
+        'storage_record_search_sort_not_allowed' => ['query.sort', 'storage_record_list_invalid'],
+        'storage_record_search_sortable_invalid' => ['query.sort', 'storage_record_list_invalid'],
+        'storage_workbench_record_sort_invalid' => ['query.sort', 'storage_record_list_invalid'],
+        'storage_workbench_record_search_invalid' => ['query.search', 'storage_record_list_invalid'],
+        'storage_record_history_invalid' => ['query.before', 'storage_record_history_invalid'],
     ];
 
     /**
@@ -115,6 +147,179 @@ final class RecordApiHandlers
             self::READ,
             static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::read($records(), $storage(), $context, $input, $reveal),
         );
+        $handlers->register(
+            self::LIST,
+            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::listRecords($records(), $storage(), $context, $input),
+        );
+        $handlers->register(
+            self::HISTORY,
+            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::history($records(), $storage(), $context, $input),
+        );
+        foreach ([self::ARCHIVE, self::UNARCHIVE] as $operation) {
+            $handlers->register(
+                $operation,
+                static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::transition($records(), $storage(), $operation, $context, $input),
+            );
+        }
+    }
+
+    /**
+     * A page of the schema's current records: `state` active (default), archived or all; `search` in `search_fields`
+     * (comma-separated; every text field of the schema that is not encrypted when not named); `sort` up to three keys
+     * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100).
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private static function listRecords(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input): array
+    {
+        $query = self::part($input, 'query');
+        $schemaId = self::text($query, 'schema_id');
+        $metadata = [
+            'schema_id' => $schemaId,
+            'state' => $query['state'] ?? 'active',
+            'page' => self::number($query, 'page', 1),
+            'limit' => self::number($query, 'limit', RecordOperationHandlers::LIST_PAGE),
+        ];
+        if (array_key_exists('search', $query)) {
+            $metadata['search'] = self::text($query, 'search');
+        }
+        if (array_key_exists('search_fields', $query)) {
+            $metadata['search_fields'] = explode(',', self::text($query, 'search_fields'));
+        }
+        $sort = [];
+        foreach (isset($query['sort']) ? explode(',', self::text($query, 'sort')) : [] as $key) {
+            [$field, $direction] = array_pad(explode(':', $key, 2), 2, 'asc');
+            $sort[] = ['field' => $field, 'direction' => $direction];
+        }
+        $metadata['sort'] = $sort;
+        self::schemaVersion($storage, $schemaId, null);
+
+        $page = self::queried(static fn (): array => self::run($records, self::LIST, $context, $metadata));
+        $listed = [];
+        foreach (is_array($page['records'] ?? null) ? $page['records'] : [] as $record) {
+            $record['values'] = self::pairs(self::signed($storage, $schemaId, (int) ($record['schema_version'] ?? 0), is_array($record['values'] ?? null) ? $record['values'] : []));
+            $listed[] = $record;
+        }
+        $page['records'] = $listed;
+
+        return $page;
+    }
+
+    /**
+     * The record's saved versions newest first: `before` (a revision; the page's `before` continues it) and `limit`.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private static function history(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input): array
+    {
+        $query = self::part($input, 'query');
+        $schemaId = self::text($query, 'schema_id');
+        $metadata = [
+            'schema_id' => $schemaId,
+            'record_id' => self::text(self::part($input, 'path'), 'record_id'),
+            'limit' => self::number($query, 'limit', RecordOperationHandlers::LIST_PAGE),
+        ];
+        if (array_key_exists('before', $query)) {
+            $metadata['before'] = self::number($query, 'before', 0);
+        }
+        self::schemaVersion($storage, $schemaId, null);
+
+        $page = self::queried(static fn (): array => self::run($records, self::HISTORY, $context, $metadata));
+        $versions = [];
+        foreach (is_array($page['versions'] ?? null) ? $page['versions'] : [] as $version) {
+            $version['values'] = self::pairs(self::signed($storage, $schemaId, (int) ($version['schema_version'] ?? 0), is_array($version['values'] ?? null) ? $version['values'] : []));
+            $versions[] = $version;
+        }
+        $page['versions'] = $versions;
+
+        return $page;
+    }
+
+    /**
+     * Archives (`storage.record.archive`) or restores (`storage.record.unarchive`) the record at `expected_revision`,
+     * for the `reason` given.
+     *
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private static function transition(RecordOperationHandlers $records, VersionedStorage $storage, string $operation, OperationContext $context, array $input): array
+    {
+        $body = self::part($input, 'body');
+        $schemaId = self::text($body, 'schema_id');
+        $expected = $body['expected_revision'] ?? null;
+        if (!is_int($expected) || $expected < 1) {
+            throw self::invalid();
+        }
+        $reason = $body['reason'] ?? null;
+        if (!is_string($reason)) {
+            throw new ApiOperationException('storage_record_reason_required', 422, violations: [new FieldViolation('body.reason', 'required')]);
+        }
+        self::schemaVersion($storage, $schemaId, null);
+
+        return self::run($records, $operation, $context, [
+            'schema_id' => $schemaId,
+            'record_id' => self::text(self::part($input, 'path'), 'record_id'),
+            'expected_revision' => $expected,
+            'reason' => $reason,
+        ]);
+    }
+
+    /**
+     * A list's or a history's refusal of its query, with the parameter it names; any other as run() tells it.
+     *
+     * @param Closure(): array<string, mixed> $call
+     * @return array<string, mixed>
+     */
+    private static function queried(Closure $call): array
+    {
+        try {
+            return $call();
+        } catch (StorageRejected $refusal) {
+            // run() lets through, as they are, the refusals it does not answer itself: a query's among them.
+            [$path, $code] = self::QUERY_REFUSALS[$refusal->reasonCode] ?? [null, null];
+            if ($path === null) {
+                throw $refusal;
+            }
+
+            throw new ApiOperationException($code, 422, violations: [new FieldViolation($path, $refusal->reasonCode === $code ? 'invalid' : $refusal->reasonCode)]);
+        }
+    }
+
+    /**
+     * Values as a read answers them without `reveal`: each encrypted field of the schema version (and any value still
+     * sealed) as its sign, never its envelope.
+     *
+     * @param array<array-key, mixed> $values
+     * @return array<array-key, mixed>
+     */
+    private static function signed(VersionedStorage $storage, string $schemaId, int $schemaVersion, array $values): array
+    {
+        $encrypted = self::encryptedKeys($storage, $schemaId, $schemaVersion);
+        foreach (array_unique(array_merge($encrypted, array_keys(array_filter($values, StorageFieldEnvelope::isEnvelope(...))))) as $key) {
+            $key = (string) $key;
+            $values[$key] = ['encrypted' => true, 'present' => array_key_exists($key, $values) && $values[$key] !== null];
+        }
+
+        return $values;
+    }
+
+    /** @param array<array-key, mixed> $from a query's number, sent as its digits; $default when not sent */
+    private static function number(array $from, string $key, int $default): int
+    {
+        if (!array_key_exists($key, $from)) {
+            return $default;
+        }
+        $value = $from[$key];
+        if (is_int($value)) {
+            return $value;
+        }
+        if (!is_string($value) || preg_match('/\A[1-9][0-9]{0,17}\z/', $value) !== 1) {
+            throw self::invalid();
+        }
+
+        return (int) $value;
     }
 
     /**

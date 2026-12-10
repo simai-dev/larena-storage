@@ -494,6 +494,8 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (): DatabaseLocalizedValues => $app->make(DatabaseLocalizedValues::class),
             self::spaceArea($app),
             $app->make(DatabaseManager::class)->connection(),
+            // The list of a schema's records reads the search the admin's lists of a package schema read.
+            static fn (): StorageRecordSearchContract => $app->make(StorageRecordSearchContract::class),
         ));
 
         // Storage serves its own handler references when an operation runs
@@ -905,8 +907,8 @@ final class StorageServiceProvider extends ServiceProvider
         if ($this->app->bound(JobTypeRegistry::class)) {
             self::registerQueueJobs($this->app->make(JobTypeRegistry::class), $this->app);
         }
-        // One record over the administration API (api.yaml: create, read, update), where REST is composed. Read by
-        // name: Storage does not require REST.
+        // The records of a schema over the administration API (api.yaml: create, read, update, list, history, archive,
+        // restore), where REST is composed. Read by name: Storage does not require REST.
         $restHandlers = 'Larena\\Rest\\Contracts\\OperationHandlerRegistry';
         if (interface_exists($restHandlers) && $this->app->bound($restHandlers)) {
             RecordApiHandlers::register(

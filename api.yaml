@@ -15,8 +15,16 @@
 # token API — the same paths under /api/v1/token/admin/storage/… with
 # `Authorization: Bearer <token>` — as the token's subject: Access decides for
 # that subject (`storage.record.create`, `.read`, `.update`), and Storage's Audit
-# events name it. A token reaches only the operations it lists. Archive, restore
-# and removal are not offered here.
+# events name it. A token reaches only the operations it lists. Removal is not
+# offered here.
+#
+# The screen of a schema's records (T-039, the Larena server's «Clients») is four
+# more: a page of the records — active, archived or all, searched, sorted
+# (`storage.record.list` and `storage.record.read`); the history of a record with
+# the reason of each version (`storage.record.history.read` alone); archive and
+# restore at the revision read, for a reason that is required
+# (`storage.record.delete`, `storage.record.restore`, both critical). A list and a
+# history answer an encrypted field as its sign, as a read without `reveal` does.
 #
 # Values are sent and returned as `[{key, value}]`. A value is a string, a number,
 # a boolean, null or a list of those; a structured stored value (an encrypted
@@ -385,7 +393,7 @@ operations:
         type: object
         additionalProperties: false
         properties:
-          record:
+          record: &current_record
             type: object
             additionalProperties: false
             properties:
@@ -473,4 +481,244 @@ operations:
     docs:
       summary: Update a record
       description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      tags: [Storage, Records]
+
+  - key: storage.record.list
+    method: GET
+    path: /api/v1/admin/storage/records
+    handler:
+      operation_ref: storage.record.list
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: false
+    access:
+      # A page carries the records' values: the search asks both.
+      operations: [storage.record.list, storage.record.read]
+    request:
+      path: *empty_request_object
+      query:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          # active (the default): the records in use; archived: the archive alone; all: both.
+          state: {type: string, enum: [active, archived, all]}
+          # A part of the text, any case, in the search fields.
+          search: {type: string, minLength: 1, maxLength: 200}
+          # The string or text fields the text is looked for in, comma-separated (at most 8); every such field of the
+          # schema that is not encrypted when left out.
+          search_fields: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}(,[a-z][a-z0-9_]{0,63}){0,7}$', maxLength: 520}
+          # Up to three keys: field[:asc|:desc], comma-separated; `_created_at` sorts by creation. The record id breaks ties.
+          sort: {type: string, pattern: '^_?[a-z][a-z0-9_]{0,63}(:(asc|desc))?(,_?[a-z][a-z0-9_]{0,63}(:(asc|desc))?){0,2}$', maxLength: 256}
+          # The page by number, from 1: a page reaches the first 10 000 records.
+          page: {type: string, pattern: '^[1-9][0-9]{0,4}$', maxLength: 5}
+          limit: &page_limit {type: string, pattern: '^[1-9][0-9]?$|^100$', maxLength: 3}
+        required: [schema_id]
+      body: *empty_request_object
+    response:
+      status: 200
+      schema:
+        type: object
+        additionalProperties: false
+        properties:
+          records:
+            type: array
+            items: *current_record
+          page: {type: integer, minimum: 1}
+          limit: {type: integer, minimum: 1, maximum: 100}
+          # How many records the query matches: exact up to a threshold, the database's estimate above it.
+          total: {type: integer, minimum: 0}
+          total_exact: {type: boolean}
+          has_more: {type: boolean}
+        required: [records, page, limit, total, total_exact, has_more]
+    execution:
+      mode: sync
+      timeout_seconds: 30
+      transactional: false
+    idempotency:
+      required: false
+      header: Idempotency-Key
+      ttl_seconds: 86400
+    rate_limit:
+      max_attempts: 240
+      decay_seconds: 60
+    audit:
+      event: storage.record.list
+      summary_fields: [query.schema_id, query.state]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: List the records of a schema
+      description: Returns one page of the current records of a schema - active (the default), archived or all - each as a read returns it (an encrypted field as its sign), searched by a part of the text in the search fields, sorted by up to three keys, by page number with the total. Needs storage.record.list and storage.record.read. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations (query.search, query.search_fields, query.sort, query.page); 409 storage_record_search_not_ready while the schema's list table of a large schema is being built (try again).
+      tags: [Storage, Records]
+
+  - key: storage.record.history
+    method: GET
+    path: /api/v1/admin/storage/records/{record_id}/history
+    handler:
+      operation_ref: storage.record.history
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: false
+    access:
+      operations: [storage.record.history.read]
+    request:
+      path:
+        type: object
+        additionalProperties: false
+        properties:
+          record_id: *record_id
+        required: [record_id]
+      query:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          # The revision the page starts below (a page's `before` continues it); from the current one when left out.
+          before: {type: string, pattern: '^[1-9][0-9]{0,17}$', maxLength: 18}
+          limit: *page_limit
+        required: [schema_id]
+      body: *empty_request_object
+    response:
+      status: 200
+      schema:
+        type: object
+        additionalProperties: false
+        properties:
+          versions:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                revision: {type: integer, minimum: 1}
+                schema_version: *schema_version
+                # What wrote the version: create, update, delete (archived), restore, …
+                operation: {type: string, minLength: 1, maxLength: 32}
+                archived: {type: boolean}
+                created_at: *updated_at
+                created_by: {type: string, minLength: 1, maxLength: 191}
+                # Why the version was written, as the caller gave it; null when no reason was given.
+                reason: {type: [string, 'null'], maxLength: 500}
+                values: *values
+              required: [revision, schema_version, operation, archived, created_at, created_by, reason, values]
+          # The next page: send it as `before`; null after the oldest version.
+          before: {type: [integer, 'null'], minimum: 1}
+        required: [versions, before]
+    execution:
+      mode: sync
+      timeout_seconds: 30
+      transactional: false
+    idempotency:
+      required: false
+      header: Idempotency-Key
+      ttl_seconds: 86400
+    rate_limit:
+      max_attempts: 240
+      decay_seconds: 60
+    audit:
+      event: storage.record.history
+      summary_fields: [path.record_id, query.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Read the history of a record
+      description: Returns the saved versions of a record newest first, a page at a time - each with its revision, operation, author, time, values (an encrypted field as its sign) and the reason it was written with (null when none was given). Needs storage.record.history.read only. 404 storage_schema_unknown or storage_record_unknown; 422 storage_record_history_invalid (query.before).
+      tags: [Storage, Records]
+
+  - key: storage.record.archive
+    method: POST
+    path: /api/v1/admin/storage/records/{record_id}/archive
+    handler:
+      operation_ref: storage.record.archive
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.delete]
+    request:
+      path: &transition_path
+        type: object
+        additionalProperties: false
+        properties:
+          record_id: *record_id
+        required: [record_id]
+      query: *empty_request_object
+      body: &transition_body
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          # The revision the caller read; the change is refused when the record has moved on.
+          expected_revision: {type: integer, minimum: 1}
+          # Why, 1-500 characters: required; it goes to the Audit event and to the record's history.
+          reason: *reason
+        required: [schema_id, expected_revision, reason]
+    response:
+      status: 200
+      schema: &transitioned_record
+        type: object
+        additionalProperties: false
+        properties:
+          record:
+            type: object
+            additionalProperties: false
+            properties:
+              schema_id: *schema_id
+              record_id: *record_id
+              revision: {type: integer, minimum: 1}
+              owner_ref: *owner_ref
+              archived: {type: boolean}
+              updated_at: *updated_at
+            required: [schema_id, record_id, revision, owner_ref, archived, updated_at]
+        required: [record]
+    execution: *record_write_execution
+    idempotency: *record_write_idempotency
+    rate_limit: *record_write_rate_limit
+    audit:
+      event: storage.record.archive
+      summary_fields: [path.record_id, body.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Archive a record
+      description: Moves the record to the archive as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.delete (critical); the Audit event storage.record.deleted names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_already_archived, storage_record_transition_unavailable (a record of an admin storage, archived in its section), 422 storage_record_reason_required or storage_record_reason_invalid.
+      tags: [Storage, Records]
+
+  - key: storage.record.unarchive
+    method: POST
+    path: /api/v1/admin/storage/records/{record_id}/restore
+    handler:
+      operation_ref: storage.record.unarchive
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.restore]
+    request:
+      path: *transition_path
+      query: *empty_request_object
+      body: *transition_body
+    response:
+      status: 200
+      schema: *transitioned_record
+    execution: *record_write_execution
+    idempotency: *record_write_idempotency
+    rate_limit: *record_write_rate_limit
+    audit:
+      event: storage.record.unarchive
+      summary_fields: [path.record_id, body.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Restore a record from the archive
+      description: Brings an archived record back as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.restore (critical); the Audit event storage.record.restored names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_not_archived, storage_record_transition_unavailable, 422 storage_record_reason_required or storage_record_reason_invalid.
       tags: [Storage, Records]

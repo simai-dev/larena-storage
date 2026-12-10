@@ -40,7 +40,7 @@ use Throwable;
  * keeps its row; it is built here on the first search of a small schema, or by the queued rebuild of a large one.
  *
  * Archived records (a current version written by transition('delete'), or the admin's `larena_record_state` archived)
- * are left out unless the query asks for them.
+ * are left out unless the query asks for them; `onlyArchived` reads them alone, by the same two marks.
  */
 final class DatabaseStorageRecordSearch implements StorageRecordSearch
 {
@@ -127,7 +127,22 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 throw new StorageRejected(self::NOT_READY);
             }
         }
-        if (!$query->includeArchived) {
+        if ($query->onlyArchived) {
+            // The archive: a row whose state is not active, or whose current version was written by transition('delete').
+            $schemaId = $query->schemaId;
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId): void {
+                $where->where(static function (Builder $archive) use ($schemaId): void {
+                    $archive->where(StorageViewQuery::ALIAS . '.state', '<>', 'active')
+                        ->orWhereExists(static function (Builder $archived) use ($schemaId): void {
+                            $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
+                                ->where('archived.schema_id', '=', $schemaId)
+                                ->whereColumn('archived.record_id', '=', StorageViewQuery::ALIAS . '.record_id')
+                                ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
+                                ->where('archived.operation', '=', 'delete');
+                        });
+                });
+            });
+        } elseif (!$query->includeArchived) {
             // A package schema archives a record by transition('delete'), not by the admin's state field: its current
             // version is left out by its operation (one primary-key read per row).
             $schemaId = $query->schemaId;
@@ -195,7 +210,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             $query->filters,
             null,
             $query->sort,
-            $query->includeArchived,
+            $query->includeArchived || $query->onlyArchived,
             [StorageViewQueryCompiler::SORT_CREATED_AT],
         );
         if ($query->text !== null) {

@@ -82,12 +82,13 @@ try {
         $operations[$operation->operationKey] = $operation;
     }
     $validator = new RequestSchemaValidator();
+    $search = new \Larena\Storage\Runtime\DatabaseStorageRecordSearch($connection, \Larena\Property\Runtime\PropertyTypeRegistry::builtIns(), $runtime['access'], $storage, $runtime['views']);
     /** The record API as a caller sees it: with the right to reveal, or without it. */
-    $api = static function (StorageFieldReveal $reveal) use ($operations, $validator, $expect, $admin, $storage, $connection): Closure {
+    $api = static function (StorageFieldReveal $reveal) use ($operations, $validator, $expect, $admin, $storage, $connection, $search): Closure {
         $handlers = new MutableOperationHandlerRegistry();
         RecordApiHandlers::register(
             $handlers,
-            static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection),
+            static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, static fn (): \Larena\Storage\Contracts\StorageRecordSearch => $search),
             static fn (): \Larena\Storage\Contracts\VersionedStorage => $storage,
             static fn (): StorageFieldReveal => $reveal,
         );
@@ -262,6 +263,38 @@ try {
     $direct = (new RecordOperationHandlers($storage, null, null, $connection))->handle(RecordOperationHandlers::descriptors()[RecordOperationHandlers::READ],
         new OperationContext($admin, bin2hex(random_bytes(16)), metadata: ['schema_id' => $schemaId, 'record_id' => $recordId]));
     $expect(StorageFieldEnvelope::isEnvelope($direct['record']['values']['passport'] ?? null), 'the operation itself answers the stored values');
+
+    // 11. A list and a history answer no ciphertext either (T-039): every encrypted field is its sign, in every record
+    //     and in every version; an admin storage's record is archived in its section, not over REST.
+    $listed = $call(RecordApiHandlers::LIST, ['query' => ['schema_id' => $schemaId, 'state' => 'all']]);
+    // Every encrypted field is its sign, in each record and each version (a memo that mentions an envelope is a text).
+    $sealed = static function (array $records) use ($expect, $sign): void {
+        foreach ($records as $record) {
+            $values = array_column($record['values'] ?? [], 'value', 'key');
+            foreach (['passport', 'salary', 'notes'] as $key) {
+                $expect(!array_key_exists($key, $values) || in_array($values[$key], [$sign(true), $sign(false)], true), 'an encrypted field is its sign: ' . $key);
+            }
+        }
+    };
+    $expect(($listed['total'] ?? null) >= 3 && !str_contains((string) json_encode($listed), $marker),
+        'a list answers no plaintext: ' . json_encode(array_intersect_key($listed, ['total' => 1, 'error' => 1, 'details' => 1])));
+    $sealed($listed['records'] ?? []);
+    $ada = array_values(array_filter($listed['records'] ?? [], static fn (array $r): bool => $r['record_id'] === $recordId))[0] ?? [];
+    $adaValues = array_column($ada['values'] ?? [], 'value', 'key');
+    $expect(($adaValues['passport'] ?? null) === $sign(true) && in_array($adaValues['notes'] ?? null, [$sign(true), $sign(false)], true)
+        && in_array($adaValues['salary'] ?? null, [$sign(true), $sign(false)], true), 'a listed record carries the signs: ' . json_encode($adaValues));
+    $history = $call(RecordApiHandlers::HISTORY, ['path' => ['record_id' => $recordId], 'query' => ['schema_id' => $schemaId]]);
+    $historyJson = (string) json_encode($history);
+    $expect(count($history['versions'] ?? []) >= 2 && !str_contains($historyJson, $marker),
+        'a history answers no plaintext: ' . json_encode(array_intersect_key($history, ['error' => 1, 'details' => 1])));
+    $sealed($history['versions'] ?? []);
+    foreach ($history['versions'] ?? [] as $version) {
+        $expect((array_column($version['values'], 'value', 'key')['passport'] ?? null) === $sign(true), 'each version carries the sign of the encrypted field');
+    }
+    $count = $versions();
+    $refused($call(RecordApiHandlers::ARCHIVE, ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => $schemaId, 'expected_revision' => $read()[0], 'reason' => 'Left']]),
+        409, 'storage_record_transition_unavailable', [], 'a record of an admin storage is not archived over REST');
+    $expect($versions() === $count, 'the refused archive writes nothing');
 
     echo "RecordRestEncryptedFieldTest passed.\n";
 } finally {

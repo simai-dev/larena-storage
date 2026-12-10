@@ -15,6 +15,7 @@ final readonly class StorageRecordSearchQuery
      * @param array<array-key, mixed> $sort list of {field, direction}
      * @param array<array-key, mixed> $sortable the fields (and `_created_at`) the caller lets a person sort by
      * @param array<array-key, mixed>|null $recordIds only these records, when given
+     * @param bool $onlyArchived only the archived records (the archive of a list), whatever $includeArchived says
      */
     public function __construct(
         public string $schemaId,
@@ -27,6 +28,7 @@ final readonly class StorageRecordSearchQuery
         public int $perPage = 20,
         public bool $includeArchived = false,
         public ?array $recordIds = null,
+        public bool $onlyArchived = false,
     ) {
     }
 }

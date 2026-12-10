@@ -28,9 +28,18 @@ operations:
   - code: storage.record.update
     risk: high
     audit: always
+  - code: storage.record.list
+    risk: high
+    audit: denial
   - code: storage.record.history.read
     risk: high
     audit: denial
+  - code: storage.record.delete
+    risk: critical
+    audit: always
+  - code: storage.record.restore
+    risk: critical
+    audit: always
   - code: storage.role.manage
     risk: critical
     audit: always

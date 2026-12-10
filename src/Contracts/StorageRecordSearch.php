@@ -19,6 +19,7 @@ namespace Larena\Storage\Contracts;
  *   above it on MySQL (`totalExact` says which).
  * - `recordIds` narrows to the given records (at most 500): the second step of a search by the fields of related
  *   records (find the legal entities by INN, then their clients).
+ * - Archived records are left out; `includeArchived` takes them in, `onlyArchived` reads them alone (the archive).
  *
  * Needs `storage.record.list` and `storage.record.read` (a page carries the records' values as stored, every
  * visibility). While the schema's витрина is not ready a small schema gets it in the call; a large one is refused
