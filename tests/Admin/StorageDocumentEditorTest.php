@@ -523,7 +523,7 @@ documentEditorExpect($node instanceof AdminSfElement && $readOnly instanceof Adm
 // the record card — so no file is kept that the record could not name; in a live space both work as before. The rule
 // itself (SitePageSpaces::whyNotWritable()) is ArchivedSpaceWritesTest's; here it is what the two ways are given.
 $space = new DocumentEditorSpaceRule();
-$rule = $space->why(...);
+$rule = new Larena\Storage\Runtime\RecordWriteRules($space->why(...));
 $pagesSchema = $workbench->readStructure($scope, 'workbench.pages', $editor)->schema->schemaId;
 $guarded = new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
     null, null, ['ru', 'en'], $files, $authorizer, $scopes, $resources, $rule), new DocumentEditorConfig(), $words, $pages);
@@ -567,7 +567,7 @@ $cardGateway = new class ($scope) implements StorageWorkbenchGateway {
     }
 };
 $card = new StoragePropertyViewPort($cardGateway, $workbench, new AdminRecordLayoutStore(ViewSettings::on($connection)),
-    fileStore: new StoragePropertyViewFileStore($files, $capsule->getDatabaseManager(), $authorizer, $scopes, $resources), whyNotWritable: $rule);
+    fileStore: new StoragePropertyViewFileStore($files, $capsule->getDatabaseManager(), $authorizer, $scopes, $resources), rules: $rule);
 $attach = static fn (): array => $card->raise($editor, $scope, 'field.upload', ['collection' => 'workbench.scans', 'record_id' => $scan->recordId,
     'field' => 'scan', 'file' => $file('scan.png', (string) $png)]);
 $before = $kept();

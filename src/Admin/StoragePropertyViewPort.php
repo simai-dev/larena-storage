@@ -44,10 +44,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
         private ?StoragePropertyViewFileStore $fileStore = null,
         private ?StorageSectionPublicationActions $publication = null,
         private ?AdminIdentityLabelResolver $names = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
-        // a file is taken for a field of the record, so no file is kept that the record cannot name.
-        /** @var (\Closure(string, string...): ?string)|null */
-        private ?\Closure $whyNotWritable = null,
+        // Whether the record takes a write (RecordWriteRules: an archived space): asked before a file is taken for a
+        // field of the record, so no file is kept that the record cannot name.
+        private ?\Larena\Storage\Runtime\RecordWriteRules $rules = null,
     ) {
         parent::__construct($layouts, $projector, $labels, $options);
     }
@@ -348,10 +347,10 @@ final class StoragePropertyViewPort extends PropertyViewPort
         }
     }
 
-    /** An empty value (none, '' or []) reads as none. */
+    /** An empty value reads as none, as Storage keeps it (SchemaDefinitionNormalizer::isEmptyValue()). */
     private static function filled(mixed $value): mixed
     {
-        return $value === '' || $value === [] ? null : $value;
+        return \Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer::isEmptyValue($value) ? null : $value;
     }
 
     /** A value compared by content: object keys in order, lists as they are. */
@@ -552,7 +551,7 @@ final class StoragePropertyViewPort extends PropertyViewPort
         // The file is for the record the panel has just opened: a record of an archived space takes no file, as its
         // save would take no value (StorageRejected, SitePageSpaces::ARCHIVED). Nothing is stored before this.
         $opened = $this->opened !== null && $this->opened[0] === $collection ? $this->opened : null;
-        $why = $this->whyNotWritable === null || $opened === null ? null : ($this->whyNotWritable)($opened[1], $opened[2]);
+        $why = $this->rules === null || $opened === null ? null : $this->rules->whyNotWritable($opened[1], $opened[2]);
         if ($why !== null) {
             throw new StorageRejected($why);
         }
@@ -588,8 +587,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
             return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : null;
         }
         // The refusal of an archived space has its words with the site's pages' (owner 2026-12-08: the space is restored
-        // by the site's administrator, on «Пространства»).
-        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_') || $reason === \Larena\Storage\SitePage\SitePageSpaces::ARCHIVED) {
+        // by the site's administrator, on «Пространства»), and so has the refusal of an archived record (В-1 а).
+        if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_') || $reason === \Larena\Storage\SitePage\SitePageSpaces::ARCHIVED
+            || $reason === \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD) {
             $container = \Illuminate\Container\Container::getInstance();
             $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.site_pages.refusals.'.$reason) : null;
 

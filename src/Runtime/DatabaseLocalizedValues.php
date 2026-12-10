@@ -21,6 +21,7 @@ use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Encryption\StorageDataKeys;
 use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Encryption\StorageFieldSealer;
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\View\Site\PublishedSiteViewIndex;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
 use Larena\Property\Contracts\PropertyTypeRegistry;
@@ -61,6 +62,8 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
     private ?PublishedKeyTable $keyTable = null;
     private ?PublishedSiteViewRegistry $siteViews = null;
     private ?bool $table = null;
+    /** Whether the versioned storage's records are here (a translation of a record nobody versions has no state). */
+    private ?bool $records = null;
 
     /**
      * @param string|null $primaryLocale the language of the shared values, from the application
@@ -75,12 +78,38 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         private readonly ?Closure $observer = null,
         // Seals the translations of encrypted fields; without it they are refused.
         private readonly ?StorageFieldSealer $sealer = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space), asked before
-        // a translation is written.
-        /** @var (Closure(string, string...): ?string)|null */
-        private readonly ?Closure $whyNotWritable = null,
+        // Whether the record takes a write (RecordWriteRules: an archived space, an archived record), asked in the
+        // transaction of every translation.
+        private readonly RecordWriteRules $rules = new RecordWriteRules(),
     ) {
         $this->types = $types ?? BuiltInPropertyTypes::builtIns();
+    }
+
+    /**
+     * The operation the record's current version was written by; null for a record the versioned storage does not
+     * hold (a caller outside it).
+     *
+     * @phpstan-impure
+     */
+    private function currentOperation(string $schemaId, string $recordId): ?string
+    {
+        if ($this->records !== true) {
+            $this->records = $this->connection->getSchemaBuilder()->hasTable('larena_storage_records');
+        }
+        if (!$this->records) {
+            return null;
+        }
+        $operation = $this->connection->table('larena_storage_records as heads')
+            ->join('larena_storage_record_versions as versions', static function ($join): void {
+                $join->on('versions.schema_id', '=', 'heads.schema_id')
+                    ->on('versions.record_id', '=', 'heads.record_id')
+                    ->on('versions.revision', '=', 'heads.current_revision');
+            })
+            ->where('heads.schema_id', $schemaId)
+            ->where('heads.record_id', $recordId)
+            ->value('versions.operation');
+
+        return is_string($operation) ? $operation : null;
     }
 
     /**
@@ -228,8 +257,9 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             if (!$result->canBePersistedByOwner()) {
                 throw new LocalizedValueRejected('value_invalid', 'The value of "' . $fieldKey . '" is not a valid ' . $type . '.');
             }
-            // An empty string is no value (Property turns spaces alone into one), as for the shared field.
-            if (($result->normalizedValue === '' || $result->normalizedValue === []) && ($field['required'] ?? false) === true) {
+            // An empty value is no value (SchemaDefinitionNormalizer::isEmptyValue(): Property turns spaces alone into
+            // one), as for the shared field.
+            if (SchemaDefinitionNormalizer::isEmptyValue($result->normalizedValue) && ($field['required'] ?? false) === true) {
                 throw new LocalizedValueRejected('value_invalid', 'The required field "' . $fieldKey . '" cannot be empty.');
             }
             $normalized[$fieldKey] = $result->normalizedValue;
@@ -250,13 +280,58 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         bool $partialLocalesAllowed = false,
         ?string $correlationId = null,
     ): array {
+        return $this->writeTranslation($schemaId, $recordId, $revision, $locale, $values, $localizedFieldKeys, $actorId, $requiredFieldKeys, $partialLocalesAllowed, $correlationId, false);
+    }
+
+    /**
+     * The SitePack import's write of the translations of a record it has just imported (StorageSitePackImporter): as
+     * write(), but a record the pack brings archived takes them too — its archive is the pack's history, written by
+     * the same import a moment ago, not a change of an archived record. An archived space still takes none.
+     *
+     * @param array<string, mixed> $values
+     * @param list<string> $localizedFieldKeys
+     * @return list<string> the field keys written
+     */
+    public function writeImported(
+        string $schemaId,
+        string $recordId,
+        int $revision,
+        string $locale,
+        #[\SensitiveParameter] array $values,
+        array $localizedFieldKeys,
+        string $actorId,
+        ?string $correlationId = null,
+    ): array {
+        return $this->writeTranslation($schemaId, $recordId, $revision, $locale, $values, $localizedFieldKeys, $actorId, [], false, $correlationId, true);
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @param list<string> $localizedFieldKeys
+     * @param list<string> $requiredFieldKeys
+     * @return list<string>
+     */
+    private function writeTranslation(
+        string $schemaId,
+        string $recordId,
+        int $revision,
+        string $locale,
+        #[\SensitiveParameter] array $values,
+        array $localizedFieldKeys,
+        string $actorId,
+        array $requiredFieldKeys,
+        bool $partialLocalesAllowed,
+        ?string $correlationId,
+        bool $imported,
+    ): array {
         $this->assertSchema();
         LocaleFallbackChain::assertLocale($locale);
 
         if ($revision < 1) {
             throw new LocalizedValueRejected('invalid_revision', 'A revision must be a positive integer.');
         }
-        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, $recordId);
+        // An archived space takes no write (RecordWriteRules), asked before anything is sealed or written.
+        $why = $this->rules->whyNotWritable($schemaId, $recordId);
         if ($why !== null) {
             throw new LocalizedValueRejected($why, 'The record lies in an archived space: nothing is written to it until the space is restored.');
         }
@@ -354,8 +429,15 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             $correlationId,
             $now,
             $schemaNow,
+            $imported,
             &$written
         ): void {
+            // A translation is a change of the record: an archived one takes none (owner decision В-1 а, 2026-12-08),
+            // but the import's own, which brought it archived.
+            $why = $imported ? null : $this->rules->whyNotChangeable($this->currentOperation($schemaId, $recordId), 'translate');
+            if ($why !== null) {
+                throw new LocalizedValueRejected($why, 'The record is archived: nothing is written to it until it is restored.');
+            }
             // As record writers do: the storage's schema row for share, so a schema switch waits for this write,
             // and one that came first (encryption switched meanwhile) refuses it.
             if ($schemaNow !== null) {

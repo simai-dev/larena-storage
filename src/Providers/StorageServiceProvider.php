@@ -19,6 +19,7 @@ use Larena\Storage\Contracts\StructureRoleChoice;
 use Larena\Storage\Contracts\SitePageAddressObserver;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\PublicationGuardChain;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SitePage\SitePageAddressCache;
 use Larena\Storage\SitePage\SitePageAddressChanges;
 use Larena\Storage\SitePage\SiteRecordAddresses;
@@ -266,7 +267,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(StorageSecurityEventSink::class),
                 // A site page's address follows its place in the tree.
                 static fn (): SitePageAddressChanges => $app->make(SitePageAddressChanges::class),
-                self::spaceWrites($app),
+                self::recordWriteRules($app),
             );
         });
         $this->app->alias(DatabaseRecordRelations::class, RecordRelations::class);
@@ -301,7 +302,7 @@ final class StorageServiceProvider extends ServiceProvider
                 ]),
                 // A translation of an encrypted field is sealed for its locale.
                 $app->make(StorageFieldSealer::class),
-                self::spaceWrites($app),
+                self::recordWriteRules($app),
             );
         });
         $this->app->alias(DatabaseLocalizedValues::class, LocalizedValues::class);
@@ -342,7 +343,7 @@ final class StorageServiceProvider extends ServiceProvider
                     $app->make(PublishedKeyIndex::class),
                     $app->make(PublishedSiteViewIndex::class),
                 ]),
-                self::spaceWrites($app),
+                self::recordWriteRules($app),
             );
         });
         // The site витрина: the published public fields of each storage, one row per record and slot.
@@ -795,7 +796,7 @@ final class StorageServiceProvider extends ServiceProvider
                 // An import that would go above the plan's records limit is refused before its first record.
                 dataWrites: $app->make(StorageDataWrites::class),
                 // An import puts no page under a page of an archived space.
-                whyNotWritable: self::spaceWrites($app),
+                rules: self::recordWriteRules($app),
                 // And its rollback says in the audit when it removed records of an archived space.
                 archivedSpaces: self::archivedSpaceMaintenance($app),
                 // A user@1 value keeps its user when Access knows it (larena_admin_identities); without Access every
@@ -1364,23 +1365,22 @@ final class StorageServiceProvider extends ServiceProvider
             // Every record write asks the site's data rules (larena/licensing) here, whoever writes it.
             $app->make(StorageDataWrites::class),
             // And whether the record lies in an archived space, which takes no write.
-            self::spaceWrites($app),
+            self::recordWriteRules($app),
         );
     }
 
     /**
-     * Why a record takes no write now: it lies in an archived space (SitePageSpaces::whyNotWritable()). The one rule
-     * every place where Storage writes asks: the versioned storage, the publication, the tree and the translations.
-     * The spaces are read at each write, so a space archived or restored a moment ago is already counted.
-     *
-     * @return \Closure(string, string...): ?string
+     * Whether a record takes a write at all (RecordWriteRules): the one place every writer of Storage asks — the
+     * versioned storage, the publication, the tree and the translations — and the admin's upload, the document editor
+     * and the SitePack import with them. The spaces are read at each write, so a space archived or restored a moment
+     * ago is already counted.
      */
-    public static function spaceWrites(Application $app): \Closure
+    public static function recordWriteRules(Application $app): RecordWriteRules
     {
-        return static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces(
+        return RecordWriteRules::forSpaces(static fn (): SitePageSpaces => new SitePageSpaces(
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
-        ))->whyNotWritable($schemaId, ...$recordIds);
+        ));
     }
 
     /**

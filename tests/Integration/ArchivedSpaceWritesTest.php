@@ -117,7 +117,7 @@ try {
     $read = new DatabaseReadContracts($connection, new DatabaseLocalizedValues($connection));
     $tree = new SitePageTree($connection, $read);
     // The one rule, as the application composes it: asked afresh at each write.
-    $why = static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces($tree, $scopes))->whyNotWritable($schemaId, ...$recordIds);
+    $why = Larena\Storage\Runtime\RecordWriteRules::forSpaces(static fn (): SitePageSpaces => new SitePageSpaces($tree, $scopes));
     $relations = new DatabaseRecordRelations($connection, null, null, null, $why);
 
     // The people: the site's administrator works on the whole site; the space's administrator and the space's author
@@ -138,7 +138,7 @@ try {
     $holder = new stdClass();
     $runtime = sitePackImportRuntime($connection, new SqliteStorageViewDdl($connection),
         array_fill_keys(array_keys($people), []), array_keys($people), ARCHIVED_WRITES_SITE,
-        static fn (): array => [$holder->validator], area: $area, whyNotWritable: $why);
+        static fn (): array => [$holder->validator], area: $area, rules: $why);
     $addresses = new SitePageAddresses($tree, $read);
     $placement = new SitePagePlacement();
     $holder->validator = new SitePageRecordValidator(new SitePageRules($tree, $addresses, $read, static fn (): array => ['admin'], new ConfiguredSiteLanguages(['en'], 'en')),

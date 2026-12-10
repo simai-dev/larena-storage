@@ -278,13 +278,17 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         }
     }
 
-    /** Storage's refusal of an empty required field in the section's words. */
+    /** Storage's refusal of an empty required field, and of a change of an archived record, in the section's words. */
     protected function reasonMessage(string $reason): ?string
     {
-        if ($reason !== 'storage_record_required_field_missing') {
+        $key = match ($reason) {
+            'storage_record_required_field_missing' => 'larena-storage::admin.schema_screens.required_missing',
+            \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD => 'larena-storage::admin.site_pages.refusals.'.$reason,
+            default => null,
+        };
+        if ($key === null) {
             return null;
         }
-        $key = 'larena-storage::admin.schema_screens.required_missing';
         $text = $this->records->words($key);
 
         return $text !== $key ? $text : null;

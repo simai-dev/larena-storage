@@ -916,6 +916,7 @@ return [
         'language_folder_note' => 'The main language\'s folder changed.',
         'redirect_note' => 'The page\'s address changed.',
         'refusals' => [
+            'storage_record_archived' => 'The record is in the archive, so it cannot be changed. Restore it from the archive first to change it.',
             'storage_record_space_archived' => 'The space is archived, so nothing in it can be changed: its pages, records and files stay as they are until the space is restored. The site administrator restores it: «Spaces» → «Restore».',
             'site_record_address_taken' => 'This address is already taken by another record of this storage or a page of its section.',
             'site_record_slug_taken' => 'Another record of this storage already has this address.',

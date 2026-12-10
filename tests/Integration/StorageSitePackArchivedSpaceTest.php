@@ -50,10 +50,10 @@ try {
     $events = $installation['runtime']['events'];
     $maintenance = new ArchivedSpaceMaintenance(
         static fn (string $schemaId, ?array $recordIds): array => (new SitePageSpaces($tree, $scopes))->archivedSpacesOf($schemaId, $recordIds), $events);
-    $rule = static fn (string $schemaId, string ...$recordIds): ?string => (new SitePageSpaces($tree, $scopes))->whyNotWritable($schemaId, ...$recordIds);
+    $rule = Larena\Storage\Runtime\RecordWriteRules::forSpaces(static fn (): SitePageSpaces => new SitePageSpaces($tree, $scopes));
     $sitePack = ($installation['runtime']['sitePack'])([
         'siteLocales' => static fn (string $siteRef): array => ['ru', 'en'],
-        'whyNotWritable' => $rule,
+        'rules' => $rule,
         'archivedSpaces' => $maintenance,
     ]);
     $space = ScopeRef::parse(SitePageSpaces::scopeRefOf($blog));
@@ -86,7 +86,7 @@ try {
     $archivedOnTheWay = false;
     $midway = ($installation['runtime']['sitePack'])([
         'siteLocales' => static fn (string $siteRef): array => ['ru', 'en'],
-        'whyNotWritable' => $rule,
+        'rules' => $rule,
         'archivedSpaces' => $maintenance,
         // One edge a step: the first page is kept under «blog» before the second is asked.
         'importChunk' => 1,

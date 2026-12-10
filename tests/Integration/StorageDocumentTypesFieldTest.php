@@ -87,7 +87,8 @@ try {
     workbenchRejects(static fn () => $create(['title' => 'Over 100', 'discount' => '100.01']), 'storage_record_field_invalid');
     // Rows within min_rows and max_rows, of the field's columns, the required cells filled.
     $line = ['name' => 'Ручка', 'qty' => '1', 'price' => $rub('1')];
-    workbenchRejects(static fn () => $create(['title' => 'No rows', 'lines' => []]), 'storage_record_field_invalid');
+    // No rows is no value (an empty list, RecordWriteRules «Состав 0»): an optional table sent empty is left out.
+    workbenchExpect(!array_key_exists('lines', $create(['title' => 'No rows', 'lines' => []])->values), 'an empty table was kept as a value');
     workbenchRejects(static fn () => $create(['title' => 'Many rows', 'lines' => [$line, $line, $line, $line]]), 'storage_record_field_invalid');
     workbenchRejects(static fn () => $create(['title' => 'Unknown column', 'lines' => [$line + ['note' => 'x']]]), 'storage_record_field_invalid');
     workbenchRejects(static fn () => $create(['title' => 'Nameless row', 'lines' => [['qty' => '1']]]), 'storage_record_field_invalid');

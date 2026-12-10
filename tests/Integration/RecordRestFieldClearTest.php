@@ -271,10 +271,11 @@ try {
             'the operation refuses a required field sent as null');
     }
 
-    // 11. The rule is the record operations' own: the versioned storage under them reads values as it did, so what a
-    //     package or a schema migration writes through it is not changed (an empty string is stored as one).
+    // 11. The rule is the versioned storage's own now (RecordWriteRules «Состав 0»: one definition of «empty» in
+    //     SchemaDefinitionNormalizer::normalizeValues()), so what a package writes through it directly is read the same
+    //     way as REST: an empty string is no value.
     $written = $storage->create('memo:3', new \Larena\Storage\Contracts\StorageSchemaVersionRef('server_registration.memo', 1), ['title' => ''], 'user:admin');
-    $expect($written->version->values === ['title' => ''], 'the storage contract under the operations is as it was');
+    $expect($written->version->values === [], 'the storage under the operations keeps an empty string as a value');
 
     echo "RecordRestFieldClearTest passed.\n";
 } finally {

@@ -28,7 +28,8 @@ use Larena\Storage\Runtime\StarterStructureRoles;
  * read as the node's own page is (security remark 2026-12-08: the node answered 302/403/404 while its records were open).
  *
  * An archived space takes no write (larena-specs: an archived scope «blocks new writes bound to it»): whyNotWritable()
- * is the one rule the four places where Storage writes ask — a record's version (VersionedStorage), its publication
+ * is the rule the one place every write asks (RecordWriteRules, its only caller) holds, and the four places where
+ * Storage writes ask that place — a record's version (VersionedStorage), its publication
  * (DatabasePublicationLifecycle), its place in the tree (DatabaseRecordRelations) and its translations
  * (DatabaseLocalizedValues) — so the admin, REST, commands, SitePack and jobs are all refused alike, whoever the
  * person is. Restoring the space (core.scope.restore) opens the writes again: nothing is kept here.
