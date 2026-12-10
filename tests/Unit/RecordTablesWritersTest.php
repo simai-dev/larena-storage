@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SitePage\SitePageSpaces;
 
-// Who writes the tables of records. A write of a record asks one rule, SitePageSpaces::whyNotWritable() (an archived
-// space takes no write), at the four writers and at the SitePack import's own tree edge. The maintenance paths do not
+// Who writes the tables of records. A write of a record asks one place, RecordWriteRules (an archived space takes no
+// write, an archived record takes no change but its restore), at the four writers and at the SitePack import's own
+// tree edge; RecordWriteRules is the only one that asks SitePageSpaces::whyNotWritable(). The maintenance paths do not
 // ask it (coordinator decision 2026-12-08): they change how the values are kept or take back what a run has written,
 // and an archived space's records are converted, re-encrypted and rolled back with everybody else's.
 // Each of the three says so in the audit, with the archived spaces whose records it wrote (methodologist's check
@@ -89,7 +91,7 @@ assert($found("<?php \$db->table('larena_storage_records')->where('a', 1)->get()
 assert($found("<?php \$db->table('larena_storage_records_log')->insert([]);") === []);
 assert($found("<?php // \$db->table('larena_storage_records')->insert([]);\n\$a = 1;") === []);
 
-// The writers: each asks the rule before it writes (tests/Integration/ArchivedSpaceWritesTest.php), so the number of
+// The writers: each asks RecordWriteRules before it writes (tests/Integration/ArchivedSpaceWritesTest.php), so the number of
 // their writes is not counted.
 $asking = [
     'src/Runtime/VersionedStorage.php',
@@ -138,15 +140,50 @@ foreach (array_merge($asking, array_keys($pastTheRule)) as $relative) {
     }
 }
 if ($problems !== []) {
-    throw new RuntimeException("The list of who writes the records past SitePageSpaces::whyNotWritable() is closed:\n" . implode("\n", $problems));
+    throw new RuntimeException("The list of who writes the records past RecordWriteRules is closed:\n" . implode("\n", $problems));
 }
 
-// The writers and the import do ask, and the rule says who does not.
-foreach ($asking as $relative) {
-    assert(str_contains((string) file_get_contents($root . '/' . $relative), 'whyNotWritable'), $relative);
+// The writers and the import do ask the guard, by its own type (no closure of their own), and the rule says who does
+// not.
+foreach ([...$asking, 'src/SitePack/StorageSitePackImporter.php'] as $relative) {
+    $source = (string) file_get_contents($root . '/' . $relative);
+    assert(preg_match('/RecordWriteRules \$rules\b/', $source) === 1 && str_contains($source, '$this->rules'), $relative . ' does not take RecordWriteRules');
+    assert(!str_contains($source, 'Closure $whyNotWritable'), $relative . ' still takes the rule as a closure');
 }
-assert(str_contains((string) file_get_contents($root . '/src/SitePack/StorageSitePackImporter.php'), 'whyNotWritable'));
+// An archived record takes no change: the record's version and its translations ask, in their transactions.
+foreach (['src/Runtime/VersionedStorage.php', 'src/Runtime/DatabaseLocalizedValues.php'] as $relative) {
+    assert(preg_match('/\$this->rules->(assertChangeable|whyNotChangeable)\(/', (string) file_get_contents($root . '/' . $relative)) === 1, $relative . ' does not ask about an archived record');
+}
+// Nobody but the guard asks the spaces' rule: every other `->whyNotWritable(` in src is the guard's.
+$callers = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS)) as $file) {
+    if (!$file instanceof SplFileInfo || $file->getExtension() !== 'php') {
+        continue;
+    }
+    $relative = substr($file->getPathname(), strlen($root) + 1);
+    if ($relative === 'src/Runtime/RecordWriteRules.php') {
+        continue;
+    }
+    $code = '';
+    foreach (PhpToken::tokenize((string) file_get_contents($file->getPathname())) as $token) {
+        if (!$token->is([T_COMMENT, T_DOC_COMMENT])) {
+            $code .= $token->text;
+        }
+    }
+    if (preg_match_all('/(\S{0,40})->whyNotWritable\(/', $code, $calls) > 0) {
+        foreach ($calls[1] as $receiver) {
+            if (preg_match('/rules\??\z/', $receiver) !== 1) {
+                $callers[] = $relative . ': ' . $receiver . '->whyNotWritable(';
+            }
+        }
+    }
+}
+if ($callers !== []) {
+    throw new RuntimeException("SitePageSpaces::whyNotWritable() is asked past RecordWriteRules:\n" . implode("\n", $callers));
+}
+assert(str_contains((string) file_get_contents($root . '/src/Runtime/RecordWriteRules.php'), '->whyNotWritable('));
 $rule = new ReflectionMethod(SitePageSpaces::class, 'whyNotWritable');
 assert(str_contains((string) $rule->getDocComment(), 'tests/Unit/RecordTablesWritersTest.php'));
+assert(str_contains((string) (new ReflectionClass(RecordWriteRules::class))->getDocComment(), 'tests/Unit/RecordTablesWritersTest.php'));
 
 echo "Storage record tables writers ok\n";

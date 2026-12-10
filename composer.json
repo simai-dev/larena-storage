@@ -233,6 +233,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestEncryptedFieldClearTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestEncryptedFieldTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestPatchTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordWriteRulesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/WorkbenchSchemaOperationsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageDeclaredOperationsTest.php",
             "php tests/Unit/MariaDbDriverDetectionTest.php",

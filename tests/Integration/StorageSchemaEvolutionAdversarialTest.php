@@ -179,16 +179,16 @@ storageEvolutionScenario(static function (array $runtime): void {
         $runtime['connection']->table('larena_storage_schema_migration_plans')->count() === 0,
         'incompatible/unknown analysis persisted a plan',
     );
-    storageEvolutionExpectRejected(
-        static fn () => $storage->create(
-            'docara:page:null-not-owned',
-            $v1->ref,
-            ['title' => 'valid', 'nullable' => null],
-            'user:admin:1',
-            'explicit-null',
-        ),
-        'storage_record_field_invalid',
-    );
+    // An explicit null is no value (RecordWriteRules «Состав 0»: one definition of «empty» for every write): the field
+    // is left out, as when it is not sent, instead of being refused by its type.
+    $explicitNull = $storage->create(
+        'docara:page:null-not-owned',
+        $v1->ref,
+        ['title' => 'valid', 'nullable' => null],
+        'user:admin:1',
+        'explicit-null',
+    )->version;
+    storageEvolutionExpect(!array_key_exists('nullable', $explicitNull->values), 'an explicit null was kept as a value');
 
     $legacy = [
         'schema_id' => 'docara.page.legacy_defaults',

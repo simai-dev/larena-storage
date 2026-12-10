@@ -169,7 +169,16 @@ try {
 
     $exactValues = ['title' => 'Привет 🌍', 'zero' => 0, 'flag' => false, 'empty' => ''];
     $recordV1 = $storage->create('docara:page:evolution-1', $v1->ref, $exactValues, 'user:admin:1', 'record-v1')->version;
-    storageEvolutionExpect($recordV1->values === $exactValues, 'v1 values were not preserved exactly');
+    // An empty value is no value on every write (RecordWriteRules, «Состав 0»): `""` is not kept, 0 and false are.
+    storageEvolutionExpect($recordV1->values === ['title' => 'Привет 🌍', 'zero' => 0, 'flag' => false], 'v1 values were not preserved exactly');
+    // A version written before that keeps its `""`: the migration below carries it as stored.
+    $legacyJson = (new \Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer(\Larena\Property\Runtime\PropertyTypeRegistry::builtIns()))->canonicalJson($exactValues);
+    $opened['connection']->table('larena_storage_record_versions')->where('record_id', $recordV1->ref->recordId)->where('revision', 1)
+        ->update(['values_json' => $legacyJson, 'content_hash' => hash('sha256', $legacyJson)]);
+    $opened['connection']->table('larena_storage_records')->where('record_id', $recordV1->ref->recordId)->update(['current_hash' => hash('sha256', $legacyJson)]);
+    $recordV1 = $storage->readAdminCurrentVersion('docara.page.evolution', 'docara:page:evolution-1', 'user:admin:1');
+    storageEvolutionExpect($recordV1 !== null && ($recordV1->values['empty'] ?? null) === '' && $recordV1->contentHash === hash('sha256', $legacyJson),
+        'a legacy empty string was not read back as stored: ' . json_encode($recordV1?->values, JSON_UNESCAPED_UNICODE));
 
     $report = $evolution->analyze($v1->ref, storageEvolutionDefinition(true), 'user:admin:1', 'analyze-v2');
     storageEvolutionExpect($report->compatible, 'optional-only schema must be compatible');

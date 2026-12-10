@@ -37,6 +37,7 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
@@ -153,10 +154,9 @@ final class DatabaseStorageSitePack implements StorageSitePack
         // The site's data rules (larena/licensing): an import whose records do not all fit under the plan's limit is
         // refused before it starts; each record is asked again where it is written (VersionedStorage).
         private readonly ?StorageDataWrites $dataWrites = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable()): an import puts no page under a page of an
-        // archived space; each record is asked again where it is written (VersionedStorage).
-        /** @var (Closure(string, string...): ?string)|null */
-        private readonly ?Closure $whyNotWritable = null,
+        // Whether a record takes a write (RecordWriteRules: an archived space): an import puts no page under a page of
+        // an archived space; each record is asked again where it is written (VersionedStorage).
+        private readonly ?RecordWriteRules $rules = null,
         // Says in the audit when an import's rollback removed records of an archived space (it writes past the archive).
         private readonly ?ArchivedSpaceMaintenance $archivedSpaces = null,
     ) {
@@ -684,7 +684,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
                     $this->emit($type, $current, $current->correlationId, ['package_id' => $current->packageId] + $details);
                 },
                 $this->siteBindings,
-                $this->whyNotWritable,
+                $this->rules,
             );
             $importer->walk($source, $run->phase, self::decode($row->cursor), self::ints(self::decode($row->counts_json)), (int) $row->done);
         } finally {

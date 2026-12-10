@@ -223,14 +223,15 @@ function sitePackImportInstall(Connection $connection): void
  * @param list<string> $users
  * @return array{workbench: DatabaseStorageWorkbench, storage: VersionedStorage, views: StorageViewSync, localized: DatabaseLocalizedValues, publication: DatabasePublicationLifecycle, roles: DatabaseStructureRoleRegistry, sitePack: Closure(array<string, mixed>=): DatabaseStorageSitePack, events: SitePackCapturedEvents, files: SitePackImportFiles, directory: string, rebuilds: ArrayObject<int, string>}
  */
-function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false, ?Larena\Storage\Licensing\StorageDataWrites $dataWrites = null, ?Larena\Storage\SitePage\SpaceRecordArea $area = null, ?Closure $whyNotWritable = null): array
+function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, array $denied, array $users, string $site = 'site:main', ?Closure $recordValidators = null, bool $carryTranslations = false, ?Larena\Storage\Licensing\StorageDataWrites $dataWrites = null, ?Larena\Storage\SitePage\SpaceRecordArea $area = null, ?Larena\Storage\Runtime\RecordWriteRules $rules = null): array
 {
     $properties = PropertyTypeRegistry::builtIns();
+    $rules ??= new Larena\Storage\Runtime\RecordWriteRules();
     $access = new SitePackImportAccess($denied);
     $events = new SitePackCapturedEvents();
     $views = new StorageViewSync($connection, new StorageViewRegistry($connection, 0.0), $ddl);
     $cursorKey = 'storage-sitepack-import-fixture-cursor-key-32-bytes';
-    $storage = new VersionedStorage($connection, $properties, $access, new NullStorageSecurityEventSink(), $access, $cursorKey, null, $views, new StorageMetrics(), null, $dataWrites, $whyNotWritable);
+    $storage = new VersionedStorage($connection, $properties, $access, new NullStorageSecurityEventSink(), $access, $cursorKey, null, $views, new StorageMetrics(), null, $dataWrites, $rules);
     $policies = new StorageSchemaEvolutionOwnerPolicyRegistry();
     $policies->protect(
         'larena/storage',
@@ -242,7 +243,7 @@ function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, arra
         'workbench.',
     );
     $policies->seal();
-    $localized = new DatabaseLocalizedValues($connection, whyNotWritable: $whyNotWritable);
+    $localized = new DatabaseLocalizedValues($connection, rules: $rules);
     $workbench = new DatabaseStorageWorkbench($connection, $properties, $access, $access, $storage, $policies, $cursorKey, null, $views,
         recordValidators: $recordValidators, translations: $carryTranslations ? static fn (): DatabaseLocalizedValues => $localized : null, area: $area);
     $publication = new DatabasePublicationLifecycle(
@@ -253,7 +254,7 @@ function sitePackImportRuntime(Connection $connection, StorageViewDdl $ddl, arra
         null,
         new SitePackImportKeyGuard($connection),
         null,
-        $whyNotWritable,
+        $rules,
     );
     $roles = new DatabaseStructureRoleRegistry($connection);
     if ($roles->read('item_card@v1') === null) {

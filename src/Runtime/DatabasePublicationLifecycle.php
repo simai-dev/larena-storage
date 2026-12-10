@@ -96,10 +96,9 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         private readonly ?StorageSecurityEventSink $securityEvents = null,
         private readonly ?PublicationGuard $guard = null,
         private readonly ?PublicationIndex $index = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
-        // every transition, the sweep's too, whose schedule then stays scheduled until the space is restored.
-        /** @var (\Closure(string, string...): ?string)|null */
-        private readonly ?\Closure $whyNotWritable = null,
+        // Whether the record takes a write (RecordWriteRules: an archived space): asked before every transition, the
+        // sweep's too, whose schedule then stays scheduled until the space is restored.
+        private readonly RecordWriteRules $rules = new RecordWriteRules(),
     ) {
     }
 
@@ -418,7 +417,7 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
             }
         }
 
-        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, $recordId);
+        $why = $this->rules->whyNotWritable($schemaId, $recordId);
         if ($why !== null) {
             throw new PublicationRejected($why, 'The record lies in an archived space: nothing is written to it until the space is restored.');
         }

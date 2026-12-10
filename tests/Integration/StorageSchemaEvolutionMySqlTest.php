@@ -595,13 +595,22 @@ try {
             'user:admin:1',
             'mysql-null-rejected',
         ),
-        'storage_record_field_invalid',
+        // A null is no value (RecordWriteRules «Состав 0»): the required title is missing.
+        'storage_record_required_field_missing',
     );
     storageEvolutionMySqlExpect($connection->table('larena_storage_records')->count() === 0, 'storage_mysql_null_rejection_mutated_records');
 
     $exactValues = ['title' => 'Привет 🌍', 'zero' => 0, 'flag' => false, 'empty' => ''];
     $recordV1 = $storage->create('storage:mysql:evolution-1', $v1->ref, $exactValues, 'user:admin:1', 'mysql-record-v1')->version;
-    storageEvolutionMySqlExpect($recordV1->values === $exactValues, 'storage_mysql_v1_values_not_strict');
+    // An empty value is no value on every write (RecordWriteRules, «Состав 0»): `""` is not kept, 0 and false are.
+    storageEvolutionMySqlExpect($recordV1->values === ['title' => 'Привет 🌍', 'zero' => 0, 'flag' => false], 'storage_mysql_v1_values_not_strict');
+    // A version written before that keeps its `""`: the migration below carries it as stored.
+    $legacyJson = (new \Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer(\Larena\Property\Runtime\PropertyTypeRegistry::builtIns()))->canonicalJson($exactValues);
+    $connection->table('larena_storage_record_versions')->where('record_id', $recordV1->ref->recordId)->where('revision', 1)
+        ->update(['values_json' => $legacyJson, 'content_hash' => hash('sha256', $legacyJson)]);
+    $connection->table('larena_storage_records')->where('record_id', $recordV1->ref->recordId)->update(['current_hash' => hash('sha256', $legacyJson)]);
+    $recordV1 = $storage->readAdminCurrentVersion('storage.mysql.evolution', 'storage:mysql:evolution-1', 'user:admin:1');
+    storageEvolutionMySqlExpect($recordV1 !== null && ($recordV1->values['empty'] ?? null) === '', 'storage_mysql_legacy_empty_not_read');
 
     $requiredDefinition = storageEvolutionMySqlDefinition('required_new', true);
     $requiredReport = $evolution->analyze($v1->ref, $requiredDefinition, 'user:admin:1', 'mysql-required-analyze');

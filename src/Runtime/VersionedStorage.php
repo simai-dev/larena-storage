@@ -79,10 +79,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // The site's data rules (larena/licensing) asked before every record write, whoever writes: the admin, REST,
         // commands, SitePack, solutions and jobs all come through here. Without it every write goes as before.
         private ?StorageDataWrites $dataWrites = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space), asked before
-        // every record write, whoever writes. Without it every write goes as before.
-        /** @var (\Closure(string, string...): ?string)|null */
-        private ?\Closure $whyNotWritable = null,
+        // Whether the record takes a write at all (RecordWriteRules: an archived space, an archived record), asked in the
+        // transaction of every record write, whoever writes. Without it every write goes as before.
+        private RecordWriteRules $rules = new RecordWriteRules(),
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -315,12 +314,12 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
-        $this->assertWritable($schema->schemaId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
             return $this->database->transaction(function () use ($ownerRef, $schema, $values, $actor, $correlationId, $reason): StorageWriteResult {
+                $this->rules->assertWritable($schema->schemaId);
                 // A shared lock: writers to one storage run side by side, while a schema
                 // apply (which takes the row for update) waits for them and they for it.
                 $schemaHead = $this->database->table('larena_storage_schemas')
@@ -417,7 +416,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
-        $this->assertWritable($schema->schemaId, ...($givenRecordId === null ? [] : [$givenRecordId]));
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
         $this->assertDataWrite($schema, $lastValues, StorageDataWrites::CREATE);
@@ -425,6 +423,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
 
         try {
             return $this->database->transaction(function () use ($ownerRef, $schema, $givenRecordId, $recordId, $versions, $archived, $actor, $correlationId, $reason): StorageWriteResult {
+                $this->rules->assertWritable($schema->schemaId, ...($givenRecordId === null ? [] : [$givenRecordId]));
                 $schemaHead = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $schema->schemaId)
                     ->sharedLock()
@@ -547,7 +546,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[$count - 1];
         $stored = $this->storedValues($schema, $recordId, $lastValues, $current->values);
-        if (!hash_equals($current->contentHash, hash('sha256', $this->canonicalJson($stored)))) {
+        // A version written before an empty value was no value may keep one (`""`, `null`): the same pack again leaves
+        // it out now, and is still the same import (SchemaDefinitionNormalizer::isEmptyValue()).
+        if (!hash_equals($current->contentHash, hash('sha256', $this->canonicalJson($stored)))
+            && $this->canonicalJson(SchemaDefinitionNormalizer::withoutEmptyValues($current->values)) !== $this->canonicalJson($stored)) {
             throw new StorageConflict('storage_record_import_owner_taken');
         }
 
@@ -568,7 +570,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->assertWritable($expected->schemaId, $expected->recordId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
         return $this->writeNextVersion(
@@ -601,8 +602,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
-        // Archiving and restoring a record are writes of it: an archived space takes neither.
-        $this->assertWritable($expected->schemaId, $expected->recordId);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
             $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
@@ -628,12 +627,12 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw new StorageRejected('storage_record_history_prune_invalid');
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->assertWritable($schemaId, ...$recordIds);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         sort($recordIds, SORT_STRING);
 
         try {
             return $this->database->transaction(function () use ($schemaId, $recordIds, $keep, $actor, $correlationId): int {
+                $this->rules->assertWritable($schemaId, ...$recordIds);
                 $removed = 0;
                 $records = 0;
                 $localizedPruned = [];
@@ -778,11 +777,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->authorizer->assertAllowed($actor, 'storage.record.purge');
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         $recordIds = array_map('strval', array_keys($expected));
-        $this->assertWritable((string) $schemaId, ...$recordIds);
         sort($recordIds, SORT_STRING);
 
         try {
             return $this->database->transaction(function () use ($schemaId, $expected, $recordIds, $actor, $correlationId): int {
+                $this->rules->assertWritable((string) $schemaId, ...$recordIds);
                 $heads = [];
                 foreach (array_chunk($recordIds, self::PURGE_CHUNK) as $chunk) {
                     foreach ($this->database->table('larena_storage_records')
@@ -1273,6 +1272,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         string $operation,
         ?string $reason,
     ): StorageWriteResult {
+                // An archived space takes no write of its records, archiving and restoring them included.
+                $this->rules->assertWritable($expected->schemaId, $expected->recordId);
                 // Shared, as in create: only the record's own head is taken for update.
                 $schemaHead = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $schema->schemaId)
@@ -1309,10 +1310,13 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->where('record_id', $expected->recordId)
                     ->where('revision', $expected->revision)
                     ->sharedLock()
-                    ->first($encrypted === [] ? ['owner_ref', 'schema_version', 'content_hash'] : ['owner_ref', 'schema_version', 'content_hash', 'values_json']);
+                    ->first($encrypted === [] ? ['owner_ref', 'schema_version', 'content_hash', 'operation'] : ['owner_ref', 'schema_version', 'content_hash', 'operation', 'values_json']);
                 if (!$expectedVersion instanceof stdClass) {
                     throw new StorageRejected('storage_record_version_unknown');
                 }
+                // An archived record takes no change but its restore (owner decision В-1 а, 2026-12-08), in every schema
+                // and whoever writes: its current version is the one read under the head's lock.
+                $this->rules->assertChangeable((string) $expectedVersion->operation, $operation);
                 // The current version may be at an older schema version: a field change rewrites
                 // no version, and the caller's values are normalized against the current one.
                 if ((string) $expectedVersion->owner_ref !== $ownerRef
@@ -1409,7 +1413,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->assertWritable($schema->schemaId, $to->recordId, ...($from === null ? [] : [$from->recordId]));
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
@@ -1876,15 +1879,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $scope = $values['larena_scope_ref'] ?? null;
         $this->dataWrites->assertRecord(is_string($scope) ? $scope : null, $schema->schemaId, $operation);
-    }
-
-    /** Refuses a write to records of an archived space (SitePageSpaces::ARCHIVED), before anything is written. */
-    private function assertWritable(string $schemaId, string ...$recordIds): void
-    {
-        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, ...$recordIds);
-        if ($why !== null) {
-            throw new StorageRejected($why);
-        }
     }
 
     private function assertActor(string $actor): void

@@ -23,7 +23,9 @@ use Larena\Storage\Enums\RelationDeletePolicy;
 use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Exceptions\PublicationRejected;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\RelationPath;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
 use stdClass;
@@ -93,10 +95,9 @@ final class StorageSitePackImporter
         private readonly Closure $tick,
         private readonly Closure $emit,
         private readonly ?SiteBindings $siteBindings = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space). The tree's
-        // edges are written here, not through DatabaseRecordRelations, so the rule is asked here as well.
-        /** @var (Closure(string, string...): ?string)|null */
-        private readonly ?Closure $whyNotWritable = null,
+        // Whether a record takes a write (RecordWriteRules: an archived space). The tree's edges are written here, not
+        // through DatabaseRecordRelations, so the rule is asked here as well.
+        private readonly ?RecordWriteRules $rules = null,
     ) {
         $descriptor = is_array($import['descriptor'] ?? null) ? $import['descriptor'] : [];
         $keys = [];
@@ -422,7 +423,10 @@ final class StorageSitePackImporter
             if ($this->localized === null) {
                 throw new StorageRejected('storage_sitepack_localized_unavailable');
             }
-            $this->localized->write($schema->schemaId, $recordId, $revision, $locale, $values, $this->localizedKeys, $this->actor, [], false, $this->correlationId);
+            // The revisions this import has just written take their translations, an archived record's last one too.
+            $this->localized instanceof DatabaseLocalizedValues
+                ? $this->localized->writeImported($schema->schemaId, $recordId, $revision, $locale, $values, $this->localizedKeys, $this->actor, $this->correlationId)
+                : $this->localized->write($schema->schemaId, $recordId, $revision, $locale, $values, $this->localizedKeys, $this->actor, [], false, $this->correlationId);
             $counts['localized_values'] = ($counts['localized_values'] ?? 0) + count($values);
         }
         $counts['records'] = ($counts['records'] ?? 0) + 1;
@@ -596,10 +600,7 @@ final class StorageSitePackImporter
             // the tree itself refuses it. The edge is written here because DatabaseRecordRelations::define() cannot
             // write it as an import must: with the pack's own order, without failing on an edge a resumed run has
             // written already, and without the tree's listeners. The run fails with the reason and leaves nothing.
-            $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, $from, $to);
-            if ($why !== null) {
-                throw new StorageRejected($why);
-            }
+            $this->rules?->assertWritable($schemaId, $from, $to);
             $childPath = $parentPath->child($from);
             $path = $childPath->toString();
             $depth = $childPath->depth();

@@ -46,17 +46,16 @@ final class DatabaseRecordRelations implements RecordRelations
         private readonly ?RelationTargets $targets = null,
         private readonly ?StorageSecurityEventSink $securityEvents = null,
         private readonly ?\Closure $treeListener = null,
-        // Why a record takes no write now (SitePageSpaces::whyNotWritable(): it lies in an archived space): asked before
-        // an edge is made or moved, with the record it is put under, so nothing is placed in or taken out of such a space.
-        /** @var (\Closure(string, string...): ?string)|null */
-        private readonly ?\Closure $whyNotWritable = null,
+        // Whether the records take a write (RecordWriteRules: an archived space): asked before an edge is made or moved,
+        // with the record it is put under, so nothing is placed in or taken out of such a space.
+        private readonly RecordWriteRules $rules = new RecordWriteRules(),
     ) {
     }
 
     /** Refuses a write to the edges of records of an archived space, before anything is written. */
     private function assertWritable(string $schemaId, string ...$recordIds): void
     {
-        $why = $this->whyNotWritable === null ? null : ($this->whyNotWritable)($schemaId, ...$recordIds);
+        $why = $this->rules->whyNotWritable($schemaId, ...$recordIds);
         if ($why !== null) {
             throw new RelationRejected($why, 'The record lies in an archived space: nothing is written to it until the space is restored.');
         }

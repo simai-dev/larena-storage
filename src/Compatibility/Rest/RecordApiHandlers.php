@@ -21,6 +21,7 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\SitePage\SitePageSpaces;
@@ -42,7 +43,8 @@ use Throwable;
  * record's fields depend on its schema.
  *
  * A refusal keeps Storage's reason code as the error code: 404 for a schema or a record that is not there, 409 for a
- * stale revision, a taken owner ref or a schema version that is no longer current, 422 for values the schema refuses
+ * stale revision, a taken owner ref, a schema version that is no longer current, an archived record that is changed
+ * (storage_record_archived: only unarchive writes it) or a record of an archived space, 422 for values the schema refuses
  * and for a reason that is missing or unfit.
  *
  * Values the schema refuses are answered with every refused field (`error.details.violations`, REST's FieldViolation):
@@ -103,6 +105,8 @@ final class RecordApiHandlers
         'storage_record_schema_not_current' => [409, null],
         // The record lies in an archived space: it is written again once the space is restored.
         SitePageSpaces::ARCHIVED => [409, null],
+        // The record is archived: only its restore (unarchive) writes it (RecordWriteRules).
+        RecordWriteRules::ARCHIVED_RECORD => [409, null],
         // The schema is there (its head was read): the named version is not one of its versions, so not the current one.
         'storage_schema_version_unknown' => [409, 'storage_record_schema_not_current'],
         'storage_record_reason_required' => [422, null],

@@ -412,6 +412,10 @@ value stays the sign with `present: false`.
 - 409 `storage_record_space_archived` — a write of a page into an archived
   space (a create, an update, clearing a field among them): the record is
   written again once the space is restored.
+- 409 `storage_record_archived` — a change of an archived record (an update, a
+  partial update, clearing a field among them): an archived record takes no
+  change in any schema; only `unarchive` writes it, and it is changed again
+  once restored.
 - 422: `storage_record_reason_required`, `storage_record_reason_invalid`,
   `storage_record_required_field_missing`, `storage_record_unknown_field`,
   `storage_record_field_invalid`, `storage_record_values_invalid`,

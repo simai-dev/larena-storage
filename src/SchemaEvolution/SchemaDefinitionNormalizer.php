@@ -185,9 +185,10 @@ final readonly class SchemaDefinitionNormalizer
      * The values of a record normalized and validated by the fields' Property types.
      *
      * $sealedAsStored is for checks of stored versions (a field change, a planned migration): the envelope of an
-     * encrypted field is kept as it is stored (its shape checked) instead of being validated as a value. A write
-     * always passes plaintext (StorageFieldSealer opens the envelopes first), so its values are validated before
-     * they are encrypted.
+     * encrypted field is kept as it is stored (its shape checked) instead of being validated as a value, and an empty
+     * value a version written before «empty is no value» holds is carried as it is. A write always passes plaintext
+     * (StorageFieldSealer opens the envelopes first), so its values are validated before they are encrypted, and an
+     * empty value of a write is no value (isEmptyValue()): it is not kept, and a required field holding one is missing.
      *
      * Values the schema refuses are StorageValuesRejected: the reason code is the first refused field's
      * (storage_record_unknown_field, storage_record_required_field_missing, storage_record_field_invalid), and every
@@ -220,6 +221,18 @@ final readonly class SchemaDefinitionNormalizer
             }
         }
 
+        // An empty value is no value (self::isEmptyValue()), whoever writes: a field of the schema sent empty is a field
+        // not sent, so the version keeps none and a required one is missing. A key the schema has not is refused above
+        // whatever it holds. Values as stored (a schema migration, a field change) are carried as they are: a version
+        // written before this rule keeps its `""`, and is no other record for it.
+        if (!$sealedAsStored) {
+            foreach ($values as $key => $value) {
+                if (is_string($key) && isset($fields[$key]) && self::isEmptyValue($value)) {
+                    unset($values[$key]);
+                }
+            }
+        }
+
         $normalized = [];
         foreach ($fields as $key => $field) {
             if (!array_key_exists($key, $values)) {
@@ -247,9 +260,17 @@ final readonly class SchemaDefinitionNormalizer
                 $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::FIELD_INVALID, 'detail' => $result->errors[0] ?? null];
                 continue;
             }
-            // An empty string is no value: Property turns a value of spaces alone into one (larena-property#4).
-            if (($result->normalizedValue === [] || $result->normalizedValue === '') && ($field['required'] ?? false) === true) {
+            // What the type makes empty is no value either (Property turns a value of spaces alone into one,
+            // larena-property#4).
+            // (A stored version is read as it always was: only `""` and `[]` were empty to a required field.)
+            $empty = $sealedAsStored
+                ? $result->normalizedValue === [] || $result->normalizedValue === ''
+                : self::isEmptyValue($result->normalizedValue);
+            if ($empty && ($field['required'] ?? false) === true) {
                 $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::REQUIRED_FIELD_MISSING, 'detail' => null];
+                continue;
+            }
+            if ($empty && !$sealedAsStored) {
                 continue;
             }
             $normalized[$key] = $result->normalizedValue;
@@ -259,6 +280,30 @@ final readonly class SchemaDefinitionNormalizer
         }
 
         return $normalized;
+    }
+
+    /**
+     * Whether a value is no value: `null`, an empty list, or a string of nothing but spaces (what a string type itself
+     * reads as none). `false`, `0` and `"0"` are values. The one definition of «empty» of a record's values: the write
+     * keeps no such value (normalizeValues()), a required field holding one is missing, and a screen may read one as
+     * none.
+     */
+    public static function isEmptyValue(mixed $value): bool
+    {
+        return $value === null || $value === []
+            || (is_string($value) && preg_match('/\A[\s\p{Z}\x{FEFF}]*\z/u', $value) === 1);
+    }
+
+    /**
+     * The values without the ones that are no value (isEmptyValue()): what a version written today keeps of values
+     * an older version may still hold, `""` or `null` among them.
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    public static function withoutEmptyValues(#[\SensitiveParameter] array $values): array
+    {
+        return array_filter($values, static fn (mixed $value): bool => !self::isEmptyValue($value));
     }
 
     /** @param array<string, mixed> $constraints */
