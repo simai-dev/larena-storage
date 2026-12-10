@@ -29,7 +29,8 @@ use stdClass;
 use Throwable;
 
 /**
- * The records of a schema over the administration API: create, read, update, and the screen of a schema's records —
+ * The records of a schema over the administration API: create, read, update (PUT, the values as a whole, and PATCH,
+ * only the fields sent), and the screen of a schema's records —
  * list, history, archive and restore (`api.yaml`, /api/v1/admin/storage/…), for a schema of any package. An outside system reaches them with a bearer token on the token API, as its subject: Access decides for
  * that subject, and Storage's Audit events name it.
  *
@@ -70,6 +71,12 @@ final class RecordApiHandlers
     public const CREATE = RecordOperationHandlers::CREATE;
 
     public const UPDATE = RecordOperationHandlers::UPDATE;
+
+    /**
+     * A partial update (PATCH): a REST operation of its own that runs the registry update (its handler reference is
+     * UPDATE), with the same right and the same Audit event.
+     */
+    public const PATCH = 'storage.record.patch';
 
     public const READ = RecordOperationHandlers::READ;
 
@@ -141,7 +148,8 @@ final class RecordApiHandlers
         );
         $handlers->register(
             self::UPDATE,
-            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::update($records(), $storage(), $context, $input),
+            // PUT and PATCH share the registry update; REST's descriptor names the endpoint that was called.
+            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::update($records(), $storage(), $context, $input, $descriptor->name === self::PATCH),
         );
         $handlers->register(
             self::READ,
@@ -343,10 +351,14 @@ final class RecordApiHandlers
     }
 
     /**
+     * An update (PUT): the values sent are the next version's values as a whole. A partial update (PATCH, $partial):
+     * only the fields sent change, each replaced as a whole (a list by the list sent), and every other field keeps
+     * the value of the version the update expects; a field sent with no value is cleared, as in PUT.
+     *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
      */
-    private static function update(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input): array
+    private static function update(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input, bool $partial = false): array
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
@@ -362,6 +374,14 @@ final class RecordApiHandlers
         if (!is_string($ownerRef)) {
             throw new ApiOperationException('storage_record_unknown', 404);
         }
+        $values = self::values($body['values'] ?? null);
+        if ($partial) {
+            if ($values === []) {
+                // Nothing to change: a partial update names at least one field.
+                throw new ApiOperationException('request_invalid', 422, violations: [new FieldViolation('body.values', 'values_empty')]);
+            }
+            $values = self::withCurrent($storage, $schemaId, $schemaVersion, $recordId, $expected, $values);
+        }
 
         return self::run($records, self::UPDATE, $context, [
             'schema_id' => $schemaId,
@@ -369,7 +389,7 @@ final class RecordApiHandlers
             'owner_ref' => $ownerRef,
             'record_id' => $recordId,
             'expected_revision' => $expected,
-            'values' => self::withKept($storage, $schemaId, $schemaVersion, $recordId, $expected, self::values($body['values'] ?? null)),
+            'values' => self::withKept($storage, $schemaId, $schemaVersion, $recordId, $expected, $values),
         ] + self::reason($body));
     }
 
@@ -589,13 +609,7 @@ final class RecordApiHandlers
         }
         $known = array_filter(array_map(static fn (array $field): mixed => $field['key'] ?? null, $fields), 'is_string');
         $encrypted = StorageEncryptionPolicy::encryptedKeys($fields);
-        $stored = [];
-        if ($recordId !== null) {
-            $json = $storage->connection()->table('larena_storage_record_versions')
-                ->where('schema_id', $schemaId)->where('record_id', $recordId)->where('revision', $expectedRevision)->value('values_json');
-            $decoded = is_string($json) ? json_decode($json, true) : null;
-            $stored = is_array($decoded) ? $decoded : [];
-        }
+        $stored = $recordId === null ? [] : self::stored($storage, $schemaId, $recordId, $expectedRevision);
         foreach ($signed as $key) {
             $key = (string) $key;
             if (!in_array($key, $known, true)) {
@@ -617,6 +631,45 @@ final class RecordApiHandlers
         }
 
         return $values;
+    }
+
+    /**
+     * A partial update's values: the fields sent, over the values of the version the update expects. A field of the
+     * schema version that is not sent keeps its stored value as it is (an encrypted one its envelope, which Storage
+     * opens and seals again unchanged); a field sent replaces it as a whole, and one sent with no value clears it. A
+     * stored value of a field the schema version has not is not carried (it would be refused as an unknown field the
+     * caller never sent). An expected revision that is not the record's (stale or not there) carries what it holds,
+     * if anything, and the write refuses it as a revision conflict.
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    private static function withCurrent(VersionedStorage $storage, string $schemaId, int $schemaVersion, string $recordId, int $expectedRevision, #[\SensitiveParameter] array $values): array
+    {
+        try {
+            $fields = $storage->schemaVersion(new StorageSchemaVersionRef($schemaId, $schemaVersion))->fields;
+        } catch (StorageRejected) {
+            // The write refuses a schema version that is not there, in its own order.
+            return $values;
+        }
+        $known = array_filter(array_map(static fn (array $field): mixed => $field['key'] ?? null, $fields), 'is_string');
+
+        return $values + array_intersect_key(self::stored($storage, $schemaId, $recordId, $expectedRevision), array_flip($known));
+    }
+
+    /**
+     * The stored values of one version of a record; none when it is not there.
+     *
+     * @return array<string, mixed>
+     */
+    private static function stored(VersionedStorage $storage, string $schemaId, string $recordId, int $revision): array
+    {
+        $json = $storage->connection()->table('larena_storage_record_versions')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->where('revision', $revision)->value('values_json');
+        $decoded = is_string($json) ? json_decode($json, true) : null;
+
+        /** @var array<string, mixed> */
+        return is_array($decoded) && ($decoded === [] || !array_is_list($decoded)) ? $decoded : [];
     }
 
     /**

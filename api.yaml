@@ -11,7 +11,7 @@
 # structure.
 #
 # One record over the administration API (/api/v1/admin/storage/…): create, read
-# and update, for a schema of any package. An outside system calls them on the
+# and update (PUT, or PATCH for some fields), for a schema of any package. An outside system calls them on the
 # token API — the same paths under /api/v1/token/admin/storage/… with
 # `Authorization: Bearer <token>` — as the token's subject: Access decides for
 # that subject (`storage.record.create`, `.read`, `.update`), and Storage's Audit
@@ -28,9 +28,12 @@
 #
 # Values are sent and returned as `[{key, value}]`. A value is a string, a number,
 # a boolean, null or a list of those; a structured stored value (an encrypted
-# field's envelope among them) is returned as its JSON text. An update replaces
-# the record's values as a whole: a field that is not sent loses its value, so
-# read the record first and send every field the next version keeps.
+# field's envelope among them) is returned as its JSON text. An update (PUT)
+# replaces the record's values as a whole: a field that is not sent loses its
+# value, so read the record first and send every field the next version keeps.
+# A partial update (PATCH, the same right `storage.record.update` and the same
+# Audit event) changes only the fields sent and keeps every other one as the
+# revision read holds it: what a form that shows some of the fields sends.
 #
 # To clear a field, send it with no value: `null`, an empty (or blank) string or
 # an empty list, whatever the field's type. Such a field is left out of the
@@ -446,7 +449,7 @@ operations:
     access:
       operations: [storage.record.update]
     request:
-      path:
+      path: &record_path
         type: object
         additionalProperties: false
         properties:
@@ -480,7 +483,53 @@ operations:
       version: v1
     docs:
       summary: Update a record
-      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so read the record first and send every field to keep. To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so send every field to keep (PATCH changes some fields only). To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      tags: [Storage, Records]
+
+  - key: storage.record.patch
+    method: PATCH
+    path: /api/v1/admin/storage/records/{record_id}
+    handler:
+      # The same registry update as PUT, with the same right and Audit event: only the values differ.
+      operation_ref: storage.record.update
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.update]
+    request:
+      path: *record_path
+      query: *empty_request_object
+      body:
+        type: object
+        additionalProperties: false
+        properties:
+          schema_id: *schema_id
+          schema_version: *schema_version
+          # The revision the caller read; the write is refused when the record has moved on.
+          expected_revision: {type: integer, minimum: 1}
+          # Only the fields to change, at least one: each replaces the field's value as a whole (a list by the list
+          # sent), null, '' or [] clears it; every field not sent keeps its value.
+          values: *values
+          # Required when the schema's changes need a reason.
+          reason: *reason
+        required: [schema_id, expected_revision, values]
+    response:
+      status: 200
+      schema: *written_record
+    execution: *record_write_execution
+    idempotency: *record_write_idempotency
+    rate_limit: *record_write_rate_limit
+    audit:
+      event: storage.record.update
+      summary_fields: [path.record_id, body.schema_id]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: Change some fields of a record
+      description: Writes the record's next version when its current revision is still expected_revision, changing only the fields sent - every other field keeps the value of the revision read. A field sent replaces its value as a whole (a list by the list sent); one sent with no value (null, an empty string or an empty list) is cleared, a required one cannot be. An encrypted field not sent, or sent back as its sign, keeps its value. Translations are carried as they are. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 request_invalid when values names no field, storage_record_reason_required when the schema needs a reason and none is given, or the schema's refusal with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.list

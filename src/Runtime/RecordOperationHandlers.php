@@ -41,6 +41,10 @@ use Throwable;
  * empty leaves the record without values (a schema with a required field refuses it); a write that names no field at
  * all is refused as before (invalid_input).
  *
+ * A partial update over REST (PATCH, RecordApiHandlers) is this same `storage.record.update`, with the same right, area
+ * check and Audit event: REST puts the fields the caller did not send back from the revision read before it runs it,
+ * so the update here still gets the next version's values as a whole.
+ *
  * A read (`storage.record.read`) gives the current version of one record of any schema, a package's own included, by
  * its owner ref or by its id: the values as stored (an encrypted field stays its envelope), the revision an update
  * names, whether the record is in the archive, and when and by whom that version was written. A record that is not

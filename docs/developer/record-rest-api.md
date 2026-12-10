@@ -1,4 +1,4 @@
-# Storage Records over REST: Create, Read, Update, List, History, Archive
+# Storage Records over REST: Create, Read, Update, Patch, List, History, Archive
 
 A developer note for a client of the record API: an outside system that keeps
 its records in schemas of its own package and reaches them as an account, by a
@@ -14,6 +14,7 @@ Read from the code: `api.yaml`, `src/Compatibility/Rest/RecordApiHandlers.php`,
 `src/Persistence/PersistentIdempotencyStore.php`. Tests:
 `tests/Integration/RecordRestApiTest.php`,
 `tests/Integration/RecordRestFieldClearTest.php`,
+`tests/Integration/RecordRestPatchTest.php` (PATCH),
 `tests/Integration/RecordRestRecordsScreenTest.php` (list, history, archive,
 restore).
 
@@ -31,6 +32,7 @@ Access with the rights each of them needs:
 | `storage.record.create` | POST `/records` | `storage.record.create` |
 | `storage.record.read` | GET `/record` | `storage.record.read` |
 | `storage.record.update` | PUT `/records/{record_id}` | `storage.record.update` |
+| `storage.record.update` (the same as PUT) | PATCH `/records/{record_id}` | `storage.record.update` |
 | `storage.record.list` | GET `/records` | `storage.record.list` and `storage.record.read` |
 | `storage.record.history` | GET `/records/{record_id}/history` | `storage.record.history.read` |
 | `storage.record.archive` | POST `/records/{record_id}/archive` | `storage.record.delete` (critical) |
@@ -77,7 +79,7 @@ both shapes.
 
 ## Idempotency (Create, Update, Archive, Restore)
 
-- The header `Idempotency-Key` is required for POST and PUT: 8–200 characters,
+- The header `Idempotency-Key` is required for POST, PUT and PATCH: 8–200 characters,
   the first a letter or a digit, then letters, digits and `. _ : -`.
 - No header, or one out of form: 422 `request_validation_failed`, with
   `idempotency_key_required` or `idempotency_key_invalid` at the path
@@ -144,9 +146,51 @@ true`.
  "error": null, "meta": {}}
 ```
 
-An update replaces the record's values as a whole. There is no partial update
-(PATCH). The one exception: an encrypted field that is not sent keeps its value
-(see «Encrypted Fields»).
+> **PUT replaces everything.** The values sent are the next version's values
+> as a whole: a plain field whose pair is not sent **loses its value**. A form
+> or a cabinet that shows only some of the fields must not use PUT — it would
+> clear the fields it does not show. Use PATCH (below), which changes only the
+> fields sent.
+
+The one exception: an encrypted field that is not sent keeps its value (see
+«Encrypted Fields»).
+
+## Patch — PATCH /api/v1/token/admin/storage/records/{record_id} → 200
+
+```json
+{"schema_id": "server_registration.client", "expected_revision": 2,
+ "values": [{"key": "email", "value": "billing@acme.test"}], "reason": "New address"}
+```
+
+The answer is the one of PUT (the next revision and its time). Only the fields
+sent change; every other field keeps the value of the revision read:
+
+- **A field sent replaces its value as a whole.** A list is replaced by the list
+  sent — `["c"]` over `["a", "b"]` stores `["c"]`; nothing is merged inside a
+  value.
+- **`null`, `""` or `[]` clears the field** (see «Clearing a Field»). A required
+  field cannot be cleared: 422 `storage_record_required_field_missing`.
+- **`values` must name at least one field**: an empty list is 422
+  `request_invalid` (`body.values`: `values_empty`) — nothing to change.
+- **A field the schema has not** is 422 `storage_record_unknown_field`; every
+  refused field is named at once in `details.violations`, as for PUT.
+- **`expected_revision` and `reason`** work as in PUT: a stale revision is 409
+  `storage_record_revision_conflict` (read again and repeat), a schema whose
+  changes need a reason refuses a PATCH without one.
+- **Encrypted fields**: one that is not sent, or is sent back as its sign, keeps
+  its value; a plaintext replaces it (sealed by Storage); an envelope is
+  refused (see «Encrypted Fields»).
+- **Translations** of localized fields are carried to the new version as they
+  are, as in PUT.
+- A stored value of a field the schema version no longer has is not carried
+  (it would be refused as an unknown field).
+
+PATCH is the same operation as PUT under another method: the same right
+(`storage.record.update`), the same Audit event (`storage.record.updated`,
+with the reason), the same `Idempotency-Key` rules, the same limits for a
+person limited to spaces. A token that reaches PUT reaches PATCH: the token's
+list names the access operation `storage.record.update` for both. The REST
+operation is `storage.record.patch` (`meta.operation`).
 
 ## List — GET /api/v1/token/admin/storage/records → 200
 
@@ -269,8 +313,8 @@ that was never filled: a read does not return its pair.
 
 What the rule does not change:
 
-- **An update still replaces the values as a whole.** A field whose pair is not
-  sent loses its value too, exactly as before. Sending the field empty says the
+- **A PUT still replaces the values as a whole.** A field whose pair is not
+  sent loses its value too, exactly as before (a PATCH keeps it). Sending the field empty says the
   same thing on purpose; leaving a pair out by mistake still clears the field, so
   a client reads the record first and sends every field the next version keeps.
 - **A record may be cleared of all its values.** In a schema with no required
@@ -289,7 +333,8 @@ What the rule does not change:
   the main language only, and a translation in another language stays; there is
   no way over REST to clear one language or all of them.
 - **Other writers.** The rule belongs to the record operations
-  (`storage.record.create`, `storage.record.update`, on any transport). Code that
+  (`storage.record.create`, `storage.record.update` — PUT and PATCH — on any
+  transport). Code that
   writes through `VersionedStorage` directly, a schema migration and a SitePack
   import read values as they did; versions already stored are not rewritten, so
   an older version may still hold an empty string or an empty list.
@@ -321,7 +366,7 @@ value stays the sign with `present: false`.
 
 **Write.**
 
-| What is sent for an encrypted field | Update | Create |
+| What is sent for an encrypted field | Update (PUT, PATCH) | Create |
 |---|---|---|
 | nothing (the pair is left out) | the stored value is kept | no value |
 | the sign, as read | the stored value is kept | no value |
@@ -413,9 +458,10 @@ the cause): tell refusals apart by `error.code` and `details.violations`.
    both `key` and `value`. A value is a string, a number, a boolean, null or a
    list of those; the only object is the sign of an encrypted field. On a read
    any other structured value comes as its JSON text.
-2. An update replaces the values as a whole: a plain field that is not sent
-   loses its value. Read the record first, then send the full set — the signs
-   of the encrypted fields may go back as they came.
+2. PUT replaces the values as a whole: a plain field that is not sent loses
+   its value. To change some fields, send PATCH with those fields only; with
+   PUT, read the record first and send the full set — the signs of the
+   encrypted fields may go back as they came.
 3. To clear a field, send it with `null`, `""` or `[]` (see «Clearing a Field»).
    A required field cannot be cleared; an empty `values` list is refused.
 4. Translations of localized fields are neither read nor written by these
