@@ -38,6 +38,13 @@ final readonly class SitePageRules
 
     public const HOME_FIXED = 'site_page_home_fixed';
 
+    /**
+     * A page whose document (SitePagesStorage::DOCUMENT_FIELD) the site would not show in the language: a block the
+     * server cannot draw. One rule on every path a page is published by (the card, the editor's port, a schedule, an
+     * operation): the coordinator's decision 2026-12-09, option a.
+     */
+    public const DOCUMENT_NOT_SHOWN = 'site_page_document_not_shown';
+
     public const SLUG_PUBLISHED = 'site_page_slug_published';
 
     /** @param Closure(): list<string> $reserved the first segments the application answers */
@@ -48,6 +55,7 @@ final readonly class SitePageRules
         private Closure $reserved,
         private ?SiteLanguages $languages = null,
         private ?SiteRecordAddresses $records = null,
+        private ?Closure $documentRefused = null,
     ) {
     }
 
@@ -133,6 +141,14 @@ final readonly class SitePageRules
     {
         if (!$this->tree->isPageOf($schemaId, $site)) {
             return $this->records?->whyNotPublish($schemaId, $recordId, $site, $locale, $revision);
+        }
+        // The record's revision carries the page's document: what the site would draw is asked of the host's check
+        // (the same as the editor's port asks), whoever publishes. $documentRefused(record id, language, document).
+        if ($this->documentRefused !== null) {
+            $document = SitePageDocument::of($this->read->publicValuesAt($schemaId, $recordId, $revision, $locale), $locale);
+            if ($document !== null && ($this->documentRefused)($recordId, $locale, $document) === true) {
+                return self::DOCUMENT_NOT_SHOWN;
+            }
         }
         $slug = $this->read->keyValuesAt($schemaId, [['record_id' => $recordId, 'revision' => $revision]], $locale, SitePagePath::SLUG_FIELD)[$recordId] ?? '';
         if ($slug === '') {
