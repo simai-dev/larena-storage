@@ -1,4 +1,4 @@
-# Storage Records over REST: Create, Read, Update
+# Storage Records over REST: Create, Read, Update, List, History, Archive
 
 A developer note for a client of the record API: an outside system that keeps
 its records in schemas of its own package and reaches them as an account, by a
@@ -13,7 +13,9 @@ Read from the code: `api.yaml`, `src/Compatibility/Rest/RecordApiHandlers.php`,
 `src/Runtime/RequestSchemaValidator.php`,
 `src/Persistence/PersistentIdempotencyStore.php`. Tests:
 `tests/Integration/RecordRestApiTest.php`,
-`tests/Integration/RecordRestFieldClearTest.php`.
+`tests/Integration/RecordRestFieldClearTest.php`,
+`tests/Integration/RecordRestRecordsScreenTest.php` (list, history, archive,
+restore).
 
 Addresses on the token API: `/api/v1/token/admin/storage/…` with the header
 `Authorization: Bearer <token>`. The same operations answer an administrator's
@@ -21,9 +23,22 @@ session under `/api/v1/admin/storage/…`.
 
 ## What the Subject Needs
 
-A token of the channel `rest` that lists the operations `storage.record.create`,
-`storage.record.read`, `storage.record.update`, and a role in Access with the
-same rights. The right is one for all the records of the site; narrowing it to a
+A token of the channel `rest` that lists the operations it calls, and a role in
+Access with the rights each of them needs:
+
+| Operation (token list) | Endpoint | Rights in Access |
+| --- | --- | --- |
+| `storage.record.create` | POST `/records` | `storage.record.create` |
+| `storage.record.read` | GET `/record` | `storage.record.read` |
+| `storage.record.update` | PUT `/records/{record_id}` | `storage.record.update` |
+| `storage.record.list` | GET `/records` | `storage.record.list` and `storage.record.read` |
+| `storage.record.history` | GET `/records/{record_id}/history` | `storage.record.history.read` |
+| `storage.record.archive` | POST `/records/{record_id}/archive` | `storage.record.delete` (critical) |
+| `storage.record.unarchive` | POST `/records/{record_id}/restore` | `storage.record.restore` (critical) |
+
+Archive and restore need critical rights: a role that holds only the high ones
+(create, read, update, list, history) reads the archive but cannot move a
+record into it or out of it. The right is one for all the records of the site; narrowing it to a
 package's schemas is a later block. The subject is a service one
 (`service:<name>`) or a person; Audit names the token's subject.
 
@@ -60,7 +75,7 @@ both shapes.
 > This shape will be brought to the common envelope by a separate change of
 > `larena/auth`.
 
-## Idempotency (Create and Update)
+## Idempotency (Create, Update, Archive, Restore)
 
 - The header `Idempotency-Key` is required for POST and PUT: 8–200 characters,
   the first a letter or a digit, then letters, digits and `. _ : -`.
@@ -132,6 +147,97 @@ true`.
 An update replaces the record's values as a whole. There is no partial update
 (PATCH). The one exception: an encrypted field that is not sent keeps its value
 (see «Encrypted Fields»).
+
+## List — GET /api/v1/token/admin/storage/records → 200
+
+`?schema_id=…` and, all optional: `state` (`active` — the default, `archived` —
+the archive alone, `all`), `search` (a part of the text, any case, 1–200
+characters), `search_fields` (comma-separated string or text fields, at most
+8; without it, every string and text field of the schema that is not
+encrypted — a schema with more than 8 such fields asks for them:
+`storage_record_search_fields_required`), `sort` (up to three keys
+`field[:asc|:desc]`, comma-separated; a field of the schema or `_created_at`;
+the record id breaks ties), `page` (from 1) and `limit` (1–100, 20 by default).
+
+```json
+{"data": {"records": [{"schema_id": "server_registration.client", "schema_version": 1,
+   "record_id": "record-…", "revision": 2, "owner_ref": "client:cli_1", "archived": true,
+   "updated_at": "…", "updated_by": "service:registration",
+   "values": [{"key": "name", "value": "Acme"}]}],
+  "page": 1, "limit": 20, "total": 1, "total_exact": true, "has_more": false},
+ "error": null, "meta": {}}
+```
+
+Each record is what a read answers (an encrypted field as its sign; there is no
+`reveal` in a list). `total` is exact up to a threshold and the database's
+estimate above it (`total_exact: false`). A page reaches the first 10 000
+records. The list reads the schema's list table (the one the admin's lists
+read); while that table of a large schema is being built the list answers 409
+`storage_record_search_not_ready` — repeat a little later. A refused query is
+422 with the parameter in `details.violations`: `storage_record_list_invalid`
+at `query.search`, `query.search_fields` (not a string or text field, or one the
+schema has not), `query.sort` (a field the schema has not) or `query.page` (past
+the first 10 000 records); `storage_field_encrypted_search_unsupported` at
+`query.search_fields` for an encrypted field.
+
+## History — GET /api/v1/token/admin/storage/records/{record_id}/history → 200
+
+`?schema_id=…`, optional `before` (the revision the page starts below; the
+answer's `before` continues it) and `limit` (1–100, 20 by default).
+
+```json
+{"data": {"versions": [
+   {"revision": 3, "schema_version": 1, "operation": "restore", "archived": false,
+    "created_at": "…", "created_by": "service:registration", "reason": "Came back",
+    "values": [{"key": "name", "value": "Acme"}]},
+   {"revision": 2, "schema_version": 1, "operation": "delete", "archived": true,
+    "created_at": "…", "created_by": "user:7", "reason": null, "values": […]}],
+  "before": 2},
+ "error": null, "meta": {}}
+```
+
+Newest first; `before` is null after the oldest version kept (a storage may
+keep a limited number of versions). `operation` is what wrote the version
+(`create`, `update`, `delete` — archived, `restore`, …). `values` are the
+version's own values, in the schema version it was written for, as a read
+answers them: an encrypted field is its sign, never its envelope. Needs
+`storage.record.history.read` alone (not `storage.record.read`).
+
+`reason` is why the version was written, as the caller gave it, `null` when
+none was. It is not a column of the versions: Storage writes it to the version's
+Audit event (`storage.record.created`, `.updated`, `.deleted`, `.restored`,
+`.imported`) in the same transaction, and the history reads it from there, one
+query for the page by the versions' correlation ids — the place the admin's
+«История» reads it from. A reason is therefore `null` also where Audit keeps no
+events in the site's database, or no longer keeps that event.
+
+A `before` below 2 is 422 `storage_record_history_invalid` at `query.before`.
+
+## Archive — POST /api/v1/token/admin/storage/records/{record_id}/archive → 200
+## Restore — POST /api/v1/token/admin/storage/records/{record_id}/restore → 200
+
+```json
+{"schema_id": "server_registration.client", "expected_revision": 1, "reason": "Left us"}
+```
+
+```json
+{"data": {"record": {"schema_id": "server_registration.client", "record_id": "record-…",
+  "revision": 2, "owner_ref": "client:cli_1", "archived": true, "updated_at": "…"}},
+ "error": null, "meta": {}}
+```
+
+The record's next version, with its values unchanged, written when its current
+revision is still `expected_revision`; `reason` (1–500 characters) is required
+and goes to the Audit event (`storage.record.deleted` / `.restored`) and so to
+the history. Send an `Idempotency-Key`. Refused: 409
+`storage_record_revision_conflict` (read again and repeat),
+`storage_record_already_archived` (archive) or `storage_record_not_archived`
+(restore), `storage_record_transition_unavailable` (a record of an admin storage,
+which keeps its archive state in its own field: archive it in the admin's
+Storage section); 422 `storage_record_reason_required` (a blank reason; a
+missing one is `request_validation_failed` at `body.reason`),
+`storage_record_reason_invalid`; 403 without `storage.record.delete` /
+`storage.record.restore`.
 
 ## Clearing a Field
 
@@ -249,6 +355,9 @@ value stays the sign with `present: false`.
   list; the shape of Auth).
 - 404: `storage_schema_unknown`, `storage_record_unknown` (a record of another
   schema among them).
+- 409 of the list, history, archive and restore: `storage_record_search_not_ready`,
+  `storage_record_already_archived`, `storage_record_not_archived`,
+  `storage_record_transition_unavailable`.
 - 409: `storage_record_revision_conflict`, `storage_record_owner_conflict` (the
   owner ref is taken), `storage_record_schema_not_current` (a schema version
   that does not exist among them), `idempotency_key_conflict`,
@@ -263,6 +372,9 @@ value stays the sign with `present: false`.
   `storage_record_field_invalid`, `storage_record_values_invalid`,
   `storage_record_encrypted_envelope_rejected`, `storage_field_reveal_invalid`,
   `request_invalid` (an empty `values` list among them),
+  `storage_record_list_invalid`, `storage_record_search_fields_required`,
+  `storage_field_encrypted_search_unsupported`, `storage_record_history_invalid`
+  (the parameter in `details.violations`),
   `request_validation_failed` (a request outside the declared schema, or a
   missing or unfit `Idempotency-Key`; the paths are in `details.violations`).
 - 429: `rate_limit_exceeded` (a write: 120 requests a minute, a read: 240), with
@@ -308,7 +420,8 @@ the cause): tell refusals apart by `error.code` and `details.violations`.
    A required field cannot be cleared; an empty `values` list is refused.
 4. Translations of localized fields are neither read nor written by these
    operations: an update carries them to the new version as they are.
-5. Archive, restore, removal, a list and a search, the history and «make
-   primary» are not in these three operations.
+5. A list (with the archive), the history with reasons, archive and restore
+   are their own operations (see above); removal and «make primary» are not
+   offered over REST. Archive and restore need critical rights.
 6. Outside the `local` and `testing` environments the token address depends on
    `larena/rest` opening it there (its list of allowed environments).

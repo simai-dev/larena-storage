@@ -13,12 +13,20 @@ use Larena\Core\Contracts\OperationDescriptor;
 use Larena\Core\Contracts\OperationProposalHandler;
 use Larena\Core\Enums\OperationExecutionMode;
 use Larena\Core\Enums\OperationRiskClass;
+use Larena\Storage\Contracts\StorageRecordSearch;
+use Larena\Storage\Contracts\StorageRecordSearchQuery;
+use Larena\Storage\Contracts\StorageRecordVersion;
 use Larena\Storage\Contracts\StorageRecordVersionRef;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\VersionedStorage;
+use Larena\Storage\Encryption\StorageEncryptionPolicy;
+use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\View\StorageViewProjector;
+use stdClass;
+use Throwable;
 
 /**
  * Record create, update and read as registry operations, over the versioned storage
@@ -38,16 +46,51 @@ use Larena\Storage\SitePage\SpaceRecordArea;
  * names, whether the record is in the archive, and when and by whom that version was written. A record that is not
  * there is storage_record_unknown. A write answers when its version was written (`updated_at`, as the read's).
  *
+ * The screen of a schema's records (T-039, the Larena server's «Clients» over REST) adds four more:
+ *
+ * - `storage.record.list`: a page of the schema's current records (StorageRecordSearch: the витрина the admin's lists
+ *   read), active, archived or all, searched by a part of the text in the schema's text fields, sorted, by page
+ *   number. Needs `storage.record.list` and `storage.record.read`, as the search asks.
+ * - `storage.record.history`: the record's saved versions newest first (VersionedStorage::readRecordHistory(), the
+ *   right `storage.record.history.read` alone), each with why it was made: the `reason` of the version's Audit event,
+ *   read for the whole page in one query by the versions' correlation ids (null when none was given, or the event is
+ *   no longer kept). The reason is not a column of the versions: it lives in Audit, as the admin's «История» reads it.
+ * - `storage.record.archive` and `storage.record.unarchive`: VersionedStorage::transition() `delete` / `restore` at
+ *   the revision the caller read, as the admin's card of a package schema archives (StorageSchemaRecords::archive());
+ *   Storage asks `storage.record.delete` / `storage.record.restore` (critical) and writes `storage.record.deleted` /
+ *   `.restored` with the reason, which is required here. A record already archived is not archived again
+ *   (storage_record_already_archived), one that is not archived is not restored (storage_record_not_archived); a
+ *   record of an admin storage, which keeps its state in the reserved field, is archived in the admin's Storage section
+ *   (storage_record_transition_unavailable).
+ *
  * A person limited to spaces (stage «Э1», SpaceRecordArea) writes here as in the workbench: the right narrowed as
  * SpaceAreaRecordAuthorizer narrows it, an update only of a record of their area, and the written record kept in it,
  * checked after the write inside the write's transaction, so a refused write leaves nothing. They read a record of
- * their area only; another is not there for them.
+ * their area only; another is not there for them. Their list holds the records of their area only, and their history,
+ * archive and restore reach a record of it only.
  */
 final readonly class RecordOperationHandlers implements OperationProposalHandler
 {
     public const CREATE = 'storage.record.create';
     public const UPDATE = 'storage.record.update';
     public const READ = 'storage.record.read';
+    public const LIST = 'storage.record.list';
+    public const HISTORY = 'storage.record.history';
+    public const ARCHIVE = 'storage.record.archive';
+    public const UNARCHIVE = 'storage.record.unarchive';
+
+    /** A list's states: the active records (the default), the archive, or both. */
+    public const LIST_STATES = ['active', 'archived', 'all'];
+
+    /** The records one list page holds unless the caller asks for fewer, and the most it holds. */
+    public const LIST_PAGE = 20;
+    public const LIST_LIMIT = 100;
+
+    /** The Audit events a version is written with, which carry its reason. */
+    private const CHANGE_EVENTS = ['storage.record.created', 'storage.record.updated', 'storage.record.deleted', 'storage.record.restored', 'storage.record.imported'];
+
+    /** The field types a list's text is looked for in when the caller names none (StorageRecordSearch's own). */
+    private const TEXT_TYPES = ['string', 'text'];
 
     /** @param (Closure(): DatabaseLocalizedValues)|null $translations what a record's next revision keeps; without it, none */
     public function __construct(
@@ -57,6 +100,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         private ?SpaceRecordArea $area = null,
         // The write and its area check in one transaction; without it, the caller's (the operation runtime's).
         private ?ConnectionInterface $database = null,
+        /** @var (Closure(): StorageRecordSearch)|null the list's search; without it the list is unavailable */
+        private ?Closure $search = null,
     ) {
     }
 
@@ -93,6 +138,41 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 riskClass: OperationRiskClass::Read,
                 reversible: true,
             ),
+            self::LIST => new OperationDescriptor(
+                name: self::LIST,
+                executionMode: OperationExecutionMode::Sync,
+                accessScope: 'storage.record.list',
+                riskClass: OperationRiskClass::Read,
+                reversible: true,
+            ),
+            self::HISTORY => new OperationDescriptor(
+                name: self::HISTORY,
+                executionMode: OperationExecutionMode::Sync,
+                accessScope: VersionedStorage::HISTORY_READ_OPERATION,
+                riskClass: OperationRiskClass::Read,
+                reversible: true,
+            ),
+            // The access codes Storage asks for the transition itself (critical): nothing here narrows them.
+            self::ARCHIVE => new OperationDescriptor(
+                name: self::ARCHIVE,
+                executionMode: OperationExecutionMode::Sync,
+                accessScope: 'storage.record.delete',
+                auditEvent: 'storage.record.deleted',
+                idempotencyKey: 'record_id',
+                transactional: true,
+                riskClass: OperationRiskClass::Change,
+                reversible: true,
+            ),
+            self::UNARCHIVE => new OperationDescriptor(
+                name: self::UNARCHIVE,
+                executionMode: OperationExecutionMode::Sync,
+                accessScope: 'storage.record.restore',
+                auditEvent: 'storage.record.restored',
+                idempotencyKey: 'record_id',
+                transactional: true,
+                riskClass: OperationRiskClass::Change,
+                reversible: true,
+            ),
         ];
     }
 
@@ -104,7 +184,15 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         if ($descriptor->name === self::READ) {
             return $this->read($context);
         }
-        $write = fn (): array => $this->write($descriptor, $context);
+        if ($descriptor->name === self::LIST) {
+            return $this->listRecords($context);
+        }
+        if ($descriptor->name === self::HISTORY) {
+            return $this->history($context);
+        }
+        $write = in_array($descriptor->name, [self::ARCHIVE, self::UNARCHIVE], true)
+            ? fn (): array => $this->transition($descriptor, $context)
+            : fn (): array => $this->write($descriptor, $context);
 
         return $this->database === null ? $write() : $this->database->transaction($write);
     }
@@ -201,7 +289,262 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             $this->area->assertOpen($context->actorId, $schemaId, $version->ref->recordId, $narrowed);
         }
 
+        return ['record' => self::current($version)];
+    }
+
+    /**
+     * One page of the schema's current records: active (the default), archived or all, a part of the text in the
+     * named text fields (or in every string and text field of the schema that is not encrypted, at most eight), sorted
+     * by up to three keys of the schema's fields or `_created_at`, by page number.
+     *
+     * @return array<string, mixed>
+     */
+    private function listRecords(OperationContext $context): array
+    {
+        if ($this->search === null) {
+            throw new StorageRejected('storage_view_unavailable');
+        }
+        $schemaId = $this->string($context, 'schema_id');
+        $state = $context->metadata['state'] ?? 'active';
+        $page = $context->metadata['page'] ?? 1;
+        $limit = $context->metadata['limit'] ?? self::LIST_PAGE;
+        $sort = $context->metadata['sort'] ?? [];
+        if (!in_array($state, self::LIST_STATES, true) || !is_int($page) || $page < 1
+            || !is_int($limit) || $limit < 1 || $limit > self::LIST_LIMIT || !is_array($sort) || !array_is_list($sort)) {
+            throw new StorageRejected('invalid_input');
+        }
+        $text = $context->metadata['search'] ?? null;
+        if ($text !== null && (!is_string($text) || trim($text) === '')) {
+            throw new StorageRejected('invalid_input');
+        }
+        $fields = $this->currentFields($schemaId);
+        $textFields = [];
+        if ($text !== null) {
+            $named = $context->metadata['search_fields'] ?? null;
+            if ($named !== null && (!is_array($named) || $named === [] || !array_is_list($named))) {
+                throw new StorageRejected('invalid_input');
+            }
+            $textFields = $named ?? array_values(array_map(
+                static fn (array $field): string => (string) $field['key'],
+                array_filter($fields, static fn (array $field): bool => in_array($field['type'] ?? null, self::TEXT_TYPES, true) && !StorageEncryptionPolicy::isEncrypted($field)),
+            ));
+            if ($named === null && count($textFields) > DatabaseStorageRecordSearch::MAX_TEXT_FIELDS) {
+                // More text fields than one search looks in: the caller names the ones it means.
+                throw new StorageRejected('storage_record_search_fields_required');
+            }
+        }
+
+        // A person limited to spaces lists the records of their area only.
+        $recordIds = null;
+        $narrowed = 'storage.workbench.record.list';
+        if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
+            $recordIds = $this->area->openRecords($context->actorId, $schemaId);
+            if ($recordIds === []) {
+                return ['records' => [], 'page' => $page, 'limit' => $limit, 'total' => 0, 'total_exact' => true, 'has_more' => false];
+            }
+            if ($recordIds !== null && count($recordIds) > DatabaseStorageRecordSearch::MAX_RECORD_IDS) {
+                throw new StorageRejected('storage_record_list_area_too_large');
+            }
+        }
+
+        $found = ($this->search)()->search(new StorageRecordSearchQuery(
+            $schemaId,
+            text: $text,
+            textFields: $textFields,
+            sort: $sort,
+            sortable: [...array_map(static fn (array $field): string => (string) $field['key'], $fields), '_created_at'],
+            page: $page,
+            perPage: $limit,
+            includeArchived: $state !== 'active',
+            recordIds: $recordIds,
+            onlyArchived: $state === 'archived',
+        ), $context->actorId);
+
+        return [
+            'records' => array_map(static fn (StorageRecordVersion $version): array => self::current($version), $found->records),
+            'page' => $found->page,
+            'limit' => $found->perPage,
+            'total' => $found->total,
+            'total_exact' => $found->totalExact,
+            'has_more' => $found->page < $found->pages(),
+        ];
+    }
+
+    /**
+     * The record's saved versions newest first, a page at a time, each with the reason it was written with.
+     *
+     * @return array<string, mixed>
+     */
+    private function history(OperationContext $context): array
+    {
+        $schemaId = $this->string($context, 'schema_id');
+        $recordId = $this->string($context, 'record_id');
+        $before = $context->metadata['before'] ?? null;
+        $limit = $context->metadata['limit'] ?? self::LIST_PAGE;
+        if (($before !== null && !is_int($before)) || !is_int($limit)) {
+            throw new StorageRejected('invalid_input');
+        }
+
+        $narrowed = 'storage.workbench.record.history';
+        if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
+            $this->area->assertOpen($context->actorId, $schemaId, $recordId, $narrowed);
+        }
+        $page = $this->storage->readRecordHistory($schemaId, $recordId, $context->actorId, $before, $limit);
+        $reasons = $this->reasons($recordId, $page->versions);
+
+        return [
+            'versions' => array_map(static fn (StorageRecordVersion $version): array => [
+                'revision' => $version->ref->revision,
+                'schema_version' => $version->schema->version,
+                'operation' => $version->operation,
+                'archived' => $version->operation === 'delete',
+                'created_at' => self::time($version->createdAt),
+                'created_by' => $version->createdBy,
+                'reason' => $reasons[$version->ref->revision] ?? null,
+                'values' => $version->values,
+            ], $page->versions),
+            'before' => $page->before,
+        ];
+    }
+
+    /**
+     * Why each version was written: the `reason` of its Audit event (`storage.record.created`, `.updated`, `.deleted`,
+     * `.restored`, `.imported`), which Storage writes in the version's transaction under the version's correlation id
+     * and names the record and revision. One query for the page, by the indexed correlation ids; nothing when Audit
+     * keeps no events in this database or cannot be read (the history itself never depends on it).
+     *
+     * @param list<StorageRecordVersion> $versions
+     * @return array<int, string> revision => reason
+     */
+    private function reasons(string $recordId, array $versions): array
+    {
+        $correlations = array_values(array_unique(array_filter(
+            array_map(static fn (StorageRecordVersion $version): ?string => $version->correlationId, $versions),
+            static fn (?string $id): bool => $id !== null && $id !== '',
+        )));
+        if ($correlations === []) {
+            return [];
+        }
+        $connection = $this->storage->connection();
+        try {
+            if ($connection instanceof \Illuminate\Database\Connection && !$connection->getSchemaBuilder()->hasTable('larena_audit_events')) {
+                return [];
+            }
+            /** @var list<stdClass> $events */
+            $events = $connection->table('larena_audit_events')
+                ->whereIn('correlation_id', $correlations)
+                ->where('subject', 'storage-record:' . $recordId)
+                ->whereIn('event_type', self::CHANGE_EVENTS)
+                ->get(['payload'])
+                ->all();
+        } catch (Throwable) {
+            return [];
+        }
+        $reasons = [];
+        foreach ($events as $event) {
+            $payload = json_decode((string) $event->payload, true);
+            if (is_array($payload) && ($payload['record_id'] ?? null) === $recordId
+                && is_int($payload['record_revision'] ?? null) && is_string($payload['reason'] ?? null)) {
+                $reasons[$payload['record_revision']] = $payload['reason'];
+            }
+        }
+
+        return $reasons;
+    }
+
+    /**
+     * Archives (`delete`) or restores the record at the revision the caller read, with the reason it is done for.
+     *
+     * @return array<string, mixed>
+     */
+    private function transition(OperationDescriptor $descriptor, OperationContext $context): array
+    {
+        $archive = $descriptor->name === self::ARCHIVE;
+        $schemaId = $this->string($context, 'schema_id');
+        $recordId = $this->string($context, 'record_id');
+        $expected = $this->positive($context, 'expected_revision');
+        $reason = $this->reason($context) ?? throw new StorageRejected('storage_record_reason_required');
+
+        $head = $this->storage->connection()->table('larena_storage_records')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->first();
+        if (!$head instanceof stdClass) {
+            throw new StorageRejected('storage_record_unknown');
+        }
+        $narrowed = $archive ? 'storage.workbench.record.archive' : 'storage.workbench.record.restore';
+        if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
+            $this->area->assertOpen($context->actorId, $schemaId, $recordId, $narrowed);
+        }
+        if ((int) $head->current_revision !== $expected) {
+            throw new StorageConflict('storage_record_revision_conflict');
+        }
+        $current = $this->storage->connection()->table('larena_storage_record_versions')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->where('revision', $expected)->first();
+        $values = $current instanceof stdClass ? json_decode((string) $current->values_json, true) : null;
+        if (!$current instanceof stdClass || !is_array($values) || ($values !== [] && array_is_list($values))) {
+            throw new StorageRejected('storage_record_head_corrupt');
+        }
+        if (array_key_exists(StorageViewProjector::STATE_FIELD, $values)) {
+            // An admin storage keeps the archive in its reserved state field too: its section archives it.
+            throw new StorageConflict('storage_record_transition_unavailable');
+        }
+        $archived = (string) $current->operation === 'delete';
+        if ($archive && $archived) {
+            throw new StorageConflict('storage_record_already_archived');
+        }
+        if (!$archive && !$archived) {
+            throw new StorageConflict('storage_record_not_archived');
+        }
+
+        $schema = new StorageSchemaVersionRef($schemaId, (int) $this->storage->connection()->table('larena_storage_schemas')
+            ->where('schema_id', $schemaId)->value('current_version'));
+        /** @var array<string, mixed> $values */
+        $written = $this->storage->transition(
+            (string) $head->owner_ref,
+            new StorageRecordVersionRef($schemaId, $recordId, $expected),
+            $schema,
+            $values,
+            $archive ? 'delete' : 'restore',
+            $context->actorId,
+            $context->correlationId,
+            $reason,
+        );
+        if ($this->translations !== null) {
+            ($this->translations)()->carryForward($schemaId, $recordId, $expected, $written->version->ref->revision, $context->actorId, $context->correlationId);
+        }
+
         return ['record' => [
+            'schema_id' => $schemaId,
+            'record_id' => $recordId,
+            'revision' => $written->version->ref->revision,
+            'owner_ref' => (string) $head->owner_ref,
+            'archived' => $archive,
+            'updated_at' => self::time($written->version->createdAt),
+        ]];
+    }
+
+    /**
+     * The fields of the schema's current version.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function currentFields(string $schemaId): array
+    {
+        $current = $this->storage->connection()->table('larena_storage_schemas')->where('schema_id', $schemaId)->value('current_version');
+        if ($current === null) {
+            throw new StorageRejected('storage_schema_unknown');
+        }
+
+        return array_values(array_filter($this->storage->schemaVersion(new StorageSchemaVersionRef($schemaId, (int) $current))->fields, 'is_array'));
+    }
+
+    /**
+     * A record's current version as a read answers it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function current(StorageRecordVersion $version): array
+    {
+        return [
             'schema_id' => $version->ref->schemaId,
             'schema_version' => $version->schema->version,
             'record_id' => $version->ref->recordId,
@@ -213,7 +556,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'updated_at' => self::time($version->createdAt),
             'updated_by' => $version->createdBy,
             'values' => $version->values,
-        ]];
+        ];
     }
 
     /** A version's stored time (UTC, `Y-m-d H:i:s`) as ISO 8601 with its offset: `2026-12-08T10:15:00+00:00`. */
@@ -227,6 +570,14 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        if (in_array($descriptor->name, [self::ARCHIVE, self::UNARCHIVE], true)) {
+            return [
+                'kind' => $descriptor->name === self::ARCHIVE ? 'archive_record' : 'restore_record',
+                'schema_id' => $this->string($context, 'schema_id'),
+                'record_id' => $this->string($context, 'record_id'),
+            ];
+        }
+
         return [
             'kind' => $descriptor->name === 'storage.record.create' ? 'create_record' : 'update_record',
             'schema_id' => $this->string($context, 'schema_id'),

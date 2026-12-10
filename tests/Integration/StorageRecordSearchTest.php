@@ -115,6 +115,16 @@ try {
     $storage->transition('client:0', $archived->ref(), $clients, $archived->version->values, 'delete', 'user:1');
     $expect($search->search(new StorageRecordSearchQuery('registration.client', text: 'ромашка', textFields: ['name']), 'user:1')->total === 6, 'a new client is found and an archived one is not');
     $expect($search->search(new StorageRecordSearchQuery('registration.client', text: 'ромашка', textFields: ['name'], includeArchived: true), 'user:1')->total === 7, 'an archived client is found when asked for');
+    // The archive alone: only the archived client, with or without the text, and a restored one leaves it.
+    $only = $search->search(new StorageRecordSearchQuery('registration.client', text: 'ромашка', textFields: ['name'], onlyArchived: true), 'user:1');
+    $expect($only->total === 1 && $ids($only->records) === ['ООО Ромашка 00'], 'only the archived client is read from the archive: ' . implode(', ', $ids($only->records)));
+    $expect($search->search(new StorageRecordSearchQuery('registration.client', onlyArchived: true, includeArchived: false), 'user:1')->total === 1, 'the archive is read whatever includeArchived says');
+    $inArchive = $storage->readAdminCurrentVersion('registration.client', 'client:0', 'user:1');
+    $storage->transition('client:0', $inArchive->ref, $clients, $inArchive->values, 'restore', 'user:1');
+    $expect($search->search(new StorageRecordSearchQuery('registration.client', onlyArchived: true), 'user:1')->total === 0, 'a restored client leaves the archive');
+    $expect($search->search(new StorageRecordSearchQuery('registration.client', text: 'ромашка', textFields: ['name']), 'user:1')->total === 7, 'and is listed again');
+    $again = $storage->readAdminCurrentVersion('registration.client', 'client:0', 'user:1');
+    $storage->transition('client:0', $again->ref, $clients, $again->values, 'delete', 'user:1');
 
     // A client by the fields of its legal entity, in two steps: the entities by INN, then their clients by id.
     $byName = [];

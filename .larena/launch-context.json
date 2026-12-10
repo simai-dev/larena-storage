@@ -394,6 +394,7 @@
     "src/Exceptions/StorageValuesRejected.php",
     "tests/Integration/VersionedStorageEmptyValuesTest.php",
     "tests/Integration/RecordRestApiTest.php",
+    "tests/Integration/RecordRestRecordsScreenTest.php",
     "tests/Integration/RecordRestFieldClearTest.php",
     "tests/Integration/RecordRestEncryptedFieldClearTest.php",
     "tests/Integration/RecordRestEncryptedFieldTest.php",

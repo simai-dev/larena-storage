@@ -263,7 +263,7 @@ try {
     $reasoned = $call(RecordApiHandlers::UPDATE, ['body' => ['reason' => 'Asked by the client'] + $change['body']] + $change);
     $expect(($reasoned['record']['revision'] ?? null) === 2, 'the update with a reason is written: ' . json_encode($reasoned));
 
-    // 6. An archived record reads as archived (the archive itself is not offered over REST).
+    // 6. An archived record reads as archived (archived here directly; RecordRestRecordsScreenTest archives over REST).
     $current = $storage->readAdminCurrentVersion('server_registration.client', 'client:cli_1', 'user:admin');
     $storage->transition('client:cli_1', $current->ref, $client->ref, $current->values, 'delete', 'user:admin');
     $archived = $call(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:cli_1']]);

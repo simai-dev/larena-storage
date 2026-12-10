@@ -2606,6 +2606,364 @@ operations:
             - 'values'
       required:
         - 'record'
+  # A page of a schema's current records (T-039): active, archived or all, searched by a part of the text, sorted, by
+  # page number, through StorageRecordSearch. The search asks storage.record.read as well.
+  - name: 'storage.record.list'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.record.list'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        state:
+          type: 'string'
+          enum:
+            - 'active'
+            - 'archived'
+            - 'all'
+        search:
+          type: 'string'
+          minLength: 1
+          maxLength: 200
+        search_fields:
+          type: 'array'
+          items:
+            type: 'string'
+            maxLength: 64
+        sort:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: false
+            properties:
+              field:
+                type: 'string'
+                maxLength: 65
+              direction:
+                type: 'string'
+                maxLength: 4
+        page:
+          type: 'integer'
+          minimum: 1
+        limit:
+          type: 'integer'
+          minimum: 1
+          maximum: 100
+      required:
+        - 'schema_id'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        records:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: false
+            properties:
+              schema_id:
+                type: 'string'
+                maxLength: 120
+              schema_version:
+                type: 'integer'
+              record_id:
+                type: 'string'
+                maxLength: 39
+              revision:
+                type: 'integer'
+              owner_ref:
+                type: 'string'
+                maxLength: 190
+              archived:
+                type: 'boolean'
+              updated_at:
+                type: 'string'
+                maxLength: 25
+              updated_by:
+                type: 'string'
+                maxLength: 191
+              values:
+                type: 'object'
+                additionalProperties: true
+            required:
+              - 'schema_id'
+              - 'schema_version'
+              - 'record_id'
+              - 'revision'
+              - 'owner_ref'
+              - 'archived'
+              - 'updated_at'
+              - 'updated_by'
+              - 'values'
+        page:
+          type: 'integer'
+        limit:
+          type: 'integer'
+        total:
+          type: 'integer'
+        total_exact:
+          type: 'boolean'
+        has_more:
+          type: 'boolean'
+      required:
+        - 'records'
+        - 'page'
+        - 'limit'
+        - 'total'
+        - 'total_exact'
+        - 'has_more'
+  # A record's saved versions newest first (VersionedStorage::readRecordHistory(), storage.record.history.read alone),
+  # each with the reason of its Audit event.
+  - name: 'storage.record.history'
+    execution_mode: 'sync'
+    risk: 'read'
+    reversible: true
+    access_scope: 'storage.record.history.read'
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        record_id:
+          type: 'string'
+          maxLength: 39
+        before:
+          type: 'integer'
+          minimum: 2
+        limit:
+          type: 'integer'
+          minimum: 1
+          maximum: 100
+      required:
+        - 'schema_id'
+        - 'record_id'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        versions:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: false
+            properties:
+              revision:
+                type: 'integer'
+              schema_version:
+                type: 'integer'
+              operation:
+                type: 'string'
+                maxLength: 32
+              archived:
+                type: 'boolean'
+              created_at:
+                type: 'string'
+                maxLength: 25
+              created_by:
+                type: 'string'
+                maxLength: 191
+              reason:
+                type:
+                  - 'string'
+                  - 'null'
+                maxLength: 2000
+              values:
+                type: 'object'
+                additionalProperties: true
+            required:
+              - 'revision'
+              - 'schema_version'
+              - 'operation'
+              - 'archived'
+              - 'created_at'
+              - 'created_by'
+              - 'reason'
+              - 'values'
+        before:
+          type:
+            - 'integer'
+            - 'null'
+      required:
+        - 'versions'
+        - 'before'
+  # A record of a schema of any package to the archive at the revision read, for a reason (VersionedStorage::transition()
+  # `delete`; Storage asks storage.record.delete, critical).
+  - name: 'storage.record.archive'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.record.delete'
+    audit_event: 'storage.record.deleted'
+    idempotency_key: 'record_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        record_id:
+          type: 'string'
+          maxLength: 39
+        expected_revision:
+          type: 'integer'
+          minimum: 1
+        reason:
+          type: 'string'
+          minLength: 1
+          maxLength: 2000
+      required:
+        - 'schema_id'
+        - 'record_id'
+        - 'expected_revision'
+        - 'reason'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            record_id:
+              type: 'string'
+              maxLength: 39
+            revision:
+              type: 'integer'
+            owner_ref:
+              type: 'string'
+              maxLength: 190
+            archived:
+              type: 'boolean'
+            updated_at:
+              type: 'string'
+              maxLength: 25
+          required:
+            - 'schema_id'
+            - 'record_id'
+            - 'revision'
+            - 'owner_ref'
+            - 'archived'
+            - 'updated_at'
+      required:
+        - 'record'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
+  # The archived record back (transition `restore`; Storage asks storage.record.restore, critical).
+  - name: 'storage.record.unarchive'
+    execution_mode: 'sync'
+    risk: 'change'
+    reversible: true
+    access_scope: 'storage.record.restore'
+    audit_event: 'storage.record.restored'
+    idempotency_key: 'record_id'
+    transactional: true
+    transports:
+      - 'local'
+    input:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        schema_id:
+          type: 'string'
+          maxLength: 120
+        record_id:
+          type: 'string'
+          maxLength: 39
+        expected_revision:
+          type: 'integer'
+          minimum: 1
+        reason:
+          type: 'string'
+          minLength: 1
+          maxLength: 2000
+      required:
+        - 'schema_id'
+        - 'record_id'
+        - 'expected_revision'
+        - 'reason'
+    output:
+      type: 'object'
+      additionalProperties: false
+      properties:
+        record:
+          type: 'object'
+          additionalProperties: false
+          properties:
+            schema_id:
+              type: 'string'
+              maxLength: 120
+            record_id:
+              type: 'string'
+              maxLength: 39
+            revision:
+              type: 'integer'
+            owner_ref:
+              type: 'string'
+              maxLength: 190
+            archived:
+              type: 'boolean'
+            updated_at:
+              type: 'string'
+              maxLength: 25
+          required:
+            - 'schema_id'
+            - 'record_id'
+            - 'revision'
+            - 'owner_ref'
+            - 'archived'
+            - 'updated_at'
+      required:
+        - 'record'
+    receipt:
+      type: 'object'
+      additionalProperties: true
+      properties:
+        operation:
+          type: 'string'
+          maxLength: 120
+        target_ref:
+          type: 'string'
+          maxLength: 190
+        change:
+          type: 'string'
+          minLength: 1
+          maxLength: 191
+      required:
+        - 'operation'
+        - 'change'
   - name: 'storage.sitepack.export'
     execution_mode: 'sync'
     risk: 'bulk'
