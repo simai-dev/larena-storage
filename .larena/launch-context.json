@@ -398,6 +398,7 @@
     "tests/Integration/RecordRestFieldClearTest.php",
     "tests/Integration/RecordRestEncryptedFieldClearTest.php",
     "tests/Integration/RecordRestEncryptedFieldTest.php",
+    "tests/Integration/RecordRestPatchTest.php",
     "src/Compatibility/Rest/EncryptedValueSign.php",
     "docs/developer/record-rest-api.md",
     "docs/developer/README.md",

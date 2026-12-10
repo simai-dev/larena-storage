@@ -296,6 +296,31 @@ try {
         409, 'storage_record_transition_unavailable', [], 'a record of an admin storage is not archived over REST');
     $expect($versions() === $count, 'the refused archive writes nothing');
 
+    // 12. A partial update (PATCH) keeps the encrypted fields it does not name, and those sent back as their signs; a
+    //     plaintext replaces one, an explicit empty value clears it. The reserved fields of the admin storage stay.
+    $patch = static fn (array $values): array => $call(RecordApiHandlers::PATCH, ['path' => ['record_id' => $recordId], 'body' => [
+        'schema_id' => $schemaId, 'expected_revision' => $read()[0], 'values' => $pairs($values),
+    ]]);
+    $update(['title' => 'Ada', 'passport' => $secrets['passport'], 'salary' => 4200, 'notes' => $sign(true)] + array_diff_key($read()[1], ['memo' => 1]));
+    $before = $stored();
+    $plainBefore = $plainOf();
+    $expect(StorageFieldEnvelope::isEnvelope($before['passport'] ?? null) && ($plainBefore['salary'] ?? null) === 4200, 'the record holds its secrets before the partial updates');
+    $patched = $patch(['title' => 'Ada Byron']);
+    $after = $stored();
+    $expect(isset($patched['record']['revision']) && $after['title'] === 'Ada Byron' && $after['passport'] === $before['passport'] && $after['salary'] === $before['salary']
+        && $plainOf() === $plainBefore && array_diff_key($after, ['title' => 1]) === array_diff_key($before, ['title' => 1]),
+        'a partial update without the encrypted fields keeps them, envelopes and all, and every other stored value: ' . json_encode(array_intersect_key($patched, ['error' => 1, 'status' => 1, 'details' => 1])));
+    $patch(['passport' => $sign(true), 'salary' => ['encrypted' => true, 'present' => false]]);
+    $expect($stored()['passport'] === $before['passport'] && $stored()['salary'] === $before['salary'], 'a partial update with the signs as read keeps the secrets');
+    $patch(['salary' => 7000]);
+    $expect($plainOf()['salary'] === 7000 && $plainOf()['passport'] === $secrets['passport'] && $stored()['passport'] === $before['passport'], 'a plaintext sent in a partial update replaces that secret alone');
+    $patch(['salary' => null]);
+    $expect(!array_key_exists('salary', $stored()) && $plainOf()['passport'] === $secrets['passport'], 'null in a partial update clears the encrypted field');
+    $count = $versions();
+    $refused($patch(['memo' => (string) json_encode($own)]), 422, RecordApiHandlers::ENVELOPE_REJECTED, ['body.values.memo' => 'encrypted_envelope_rejected'], 'a partial update with an envelope');
+    $refused($patch(['passport' => null]), 422, 'storage_record_required_field_missing', ['body.values.passport' => 'required_field_missing'], 'a partial update clearing the required encrypted field');
+    $expect($versions() === $count && !str_contains((string) json_encode($patch(['title' => 'Ada'])), $marker), 'refused partial updates write nothing; an accepted one answers no secret');
+
     echo "RecordRestEncryptedFieldTest passed.\n";
 } finally {
     @unlink($opened['path']);
