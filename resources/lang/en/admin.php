@@ -105,7 +105,7 @@ return [
             'waiting_title' => 'The page editor is not connected yet',
             'waiting_text' => 'The page is kept and opens in the editor once SIMAI Framework releases the editor with the page storage port. Until then nothing changes here.',
             'page' => [
-                'publish_note' => 'The draft is saved as you type. Visitors see the changes once the page is published.',
+                'publish_note' => 'The draft is saved as you type. Visitors see the changes once the page is published. The whole record is published: the changes of its card are published too.',
                 'status_draft' => 'Not published',
                 'status_published' => 'Published',
                 'status_changed' => 'Published, with unpublished changes',

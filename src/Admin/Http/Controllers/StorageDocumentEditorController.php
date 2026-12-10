@@ -74,7 +74,7 @@ final readonly class StorageDocumentEditorController
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
         // «История» opens the record's page: offered only to a reader that page shows the history to.
-        $editor = $this->editorNode($bound, $rights, $base, $this->editor->historyShown($actor, $bound['binding']) ? $recordPath : null);
+        $editor = $this->editorNode($bound, $rights, $base, $this->editor->historyShown($actor, $bound['binding']) ? $recordPath . '&focus=history' : null);
         if ($editor === null) {
             // The pinned Framework has no page editor yet: the page says so instead of a blank editor.
             $parts[] = AdminSfElement::alert($this->word('waiting_text'), 'info', $this->word('waiting_title'));
