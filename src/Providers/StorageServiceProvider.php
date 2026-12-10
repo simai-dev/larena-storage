@@ -1116,6 +1116,15 @@ final class StorageServiceProvider extends ServiceProvider
             },
             $app->bound(SiteLanguages::class) ? $app->make(SiteLanguages::class) : null,
             $app->make(SiteRecordAddresses::class),
+            // The host's «the site would show it» (Root binds it beside Layout); none bound, nothing is refused here.
+            static function (string $recordId, string $locale, array $document) use ($app): bool {
+                if (!$app->bound(\Larena\Storage\DocumentPort\DocumentPublishCheck::class)) {
+                    return false;
+                }
+                $binding = new \Larena\Storage\DocumentPort\DocumentPortBinding('', SitePagesStorage::STRUCTURE_ID, $recordId, SitePagesStorage::DOCUMENT_FIELD, null, [], []);
+
+                return $app->make(\Larena\Storage\DocumentPort\DocumentPublishCheck::class)->refusals($binding, $locale, $document) !== [];
+            },
         ));
         $this->app->singleton(SitePageRecordValidator::class, static fn (Application $app): SitePageRecordValidator => new SitePageRecordValidator(
             $app->make(SitePageRules::class),
