@@ -17,6 +17,7 @@ use Larena\Storage\Contracts\StorageWriteResult;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use stdClass;
 use Throwable;
 
@@ -34,6 +35,8 @@ final readonly class StorageSchemaRecords
         private StorageRecordSearch $search,
         private ActorOperationAuthorizer $authorizer,
         private ?Translator $translator = null,
+        // Through another server's short token only the schemas their packages opened are listed and offered (T-039).
+        private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
     ) {
     }
 
@@ -46,6 +49,17 @@ final readonly class StorageSchemaRecords
     public function schemaIds(): array
     {
         return $this->screens->schemaIds();
+    }
+
+    /**
+     * The declared schema ids the person reaches: all of them, but through another server's short token only those
+     * their packages opened ({@see ShortTokenSchemas}).
+     *
+     * @return list<string>
+     */
+    public function schemaIdsFor(string $actor): array
+    {
+        return array_values(array_filter($this->screens->schemaIds(), fn (string $schemaId): bool => $this->shortTokenSchemas->reaches($actor, $schemaId)));
     }
 
     /** @return array<string, mixed> the declaration; StorageRejected storage_schema_screen_unknown for another id */
@@ -71,11 +85,17 @@ final readonly class StorageSchemaRecords
         return is_array($screen) ? ['field' => (string) $screen['field'], 'group' => is_string($screen['group'] ?? null) ? $screen['group'] : null] : null;
     }
 
-    /** Whether the person may run this Storage operation (storage.record.update, …). */
-    public function may(string $actor, string $operation): bool
+    /**
+     * Whether the person may run this Storage operation (storage.record.update, …), on the schema when one is named:
+     * through another server's short token a schema its package did not open is never offered.
+     */
+    public function may(string $actor, string $operation, ?string $schemaId = null): bool
     {
         try {
             $this->authorizer->assertAllowed($actor, $operation);
+            if ($schemaId !== null) {
+                $this->shortTokenSchemas->assertReachable($actor, $schemaId);
+            }
 
             return true;
         } catch (Throwable) {
@@ -102,6 +122,7 @@ final readonly class StorageSchemaRecords
     {
         $screen = $this->screen($schemaId);
         $this->authorizer->assertAllowed($actor, 'storage.record.list');
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
         $schema = $this->schema($schemaId);
         $byKey = [];
         foreach ($schema->fields as $field) {

@@ -140,6 +140,7 @@ use Larena\Storage\Registry\StorageOperationProvider;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\Admin\StorageSectionBindings;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
@@ -485,6 +486,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(ActorOperationAuthorizer::class),
                 new StorageRecordConverter($connection, $app->make(PropertyTypeRegistry::class)),
                 self::spaceArea($app),
+                $app->make(ShortTokenSchemas::class),
             );
         };
         $this->app->bind(AdminRecordTreeReader::class, $treeReader);
@@ -497,6 +499,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(DatabaseManager::class)->connection(),
             // The list of a schema's records reads the search the admin's lists of a package schema read.
             static fn (): StorageRecordSearchContract => $app->make(StorageRecordSearchContract::class),
+            $app->make(ShortTokenSchemas::class),
         ));
 
         // Storage serves its own handler references when an operation runs
@@ -640,6 +643,11 @@ final class StorageServiceProvider extends ServiceProvider
                 ));
             }
         });
+        // The schemas their packages open to people acting through another server's short token (T-039): one registry
+        // a package's provider fills, asked by every versioned storage, the record search and the schemas' screens.
+        $this->app->singleton(ShortTokenSchemas::class, static fn (Application $app): ShortTokenSchemas => new ShortTokenSchemas(
+            $app->make(DatabaseManager::class)->connection(),
+        ));
         $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
         // A package registers its own schemas with no person (from its migration or provider), through a versioned
@@ -659,6 +667,7 @@ final class StorageServiceProvider extends ServiceProvider
             self::viewBuilds($app),
             DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
             $app->make(StorageMetrics::class),
+            $app->make(ShortTokenSchemas::class),
         ));
 
         $this->app->singleton(DatabaseStorageSchemaEvolution::class, static function (Application $app): DatabaseStorageSchemaEvolution {
@@ -1366,6 +1375,8 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(StorageDataWrites::class),
             // And whether the record lies in an archived space, which takes no write.
             self::recordWriteRules($app),
+            // Through another server's short token, only the schemas their packages opened.
+            $app->make(ShortTokenSchemas::class),
         );
     }
 

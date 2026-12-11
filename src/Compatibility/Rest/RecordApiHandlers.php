@@ -187,6 +187,7 @@ final class RecordApiHandlers
     {
         $query = self::part($input, 'query');
         $schemaId = self::text($query, 'schema_id');
+        self::reachable($records, $context, $schemaId);
         $metadata = [
             'schema_id' => $schemaId,
             'state' => $query['state'] ?? 'active',
@@ -228,6 +229,7 @@ final class RecordApiHandlers
     {
         $query = self::part($input, 'query');
         $schemaId = self::text($query, 'schema_id');
+        self::reachable($records, $context, $schemaId);
         $metadata = [
             'schema_id' => $schemaId,
             'record_id' => self::text(self::part($input, 'path'), 'record_id'),
@@ -260,6 +262,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
+        self::reachable($records, $context, $schemaId);
         $expected = $body['expected_revision'] ?? null;
         if (!is_int($expected) || $expected < 1) {
             throw self::invalid();
@@ -342,6 +345,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
+        self::reachable($records, $context, $schemaId);
 
         $schemaVersion = self::schemaVersion($storage, $schemaId, $body['schema_version'] ?? null);
 
@@ -366,6 +370,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
+        self::reachable($records, $context, $schemaId);
         $recordId = self::text(self::part($input, 'path'), 'record_id');
         $schemaVersion = self::schemaVersion($storage, $schemaId, $body['schema_version'] ?? null);
         $expected = $body['expected_revision'] ?? null;
@@ -405,6 +410,7 @@ final class RecordApiHandlers
     {
         $query = self::part($input, 'query');
         $schemaId = self::text($query, 'schema_id');
+        self::reachable($records, $context, $schemaId);
         $named = array_intersect_key($query, ['owner_ref' => true, 'record_id' => true]);
         if (count($named) !== 1) {
             throw self::invalid();
@@ -447,6 +453,20 @@ final class RecordApiHandlers
         $record['values'] = self::pairs($values);
 
         return ['record' => $record];
+    }
+
+    /**
+     * Through another server's short token a schema its package did not open is refused first, before the schema's head
+     * or a record is looked up (T-039): the answer (403 access_denied) is the same whether the schema or the record is
+     * there or not, so a closed schema tells such a caller nothing about what it holds.
+     */
+    private static function reachable(RecordOperationHandlers $records, OperationContext $context, string $schemaId): void
+    {
+        self::guarded(static function () use ($records, $context, $schemaId): array {
+            $records->assertSchemaReachable($context->actorId, $schemaId);
+
+            return [];
+        });
     }
 
     /**

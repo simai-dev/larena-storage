@@ -12,6 +12,7 @@ use Larena\Storage\Contracts\AdminRecordTreeLevels;
 use Larena\Storage\Contracts\AdminRecordTreeReader;
 use Larena\Storage\Exceptions\RelationRejected;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use stdClass;
@@ -59,6 +60,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         private ActorOperationAuthorizer $authorizer,
         ?StorageRecordConverter $converter = null,
         private ?SpaceRecordArea $area = null,
+        // Through another server's short token only the schemas their packages opened are read (T-039).
+        private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
     ) {
         $this->converter = $converter ?? new StorageRecordConverter($connection);
     }
@@ -192,8 +195,9 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         return ['rows' => array_values($heads), 'has_children' => $hasChildren, 'total' => $total];
     }
 
-    public function ancestorIds(string $schemaId, string $relationKey, string $recordId): array
+    public function ancestorIds(string $schemaId, string $relationKey, string $recordId, ?string $actor = null): array
     {
+        $this->shortTokenSchemas->assertReachableBy($actor, $schemaId);
         $path = $this->edges($schemaId, $relationKey)->where('tree_child_key', $recordId)->value('path');
         if (!is_string($path) || $path === '') {
             return [];
@@ -309,6 +313,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
     {
         $open = $this->area?->openRecords($actor, $schemaId);
         $this->authorizer->assertAllowed($actor, $open === null ? 'storage.record.read' : 'storage.workbench.record.list');
+        // Every read of the tree comes here first: through another server's short token a closed schema is refused.
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
 
         return $open;
     }

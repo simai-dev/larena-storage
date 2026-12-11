@@ -97,7 +97,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         if ($version === null) {
             return ['answer' => 'refused', 'reason' => 'record_unknown'];
         }
-        if (StorageSchemaRecords::archived($version) || !$this->records->may($actor, 'storage.record.update')) {
+        if (StorageSchemaRecords::archived($version) || !$this->records->may($actor, 'storage.record.update', $collection)) {
             return ['answer' => 'refused', 'reason' => 'action_denied'];
         }
         if ($version->ref->revision !== $revision) {
@@ -146,8 +146,8 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
             ['record_id' => $version->ref->recordId, 'revision' => $version->ref->revision,
                 'values' => array_intersect_key($version->values, array_flip(array_column($structure->fields, 'key'))),
-                'editable' => $active && $this->records->may($actor, 'storage.record.update'),
-                'deletable' => $active && $this->records->may($actor, 'storage.record.delete')],
+                'editable' => $active && $this->records->may($actor, 'storage.record.update', $collection),
+                'deletable' => $active && $this->records->may($actor, 'storage.record.delete', $collection)],
         ];
     }
 
@@ -165,7 +165,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
 
         return [
             ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
-            ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->records->may($actor, 'storage.record.create')],
+            ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $collection)],
         ];
     }
 

@@ -511,6 +511,8 @@
     "src/Contracts/StoragePackageSchemas.php",
     "src/PackageSchemas/PackageSchemaAuthorizer.php",
     "src/PackageSchemas/PackageSchemaRegistration.php",
+    "src/PackageSchemas/ShortTokenSchemas.php",
+    "tests/Integration/ShortTokenSchemasTest.php",
     "tests/Integration/StoragePackageRecordsTest.php",
     "src/Contracts/StoragePackageRecords.php",
     "src/PackageRecords/PackageRecordAuthorizer.php",

@@ -23,6 +23,7 @@ use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
 use Larena\Storage\View\StorageViewCounter;
@@ -69,6 +70,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         private readonly ?Closure $viewBuilds = null,
         private readonly int $inlineViewBuildLimit = DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
         private readonly StorageMetrics $metrics = new StorageMetrics(),
+        // Through another server's short token only the schemas their packages opened are searched (T-039).
+        private readonly ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
     ) {
         $this->normalizer = new StorageRecordQueryNormalizer($propertyTypes);
         $this->converter = new StorageRecordConverter($database, $propertyTypes);
@@ -88,6 +91,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.list');
         $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $this->shortTokenSchemas->assertReachable($actor, $query->schemaId);
         if (!$this->database instanceof Connection || !$this->views->enabled()) {
             throw new StorageRejected('storage_view_unavailable');
         }
