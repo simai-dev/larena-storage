@@ -563,7 +563,9 @@
     "tests/Integration/RecordWriteKeysTest.php",
     "tests/Integration/StorageWorkbenchWriteRulesTest.php",
     "src/Contracts/StorageSchemaCompatibilityReport.php",
-    "tests/Integration/StorageSitePackWriteRulesTest.php"
+    "tests/Integration/StorageSitePackWriteRulesTest.php",
+    "src/Contracts/CompositionWriteCheck.php",
+    "tests/Integration/VersionedStorageCompositionWriteCheckTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

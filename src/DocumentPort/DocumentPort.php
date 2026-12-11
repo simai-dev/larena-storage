@@ -86,6 +86,7 @@ final class DocumentPort
      * @param (\Closure(string, array<string, mixed>, array<string, mixed>): list<array<string, mixed>>)|null $saveCheck the
      *        host's check of a document before it is saved, for the person saving (DocumentSaveCheck): the language,
      *        its document as it would be kept and the draft's documents now in, the diagnostics that refuse the save out
+     *        (asked again before a publication, the live publication's documents as what is kept)
      */
     public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null): self
     {
@@ -391,6 +392,15 @@ final class DocumentPort
         $kept = $this->notShown($published, $current['values']);
         if ($kept !== []) {
             return self::refused('invalid', ['diagnostics' => $kept], 'not-shown-on-site');
+        }
+        // The one who publishes puts out only the data sources they may choose themselves, or ones the site already
+        // shows (DocumentSaveCheck, asked with the live publication's documents as what is kept): a block bound by
+        // another writer to a source this person may not choose waits for someone who may.
+        $live = $this->published();
+        $out = is_string($live['revision'] ?? null) ? ($this->store()->valuesAt($live['revision']) ?? []) : [];
+        $refused = $this->refusedToKeep(array_flip($published), $current['values'], $out);
+        if ($refused !== null) {
+            return $refused;
         }
         $publication = $this->store()->publish($revision, $published, null, ['intent' => 'document.publish', 'client_key' => $key, 'params_hash' => $hash]);
 
