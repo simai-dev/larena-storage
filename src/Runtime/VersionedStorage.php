@@ -1384,7 +1384,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 // A schema with rules over the values reads the current ones: what a change keeps, what it may change.
                 $governed = RecordWriteRules::governs($schemaVersion);
                 // So does a schema with page documents while their check is bound: a document kept as it was is not asked.
-                $composed = self::compositionFields($schemaVersion) !== [] && $this->compositionCheck() !== null;
+                $composed = $this->compositionWrites !== null && self::compositionFields($schemaVersion) !== [];
                 $head = $this->database->table('larena_storage_records')
                     ->where('record_id', $expected->recordId)
                     ->where('schema_id', $expected->schemaId)
@@ -2124,10 +2124,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
      */
     private function assertCompositions(StorageSchemaVersion $schema, string $actor, array $previous, array $next): void
     {
-        $check = $this->compositionCheck();
-        if ($check === null) {
+        if ($this->compositionWrites === null) {
             return;
         }
+        // The check is resolved at the first document the write changes: a write that changes none builds nothing.
+        $check = null;
         $violations = [];
         foreach (self::compositionFields($schema) as $key) {
             $documents = $next[$key] ?? null;
@@ -2138,6 +2139,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
             foreach ($documents as $language => $document) {
                 if (!is_array($document) || (array_key_exists($language, $kept) && $this->canonicalJson($kept[$language]) === $this->canonicalJson($document))) {
                     continue;
+                }
+                $check ??= $this->compositionCheck() ?? false;
+                if ($check === false) {
+                    return;
                 }
                 foreach ($check->refusals($actor, (string) $language, $document, $kept) as $entry) {
                     $code = is_string($entry['code'] ?? null) ? $entry['code'] : null;
