@@ -52,16 +52,23 @@ final class ShortTokenSchemas
     /** @var Closure(string): ?string */
     private readonly Closure $issuerOf;
 
+    /** @var Closure(): bool */
+    private readonly Closure $anyInForce;
+
     /**
      * @param ConnectionInterface|null $database where the schemas' owners are read; without it no schema is open
      * @param (Closure(string): ?string)|null $issuerOf the machine a person's short token was issued to, or null; Access's
      *        mark (MachineIssuedTokenCeiling::issuerFor()) by default
+     * @param (Closure(): bool)|null $anyInForce whether any such mark is in force in the request or the job, whoever's;
+     *        Access's (MachineIssuedTokenCeiling::capture()) by default
      */
-    public function __construct(private readonly ?ConnectionInterface $database = null, ?Closure $issuerOf = null)
+    public function __construct(private readonly ?ConnectionInterface $database = null, ?Closure $issuerOf = null, ?Closure $anyInForce = null)
     {
         $this->issuerOf = $issuerOf ?? static fn (string $actor): ?string => class_exists(MachineIssuedTokenCeiling::class)
             ? MachineIssuedTokenCeiling::issuerFor($actor)
             : null;
+        $this->anyInForce = $anyInForce ?? static fn (): bool => class_exists(MachineIssuedTokenCeiling::class)
+            && MachineIssuedTokenCeiling::capture() !== null;
     }
 
     /**
@@ -124,6 +131,29 @@ final class ShortTokenSchemas
     public function reaches(string $actor, string $schemaId): bool
     {
         return !$this->limited($actor) || $this->isOpen($schemaId);
+    }
+
+    /**
+     * assertReachable() for the person named; with nobody named (a read made for a person but not in their name, the
+     * ids of a page's ancestors for a setting, say), the schema is refused while any short token's mark is in force.
+     *
+     * @throws AccessMutationRejected storage_schema_closed_to_short_token
+     */
+    public function assertReachableBy(?string $actor, string $schemaId): void
+    {
+        if ($actor !== null) {
+            $this->assertReachable($actor, $schemaId);
+
+            return;
+        }
+        try {
+            $marked = ($this->anyInForce)();
+        } catch (Throwable) {
+            $marked = true;
+        }
+        if ($marked && !$this->isOpen($schemaId)) {
+            throw new AccessMutationRejected(self::REFUSAL);
+        }
     }
 
     /** @throws AccessMutationRejected storage_schema_closed_to_short_token */

@@ -195,8 +195,9 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
         return ['rows' => array_values($heads), 'has_children' => $hasChildren, 'total' => $total];
     }
 
-    public function ancestorIds(string $schemaId, string $relationKey, string $recordId): array
+    public function ancestorIds(string $schemaId, string $relationKey, string $recordId, ?string $actor = null): array
     {
+        $this->shortTokenSchemas->assertReachableBy($actor, $schemaId);
         $path = $this->edges($schemaId, $relationKey)->where('tree_child_key', $recordId)->value('path');
         if (!is_string($path) || $path === '') {
             return [];

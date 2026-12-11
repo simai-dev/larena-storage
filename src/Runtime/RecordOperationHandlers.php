@@ -22,6 +22,7 @@ use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\StorageViewProjector;
@@ -107,7 +108,20 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         private ?ConnectionInterface $database = null,
         /** @var (Closure(): StorageRecordSearch)|null the list's search; without it the list is unavailable */
         private ?Closure $search = null,
+        // Through another server's short token only the schemas their packages opened are reached (T-039).
+        private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
     ) {
+    }
+
+    /**
+     * Refuses a schema closed to the caller's short token before anything about the schema or its records is read
+     * (T-039): through such a token a closed schema answers the same refusal whether it, or a record in it, exists.
+     *
+     * @throws \Larena\Access\Exceptions\AccessMutationRejected storage_schema_closed_to_short_token
+     */
+    public function assertSchemaReachable(string $actor, string $schemaId): void
+    {
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
     }
 
     /**
@@ -186,6 +200,11 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        // First of all, before a head or a record is looked up: a closed schema answers one refusal (T-039).
+        $schemaId = $context->metadata['schema_id'] ?? null;
+        if (is_string($schemaId)) {
+            $this->assertSchemaReachable($context->actorId, $schemaId);
+        }
         if ($descriptor->name === self::READ) {
             return $this->read($context);
         }

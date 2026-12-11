@@ -6,6 +6,12 @@ use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Access\Integration\Auth\MachineIssuedTokenCeiling;
 use Larena\Access\ValueObjects\AccessDecision;
+use Larena\Storage\Runtime\RecordOperationHandlers;
+use Larena\Storage\Compatibility\Rest\RecordApiHandlers;
+use Larena\Rest\Exceptions\ApiOperationException;
+use Larena\Core\Enums\OperationExecutionMode;
+use Larena\Core\Contracts\OperationDescriptor;
+use Larena\Core\Contracts\OperationContext;
 use Larena\Audit\Runtime\AuditEventPipeline;
 use Larena\Audit\Runtime\DefaultAuditRedactor;
 use Larena\Property\Runtime\PropertyTypeRegistry;
@@ -210,6 +216,70 @@ try {
     MachineIssuedTokenCeiling::within($mark, static fn () => $jobStorage->create('client:9', $client->ref, ['name' => 'ООО Из очереди'], SHORT_TOKEN_STAFF));
     $expect($jobStorage->readAdminCurrentVersion('server_registration.client', 'client:9', SHORT_TOKEN_STAFF) !== null, 'a queued job writes a client');
     $expect($jobStorage->readAdminCurrentVersion('site.pages', 'page:1', SHORT_TOKEN_STAFF) !== null, 'outside the job no mark: as before');
+
+    // 5c. The ids of a page's ancestors: refused for the person named through the token, and, with nobody named, while
+    // a token's mark is in force; read as before otherwise.
+    $closed(static fn () => $tree->ancestorIds('site.pages', 'site_tree_parent', $page->ref()->recordId, SHORT_TOKEN_STAFF), 'a page\'s ancestors for the person');
+    // This fixture has no tree edges table: a read past the check is a query refused by the database, not by the check.
+    $reached = static function (callable $call, string $message) use ($expect): void {
+        try {
+            $call();
+        } catch (AccessMutationRejected $refused) {
+            $expect(false, $message . ': refused ' . $refused->reasonCode);
+        } catch (\Illuminate\Database\QueryException) {
+        }
+    };
+    $reached(static fn () => $tree->ancestorIds('site.pages', 'site_tree_parent', $page->ref()->recordId, SHORT_TOKEN_ADMIN), 'the administrator reads the ancestors');
+    $reached(static fn () => $tree->ancestorIds('server_registration.client', 'site_tree_parent', $created->ref()->recordId, SHORT_TOKEN_STAFF), 'the open schema\'s ancestors');
+    $marked = new DatabaseAdminRecordTreeReader($connection, new VersionedStorageFixtureAuthorizer($staffRights), null, null, $queued);
+    $closed(static fn () => MachineIssuedTokenCeiling::within($mark, static fn () => $marked->ancestorIds('site.pages', 'site_tree_parent', $page->ref()->recordId)),
+        'a page\'s ancestors with nobody named under a token\'s mark');
+    $reached(static fn () => $marked->ancestorIds('site.pages', 'site_tree_parent', $page->ref()->recordId), 'with nobody named and no mark: as before');
+
+    // 5d. Over REST a closed schema answers the same whether the record, or the schema itself, is there: 403 before any
+    // head or record is looked up (no 404 that would tell a record in a closed schema apart).
+    $rest = new \Larena\Rest\Registry\MutableOperationHandlerRegistry();
+    RecordApiHandlers::register(
+        $rest,
+        static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, null, $schemas),
+        static fn (): \Larena\Storage\Contracts\VersionedStorage => $storage,
+    );
+    $restCall = static function (string $key, array $input, string $actor) use ($rest): array {
+        $handler = $rest->get($key);
+        if (!is_callable($handler)) {
+            throw new RuntimeException($key . ' has no handler');
+        }
+        try {
+            return ['ok' => $handler($input, new OperationDescriptor(name: $key, executionMode: OperationExecutionMode::Sync, accessScope: $key),
+                new OperationContext($actor, bin2hex(random_bytes(16))))];
+        } catch (ApiOperationException $refusal) {
+            return ['status' => $refusal->httpStatus, 'error' => $refusal->errorCode];
+        }
+    };
+    $denied = ['status' => 403, 'error' => 'access_denied'];
+    $existing = $page->ref()->recordId;
+    $missing = 'record-' . str_repeat('0', 32);
+    $put = static fn (string $schema, string $record): array => ['path' => ['record_id' => $record],
+        'body' => ['schema_id' => $schema, 'expected_revision' => 1, 'values' => [['key' => 'name', 'value' => 'x']], 'reason' => 'проверка']];
+    foreach ([[RecordApiHandlers::UPDATE, $put('site.pages', $existing), $put('site.pages', $missing)],
+        [RecordApiHandlers::READ, ['query' => ['schema_id' => 'site.pages', 'record_id' => $existing]], ['query' => ['schema_id' => 'site.pages', 'record_id' => $missing]]],
+        [RecordApiHandlers::HISTORY, ['path' => ['record_id' => $existing], 'query' => ['schema_id' => 'site.pages']], ['path' => ['record_id' => $missing], 'query' => ['schema_id' => 'site.pages']]],
+        [RecordApiHandlers::ARCHIVE, ['path' => ['record_id' => $existing], 'body' => ['schema_id' => 'site.pages', 'expected_revision' => 1, 'reason' => 'проверка']],
+            ['path' => ['record_id' => $missing], 'body' => ['schema_id' => 'site.pages', 'expected_revision' => 1, 'reason' => 'проверка']]],
+    ] as [$key, $there, $notThere]) {
+        $a = $restCall($key, $there, SHORT_TOKEN_STAFF);
+        $b = $restCall($key, $notThere, SHORT_TOKEN_STAFF);
+        $expect($a === $denied && $b === $denied, $key . ': the same 403 for a record that is there and one that is not: ' . json_encode([$a, $b]));
+    }
+    // A schema that is not there at all answers the same too; the list and a create as well.
+    $expect($restCall(RecordApiHandlers::READ, ['query' => ['schema_id' => 'nowhere.at_all', 'record_id' => $missing]], SHORT_TOKEN_STAFF) === $denied
+        && $restCall(RecordApiHandlers::LIST, ['query' => ['schema_id' => 'site.pages']], SHORT_TOKEN_STAFF) === $denied
+        && $restCall(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'site.pages', 'owner_ref' => 'page:x', 'values' => [['key' => 'name', 'value' => 'x']]]], SHORT_TOKEN_STAFF) === $denied,
+        'an unknown schema, the list and a create answer the same 403');
+    // Without the token (and on the open schema) the answers are as before: 404 for a record that is not there.
+    $expect($restCall(RecordApiHandlers::READ, ['query' => ['schema_id' => 'site.pages', 'record_id' => $missing]], SHORT_TOKEN_ADMIN) === ['status' => 404, 'error' => 'storage_record_unknown']
+        && $restCall(RecordApiHandlers::READ, ['query' => ['schema_id' => 'server_registration.client', 'record_id' => $missing]], SHORT_TOKEN_STAFF) === ['status' => 404, 'error' => 'storage_record_unknown'],
+        'a missing record is still 404 where the schema is reached');
 
     // 6. A mark that cannot be read is taken as present: nothing closed is reached.
     $broken = new ShortTokenSchemas($connection, static fn (string $actor): ?string => throw new RuntimeException('no request'));
