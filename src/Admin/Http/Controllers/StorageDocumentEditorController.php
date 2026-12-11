@@ -42,6 +42,13 @@ final readonly class StorageDocumentEditorController
     /** The pinned sf-editor edition that carries the document port is told apart by the port its manifest declares. */
     public const TAG = 'sf-editor';
 
+    /**
+     * The route of the editor's data sources (simai.composition.source-port) beside the document port: the
+     * application's (Layout answers the sources, Storage does not know them), at `{document}/sources`. Named on the
+     * editor only where the application has it and the person may save the page.
+     */
+    public const SOURCES_ROUTE = 'larena.storage-section.document-sources';
+
     private const MAX_PAYLOAD_BYTES = 1_200_000;
 
     public function __construct(
@@ -50,6 +57,7 @@ final readonly class StorageDocumentEditorController
         private Translator $translator,
         private ViewFactory $views,
         private ?SourceBackedComponentRegistry $registry = null,
+        private ?\Illuminate\Routing\Router $router = null,
     ) {
     }
 
@@ -169,7 +177,10 @@ final readonly class StorageDocumentEditorController
             'data-larena-document-port-edition' => DocumentPort::EDITION,
             'data-larena-document-capabilities' => (string) json_encode($binding->capabilities(), JSON_UNESCAPED_SLASHES),
             'data-larena-document-rights' => (string) json_encode($rights, JSON_UNESCAPED_SLASHES),
-        ] + ($page === [] ? [] : [
+        ] + ($rights['save'] && $this->router?->has(self::SOURCES_ROUTE) === true ? [
+            // The blocks' data sources: only for a person who may save the page (the application's route asks again).
+            'data-larena-source-port' => $base . '/sources',
+        ] : []) + ($page === [] ? [] : [
             // What form-state.js needs to act on a press of the editor's page buttons: the same settings (it sets them
             // again with the page's state), the record's page for «История» and the page's words for a state or a refusal.
             'data-larena-document-page' => (string) json_encode([
