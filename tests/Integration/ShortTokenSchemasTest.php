@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Access\Integration\Auth\MachineIssuedTokenCeiling;
 use Larena\Access\ValueObjects\AccessDecision;
 use Larena\Audit\Runtime\AuditEventPipeline;
 use Larena\Audit\Runtime\DefaultAuditRedactor;
@@ -15,6 +16,7 @@ use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
+use Larena\Storage\Runtime\DatabaseAdminRecordTreeReader;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\VersionedStorage;
 use Larena\Storage\View\SqliteStorageViewDdl;
@@ -182,6 +184,32 @@ try {
         && $records->may(SHORT_TOKEN_ADMIN, 'storage.record.create', 'site.redirects'), 'create is offered on the open schema only');
     $closed(static fn () => $records->structure('scope:main', 'site.redirects', SHORT_TOKEN_STAFF), 'the redirects\' list');
     $closed(static fn () => $search->search(new \Larena\Storage\Contracts\StorageRecordSearchQuery('site.pages'), SHORT_TOKEN_STAFF), 'the pages\' search');
+
+    // 5a. The tree of records (the admin's pages tree, its levels, lineage, counts, search) is closed the same way.
+    $tree = new DatabaseAdminRecordTreeReader($connection, new VersionedStorageFixtureAuthorizer($staffRights), null, null, $schemas);
+    $closed(static fn () => $tree->tree('site.pages', 'site_tree_parent', SHORT_TOKEN_STAFF), 'the pages\' tree');
+    $closed(static fn () => $tree->countUpTo('site.pages', SHORT_TOKEN_STAFF, 10), 'the pages\' count');
+    $closed(static fn () => $tree->lineage('site.pages', 'site_tree_parent', SHORT_TOKEN_STAFF, $page->ref()->recordId), 'a page\'s lineage');
+    $closed(static fn () => $tree->level('site.pages', 'site_tree_parent', SHORT_TOKEN_STAFF, null, 0, 10), 'a level of the pages');
+    $closed(static fn () => $tree->liveCountBelow('site.pages', 'site_tree_parent', SHORT_TOKEN_STAFF, $page->ref()->recordId), 'the pages below one');
+    $closed(static fn () => $tree->search('site.pages', 'site_tree_parent', SHORT_TOKEN_STAFF, 'Глав', 0, 10), 'the pages\' tree search');
+    $expect($tree->countUpTo('server_registration.client', SHORT_TOKEN_STAFF, 10) === 1, 'the open schema\'s tree is read');
+    $expect($tree->countUpTo('site.pages', SHORT_TOKEN_ADMIN, 10) === 1, 'the administrator reads the pages\' tree');
+
+    // 5b. A job queued through such a token runs under the mark it carries (Access's own resolver, no test closure):
+    // the closed schema stays closed in the job, the open one is written.
+    $queued = new ShortTokenSchemas($connection);
+    $queued->open('larena/server-registration', 'server_registration.client');
+    $jobStorage = new VersionedStorage($connection, $properties, new VersionedStorageFixtureAuthorizer($staffRights),
+        new AuditEventPipeline(new DefaultAuditRedactor(), [new VersionedStorageFixtureAuditSink()]), shortTokenSchemas: $queued);
+    $mark = SHORT_TOKEN_STAFF . '|service:cabinet';
+    $closed(static fn () => MachineIssuedTokenCeiling::within($mark, static fn () => $jobStorage->create('page:9', $pages->ref, ['name' => 'x'], SHORT_TOKEN_STAFF)),
+        'a queued job writes a page');
+    $closed(static fn () => MachineIssuedTokenCeiling::within($mark, static fn () => $jobStorage->readAdminCurrentVersion('site.pages', 'page:1', SHORT_TOKEN_STAFF)),
+        'a queued job reads a page');
+    MachineIssuedTokenCeiling::within($mark, static fn () => $jobStorage->create('client:9', $client->ref, ['name' => 'ООО Из очереди'], SHORT_TOKEN_STAFF));
+    $expect($jobStorage->readAdminCurrentVersion('server_registration.client', 'client:9', SHORT_TOKEN_STAFF) !== null, 'a queued job writes a client');
+    $expect($jobStorage->readAdminCurrentVersion('site.pages', 'page:1', SHORT_TOKEN_STAFF) !== null, 'outside the job no mark: as before');
 
     // 6. A mark that cannot be read is taken as present: nothing closed is reached.
     $broken = new ShortTokenSchemas($connection, static fn (string $actor): ?string => throw new RuntimeException('no request'));

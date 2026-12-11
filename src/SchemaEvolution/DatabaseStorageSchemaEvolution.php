@@ -283,6 +283,12 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                 )) {
                     throw new StorageRejected('storage_schema_migration_plan_tampered');
                 }
+                // A schema's id and owner never change by a version (T-039): who owns a schema decides whether it is
+                // open to short tokens (ShortTokenSchemas), and a confirmed owner is kept for the process.
+                if ($targetDefinition['schema_id'] !== $sourceDefinition['schema_id']
+                    || $targetDefinition['owner_package'] !== $sourceDefinition['owner_package']) {
+                    throw new StorageRejected('storage_schema_migration_identity_changed');
+                }
                 $this->assertEncryptionChange($plan->source->schemaId, $sourceDefinition['fields'], $targetDefinition['fields']);
                 $declared = $plan->compatibilityClass === 'declared_transform';
                 $compatibility = $declared

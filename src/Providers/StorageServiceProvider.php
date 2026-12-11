@@ -486,6 +486,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(ActorOperationAuthorizer::class),
                 new StorageRecordConverter($connection, $app->make(PropertyTypeRegistry::class)),
                 self::spaceArea($app),
+                $app->make(ShortTokenSchemas::class),
             );
         };
         $this->app->bind(AdminRecordTreeReader::class, $treeReader);
