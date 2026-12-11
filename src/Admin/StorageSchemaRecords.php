@@ -54,6 +54,23 @@ final readonly class StorageSchemaRecords
         return $this->screens->screen($schemaId) ?? throw new StorageRejected('storage_schema_screen_unknown');
     }
 
+    /**
+     * The schema's main record, {field, group}: what the schema declares (its `primary`, RecordWriteRules), else what
+     * the screen declared before schemas could (a temporary alias, read here only). Null when neither declares one.
+     *
+     * @return array{field: string, group: ?string}|null
+     */
+    public function primary(string $schemaId): ?array
+    {
+        $declared = $this->schema($schemaId)->rules['primary'] ?? null;
+        if ($declared !== null) {
+            return ['field' => $declared['field'], 'group' => $declared['group'][0] ?? null];
+        }
+        $screen = $this->screen($schemaId)['primary'] ?? null;
+
+        return is_array($screen) ? ['field' => (string) $screen['field'], 'group' => is_string($screen['group'] ?? null) ? $screen['group'] : null] : null;
+    }
+
     /** Whether the person may run this Storage operation (storage.record.update, …). */
     public function may(string $actor, string $operation): bool
     {
@@ -251,12 +268,12 @@ final readonly class StorageSchemaRecords
     public function makePrimary(StorageRecordVersion $to, string $actor, ?string $reason = null): array
     {
         $schemaId = $to->ref->schemaId;
-        $primary = $this->screen($schemaId)['primary'];
-        if (!is_array($primary)) {
+        $primary = $this->primary($schemaId);
+        if ($primary === null) {
             throw new StorageRejected('storage_schema_screen_primary_unavailable');
         }
-        $flag = (string) $primary['field'];
-        $group = is_string($primary['group'] ?? null) ? $primary['group'] : null;
+        $flag = $primary['field'];
+        $group = $primary['group'];
         if (($to->values[$flag] ?? false) === true) {
             throw new StorageRejected('storage_record_primary_invalid');
         }

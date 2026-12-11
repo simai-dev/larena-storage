@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Property\Contracts\PropertyFieldDefinition;
+use Larena\Property\Contracts\PropertyReferenceLabelResolver;
 use Larena\Property\Contracts\PropertyRenderContext;
 use Larena\Property\Runtime\PropertyDisplayProjector;
 use Larena\Property\Runtime\PropertyTypeRegistry;
@@ -184,10 +185,13 @@ final readonly class StorageSchemaDataviewPort
             return ['answer' => 'refused', 'reason' => 'access_denied'] + $echoSequence;
         }
         $mayUpdate = $this->records->may($actor, 'storage.record.update');
-        $primary = $this->records->screen($schemaId)['primary'];
+        $primary = $this->records->primary($schemaId);
         $locale = $this->translator->getLocale();
         $context = PropertyRenderContext::admin($locale !== '' ? $locale : 'en', false, $actor, $scope);
         $rows = [];
+        // The labels of the page's references: the scope and the rights asked once for the answer, the records the
+        // rows point at read together.
+        $labels = $this->labels->page($fields, array_map(static fn (StorageRecordVersion $record): array => $record->values, $found->records), $context);
         foreach ($found->records as $record) {
             $active = !StorageSchemaRecords::archived($record);
             $actions = ['record.view'];
@@ -198,7 +202,7 @@ final readonly class StorageSchemaDataviewPort
                 }
             }
             $rows[] = ['id' => $record->ref->recordId, 'revision' => $record->ref->revision, 'actions' => $actions,
-                'display_values' => $this->display($fields, $record, $context)];
+                'display_values' => $this->display($fields, $record, $context, $labels)];
         }
         $offered = array_values(array_unique(array_merge(['record.view'], ...array_column($rows, 'actions'))));
         $rowActions = [];
@@ -230,7 +234,7 @@ final readonly class StorageSchemaDataviewPort
      *
      * @param list<array<string,mixed>> $fields @return array<string,mixed>
      */
-    private function display(array $fields, StorageRecordVersion $record, PropertyRenderContext $context): array
+    private function display(array $fields, StorageRecordVersion $record, PropertyRenderContext $context, PropertyReferenceLabelResolver $labels): array
     {
         $display = [];
         foreach ($fields as $field) {
@@ -242,7 +246,7 @@ final readonly class StorageSchemaDataviewPort
             $projection = $this->projector->project(
                 PropertyFieldDefinition::make($key, (string) $field['type'], 'lang:'.$key, $field['constraints'], $field['required'] === true),
                 is_int($field['type_version']) ? $field['type_version'] : 1,
-                $record->values[$key] ?? null, $context, $this->labels,
+                $record->values[$key] ?? null, $context, $labels,
             );
             $display[$key] = AdminDataviewCells::value($field, $record->values[$key] ?? null, $projection->status === 'present' ? $projection->text : null, null);
         }

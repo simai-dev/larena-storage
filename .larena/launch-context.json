@@ -497,6 +497,9 @@
     "tests/Integration/StorageSitePackArchivedSpaceTest.php",
     "tests/Integration/ClosedPageRedirectsTest.php",
     "src/SiteRedirect/SiteRedirectTargets.php",
+    "src/Admin/StorageReferenceLabelPage.php",
+    "src/Contracts/StorageWorkbenchRecordBatch.php",
+    "tests/Admin/StorageListPortQueryCountTest.php",
     "tests/Integration/SpaceAuthorPagesTest.php",
     "tests/Integration/AdminRecordTreeLevelsTest.php",
     "src/Contracts/AdminRecordTreeLevels.php",
@@ -550,7 +553,13 @@
     "src/SitePage/SitePageMedia.php",
     "tests/Integration/DocumentPortLanguagesStayTest.php",
     "tests/Integration/DocumentPortPublishCheckTest.php",
-    "tests/Unit/SitePageDocumentTest.php"
+    "tests/Unit/SitePageDocumentTest.php",
+    "src/Exceptions/StorageRuleViolations.php",
+    "database/migrations/platform/2026_12_11_000001_create_larena_storage_record_keys_table.php",
+    "tests/Integration/RecordWriteKeysTest.php",
+    "tests/Integration/StorageWorkbenchWriteRulesTest.php",
+    "src/Contracts/StorageSchemaCompatibilityReport.php",
+    "tests/Integration/StorageSitePackWriteRulesTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

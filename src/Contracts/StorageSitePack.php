@@ -24,7 +24,8 @@ namespace Larena\Storage\Contracts;
  * Plan errors (any refuses apply()): locale_not_declared, already_imported (the site has this package; only `copy`
  * imports it again), structure_id_taken, structure_invalid, record_invalid, record_duplicate,
  * reference_required_unresolved, user_required_missing, file_required_missing, files_unavailable,
- * localized_unavailable, publication_unavailable, publication_denied, and for a pack of the site pages (a structure
+ * localized_unavailable, publication_unavailable, publication_denied, rule_violated (two records of the pack would
+ * hold one key of a write rule of the schema they are written under; the subject names the rule), and for a pack of the site pages (a structure
  * that adopted its schema, imported into the target's adopted one): storage_sitepack_site_pages_not_empty (the target
  * has pages other than the untouched starter Home page, which is replaced), storage_sitepack_site_pages_fields_missing,
  * storage_sitepack_site_pages_not_adopted (both: run larena:storage:adopt-site-pages),
@@ -32,7 +33,8 @@ namespace Larena\Storage\Contracts;
  * storage_sitepack_add_missing_unsupported (not a pack of the site pages) and storage_sitepack_add_missing_too_large.
  * Warnings: reference_cleared, relation_dropped, user_missing_cleared, user_missing_set_to_importer,
  * file_missing_cleared, role_unknown, role_binding_skipped, list_target_unresolved, locale_left_out (`addMissing`
- * only: a translation into a language the site does not declare).
+ * only: a translation into a language the site does not declare), rules_differ (a merge: the pack's write rules are
+ * not the target's; the records are written under the target's).
  *
  * Restore and adding: an import is the strict restore by default and refuses a site in use. With `addMissing`
  * («Добавить к страницам сайта» on the admin page, `--add-missing` of larena:storage:sitepack:import, and always for a

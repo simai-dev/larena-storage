@@ -589,7 +589,8 @@ final class StoragePropertyViewPort extends PropertyViewPort
         // The refusal of an archived space has its words with the site's pages' (owner 2026-12-08: the space is restored
         // by the site's administrator, on «Пространства»), and so has the refusal of an archived record (В-1 а).
         if (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_') || $reason === \Larena\Storage\SitePage\SitePageSpaces::ARCHIVED
-            || $reason === \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD) {
+            || $reason === \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD
+            || in_array($reason, \Larena\Storage\Runtime\RecordWriteRules::REFUSALS, true)) {
             $container = \Illuminate\Container\Container::getInstance();
             $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.site_pages.refusals.'.$reason) : null;
 

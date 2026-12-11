@@ -201,6 +201,10 @@ final class StorageSitePackImporter
         }
         /** @var array<string, mixed> $descriptor */
         $descriptor = $this->import['descriptor'];
+        if (is_array($this->import['rules'] ?? null)) {
+            // The pack's write rules: the structure has them before its first record, so the records are held to them.
+            $descriptor['rules'] = $this->import['rules'];
+        }
         $created = $this->workbench->createImportingStructure(
             $this->scopeRef,
             $descriptor,
@@ -848,7 +852,8 @@ final class StorageSitePackImporter
         }
         $schema = $database->getSchemaBuilder();
         $tables = [];
-        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys'] as $table) {
+        // The records' keys (RecordWriteRules) go with them, like their other rows.
+        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS] as $table) {
             if ($schema->hasTable($table)) {
                 $tables[] = $table;
             }
@@ -898,7 +903,8 @@ final class StorageSitePackImporter
         }
         $schema = $database->getSchemaBuilder();
         $tables = [];
-        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys'] as $table) {
+        // The records' keys (RecordWriteRules) go with them, like their other rows.
+        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS] as $table) {
             if ($schema->hasTable($table)) {
                 $tables[] = $table;
             }

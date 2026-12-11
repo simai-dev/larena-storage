@@ -134,3 +134,27 @@ function versionedStorageFixtureTempPath(string $prefix): string
 
     return $path;
 }
+
+/**
+ * A record a `record` field may name: the structure a reference names its target by (only the columns RecordWriteRules
+ * reads of DatabaseStorageWorkbench's table) and a record of its schema under the given id. Every write of a reference
+ * asks for its target (RecordWriteRules::assertReferences()), whoever writes.
+ */
+function versionedStorageFixtureReferenceTarget(Connection $connection, VersionedStorage $storage, string $structureId, string $recordId): void
+{
+    $tables = $connection->getSchemaBuilder();
+    if (!$tables->hasTable('larena_storage_workbench_structures')) {
+        $tables->create('larena_storage_workbench_structures', static function (\Illuminate\Database\Schema\Blueprint $table): void {
+            $table->string('structure_id', 120);
+            $table->string('scope_ref', 80);
+            $table->string('storage_schema_id', 120);
+            $table->timestamp('archived_at')->nullable();
+        });
+    }
+    $schemaId = 'fixture.' . str_replace('workbench.', '', $structureId);
+    $schema = $storage->registerSchemaVersion(['schema_id' => $schemaId, 'owner_package' => 'larena/storage', 'fields' => [
+        ['key' => 'title', 'type' => 'string', 'type_version' => 1, 'required' => false, 'visibility' => 'admin', 'constraints' => []],
+    ]], null, 'system:fixture');
+    $connection->table('larena_storage_workbench_structures')->insert(['structure_id' => $structureId, 'scope_ref' => 'scope:fixture', 'storage_schema_id' => $schemaId]);
+    $storage->importRecord('fixture:' . $recordId, $schema->ref, $recordId, [['title' => 'Target']], false, 'system:fixture');
+}

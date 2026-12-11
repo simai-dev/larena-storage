@@ -70,6 +70,8 @@ try {
         $field('starts_at', 'datetime', true),
         $field('section', 'record', true, ['target_structure_id' => 'workbench.sections']),
     ]]);
+    // The section the references name: a reference names a record there is (RecordWriteRules, «Состав 1»).
+    versionedStorageFixtureReferenceTarget($connection, $storage, 'workbench.sections', 'record-' . str_repeat('0a', 16));
     // No required field at all.
     $schemas->register('larena/server-registration', ['schema_id' => 'server_registration.memo', 'owner_package' => 'larena/server-registration', 'fields' => [
         $field('note', 'text'),

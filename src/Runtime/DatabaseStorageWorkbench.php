@@ -63,6 +63,7 @@ use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Contracts\StorageWorkbenchEncryption;
 use Larena\Storage\Contracts\StorageWorkbenchEncryptionRun;
+use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageFieldChangeRow;
 use Larena\Storage\SchemaEvolution\StorageFieldChangeRunner;
@@ -89,7 +90,7 @@ use Larena\Storage\View\StorageViewSync;
 use stdClass;
 use Throwable;
 
-final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar
+final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar, \Larena\Storage\Contracts\StorageWorkbenchRecordBatch
 {
     private const STRUCTURE_RESOURCE = 'storage.workbench.structure';
     private const RECORD_RESOURCE = 'storage.workbench.record';
@@ -716,11 +717,12 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         ?string $importRunRef,
         ?int $historyKeep,
     ): StorageWorkbenchStructure {
+        $rules = self::takeRules($descriptor);
         $normalized = $this->normalizeDescriptor($descriptor);
         $this->assertStructureId($normalized['structure_id']);
         $correlationId = $this->correlationId($correlationId);
         $storageSchemaId = ScopedStorageWorkbenchSchemaIdentity::derive($scopeRef, $normalized['structure_id']);
-        $definition = $this->schemaDefinition($storageSchemaId, $normalized['fields']);
+        $definition = $this->normalizer->normalize(self::withRules($this->schemaDefinition($storageSchemaId, $normalized['fields']), $rules ?? []));
         // Encrypted fields need the manage right and a working key, before anything is written.
         $encrypted = StorageEncryptionPolicy::encryptedKeys($normalized['fields']) !== [];
         if ($encrypted) {
@@ -829,12 +831,13 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         }
         $this->assertScope($actor, 'storage.workbench.structure.update', $scopeRef, self::STRUCTURE_RESOURCE);
         $confirmed = self::takeDisableConfirmation($descriptor);
+        $rules = self::takeRules($descriptor);
         $normalized = $this->normalizeDescriptor($descriptor);
         if ($normalized['structure_id'] !== $structureId) {
             throw new StorageRejected('storage_workbench_structure_identity_changed');
         }
 
-        return $this->changeStructure($scopeRef, $structureId, $expectedVersion, $normalized, $actor, $this->correlationId($correlationId), false, $confirmed);
+        return $this->changeStructure($scopeRef, $structureId, $expectedVersion, $normalized, $actor, $this->correlationId($correlationId), false, $confirmed, $rules);
     }
 
     /**
@@ -1287,6 +1290,70 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
      *
      * @param array<string, mixed> $descriptor
      */
+    /**
+     * The storage's write rules a descriptor names (`rules`: `fields` => field key => {create_only, unique,
+     * target_same}, `uniques`, `primary`; RecordWriteRules), taken out of it: they are the schema's, not the
+     * structure's. Null when it names none: a change keeps the rules the storage has.
+     *
+     * @param array<string, mixed> $descriptor
+     * @return array<string, mixed>|null
+     */
+    private static function takeRules(array &$descriptor): ?array
+    {
+        if (!array_key_exists('rules', $descriptor)) {
+            return null;
+        }
+        $rules = $descriptor['rules'];
+        unset($descriptor['rules']);
+        if (!is_array($rules) || ($rules !== [] && array_is_list($rules)) || array_diff(array_keys($rules), ['fields', 'uniques', 'primary']) !== []
+            || (isset($rules['fields']) && (!is_array($rules['fields']) || ($rules['fields'] !== [] && array_is_list($rules['fields']))))) {
+            throw new StorageRejected('storage_workbench_structure_descriptor_invalid');
+        }
+
+        return $rules;
+    }
+
+    /**
+     * The rules of a schema version as a descriptor's `rules` names them.
+     *
+     * @return array<string, mixed>
+     */
+    private static function rulesOf(StorageSchemaVersion $schema): array
+    {
+        $rules = OptionalFieldCompatibilityAnalyzer::rulesOf(['fields' => $schema->fields] + $schema->rules);
+
+        return $rules['fields'] === [] ? array_diff_key($rules, ['fields' => true]) : $rules;
+    }
+
+    /**
+     * A definition with the write rules given (any it held before replaced); a rule over a field the definition has
+     * not is the normalizer's refusal (storage_schema_rule_invalid).
+     *
+     * @param array<string, mixed> $definition
+     * @param array<string, mixed> $rules
+     * @return array<string, mixed>
+     */
+    private static function withRules(array $definition, array $rules): array
+    {
+        $definition = OptionalFieldCompatibilityAnalyzer::withoutRules($definition);
+        $byField = is_array($rules['fields'] ?? null) ? $rules['fields'] : [];
+        $known = [];
+        foreach ($definition['fields'] as $index => $field) {
+            $key = (string) $field['key'];
+            $known[$key] = true;
+            $declared = $byField[$key] ?? [];
+            if (!is_array($declared) || array_diff(array_keys($declared), ['create_only', 'unique', 'target_same']) !== []) {
+                throw new StorageRejected(SchemaDefinitionNormalizer::RULE_INVALID);
+            }
+            $definition['fields'][$index] = $field + $declared;
+        }
+        if (array_diff(array_map('strval', array_keys($byField)), array_keys($known)) !== []) {
+            throw new StorageRejected(SchemaDefinitionNormalizer::RULE_INVALID);
+        }
+
+        return $definition + array_intersect_key($rules, ['uniques' => true, 'primary' => true]);
+    }
+
     private static function takeDisableConfirmation(array &$descriptor): bool
     {
         if (!array_key_exists(self::DISABLE_CONFIRMATION, $descriptor)) {
@@ -1320,6 +1387,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $schema->createdBy,
             $schema->correlationId,
             $schema->createdAt,
+            $schema->reasonRequired,
+            $schema->rules,
         );
     }
 
@@ -1335,6 +1404,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         string $correlationId,
         bool $migrate,
         bool $disableConfirmed = false,
+        ?array $rules = null,
     ): StorageWorkbenchStructure {
         $existing = $this->readStructureInternal($scopeRef, $structureId);
         // A role's required fields stay, refused before the витрина is prepared for the change (and again in it).
@@ -1362,6 +1432,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 $correlationId,
                 $migrate,
                 $disableConfirmed,
+                $rules,
                 &$viewBuild,
                 &$changeRef,
                 &$runRef,
@@ -1380,6 +1451,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 $candidateDefinition = $migrate
                     ? $this->schemaDefinition($current->schema->schemaId, $normalized['fields'], $current->adopted())
                     : $this->schemaDefinitionForUpdate($currentSchema, $normalized['fields']);
+                // The write rules: the ones given, else the ones the storage has (a rule over a removed field refuses).
+                $candidateDefinition = $this->normalizer->normalize(self::withRules($candidateDefinition, $rules ?? self::rulesOf($currentSchema)));
                 $rewrite = $this->assertEncryptionChange($currentSchema, $candidateDefinition);
                 $checked = $migrate ? $this->checkedFields($currentSchema, $candidateDefinition) : [];
                 if ($rewrite !== null) {
@@ -1639,7 +1712,22 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             ],
         ));
 
-        return new StorageSchemaVersion($target, $definition['owner_package'], $definition['fields'], $hash, $actor, $correlationId, $now);
+        $switched = new StorageSchemaVersion($target, $definition['owner_package'], $definition['fields'], $hash, $actor, $correlationId, $now,
+            ($definition['reason_required'] ?? false) === true, StorageSchemaVersion::rulesOf($definition));
+        // A write rule switched on or changed, or a field it is over changed: the keys are built over the records as
+        // they are now (the storage is held for update), and records that break a rule refuse the change
+        // (StorageRuleViolations, owner decision В-5).
+        if (RecordWriteRules::keysChange($current, $switched)) {
+            (new RecordWriteRules())->rebuildKeys($this->database, $switched, RecordWriteRules::currentRecords(
+                $this->database,
+                $target->schemaId,
+                fn (int $version, array $values): array => $version === $target->version
+                    ? $values
+                    : $this->converter->convert($target->schemaId, $version, $target->version, $values),
+            ));
+        }
+
+        return $switched;
     }
 
     /**
@@ -1709,7 +1797,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $current->structureId,
             $currentSchema->ref->version,
             (int) $head->current_version,
-            ['schema_id' => $definition['schema_id'], 'owner_package' => $definition['owner_package'], 'fields' => $definition['fields']],
+            ['schema_id' => $definition['schema_id'], 'owner_package' => $definition['owner_package'], 'fields' => $definition['fields']]
+                + StorageSchemaVersion::rulesOf($definition),
             hash('sha256', $this->normalizer->canonicalJson($definition)),
             $normalized,
             $checked,
@@ -2711,9 +2800,11 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     }
 
     /**
-     * A record@1 value that a write sets or changes must name an active record of the field's
-     * target structure in the same scope. A value the update leaves as it was is kept even when
-     * its target has been archived since.
+     * A record@1 value that a write sets or changes names a record the person may see: a person limited to spaces
+     * names none outside their area. Whether it is an active record of the field's target structure in the same scope
+     * (and, with `target_same`, of the same owner) is asked by the record write itself, whoever writes
+     * (RecordWriteRules::assertReferences()); a value the update leaves as it was is kept even when its target has
+     * been archived since.
      *
      * @param array<string, mixed> $values
      */
@@ -2724,6 +2815,9 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         ?StorageWorkbenchRecord $current,
         string $actor,
     ): void {
+        if ($this->area === null) {
+            return;
+        }
         foreach ($structure->fields as $field) {
             if (($field['type'] ?? null) !== 'record' || !array_key_exists((string) $field['key'], $values)) {
                 continue;
@@ -2734,20 +2828,13 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             }
             $value = strtolower($value);
             $previous = $current?->values[(string) $field['key']] ?? null;
-            if (is_string($previous) && $previous === $value) {
+            $target = $field['constraints']['target_structure_id'] ?? null;
+            if ((is_string($previous) && $previous === $value) || !is_string($target)) {
                 continue;
             }
-            $target = $field['constraints']['target_structure_id'] ?? null;
             try {
-                if (!is_string($target) || preg_match('/\Arecord-[0-9a-f]{32}\z/D', $value) !== 1) {
-                    throw new StorageRejected('storage_record_reference_target_unavailable');
-                }
-                $targetStructure = $this->readStructureInternal($scopeRef, $target, null, true);
-                $record = $this->readRecordInternal($targetStructure, $scopeRef, $value, $actor);
+                $this->area->assertOpen($actor, $this->readStructureInternal($scopeRef, $target)->schema->schemaId, $value);
             } catch (StorageRejected) {
-                throw new StorageRejected('storage_record_reference_target_unavailable');
-            }
-            if ($record->state !== self::STATE_ACTIVE) {
                 throw new StorageRejected('storage_record_reference_target_unavailable');
             }
         }
@@ -2987,6 +3074,43 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $structure = $this->readStructureInternal($scopeRef, $structureId);
 
         return $this->readRecordInternal($structure, $scopeRef, $recordId, $actor);
+    }
+
+    /**
+     * Several records read together ({@see \Larena\Storage\Contracts\StorageWorkbenchRecordBatch}): the checks of
+     * {@see self::readRecord()} asked once, then every record from its current version in one query.
+     */
+    public function readRecords(string $scopeRef, string $structureId, array $recordIds, string $actor): array
+    {
+        $this->assertStructureId($structureId);
+        $recordIds = array_values(array_unique($recordIds));
+        if (count($recordIds) > self::MAX_RECORDS) {
+            throw new StorageRejected('storage_workbench_record_batch_limit_exceeded');
+        }
+        foreach ($recordIds as $recordId) {
+            $this->assertRecordId($recordId);
+        }
+        $this->assertScope($actor, 'storage.workbench.record.read', $scopeRef, self::RECORD_RESOURCE);
+        $structure = $this->readStructureInternal($scopeRef, $structureId);
+        // A record outside the area of a person limited to spaces is not there for them.
+        $open = $this->area?->openRecords($actor, $structure->schema->schemaId);
+        if ($open !== null) {
+            $recordIds = array_values(array_intersect($recordIds, $open));
+        }
+        $records = [];
+        foreach ($this->storage->readAdminCurrentVersions($structure->schema->schemaId, $recordIds, $actor) as $recordId => $version) {
+            if ($this->recordScope($structure, $version->values) !== $scopeRef) {
+                continue;
+            }
+            try {
+                $records[$recordId] = $this->workbenchRecord($structure, $version);
+            } catch (StorageRejected) {
+                // A corrupt record is refused by its own read; here it is only left out.
+                continue;
+            }
+        }
+
+        return $records;
     }
 
     public function listRecords(StorageWorkbenchRecordQuery $query, string $actor): StorageWorkbenchRecordPage
@@ -4211,8 +4335,9 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             // (an input mask, a placeholder, a step, a unit: Property's descriptors say
             // which) may change too, and so may a required field become optional. Everything else must stay.
             $stored = $field;
-            // Encryption may switch too, on a field without values (assertEncryptionChange checks it).
-            unset($stored['localized'], $stored['encrypted']);
+            // Encryption may switch too, on a field without values (assertEncryptionChange checks it). The write rules
+            // are the schema's, carried by changeStructure().
+            unset($stored['localized'], $stored['encrypted'], $stored['create_only'], $stored['unique'], $stored['target_same']);
             $semantic = $this->semanticField($candidate);
             // A required field may stop being required: every stored value still fits.
             if ($semantic['required'] === false) {
@@ -4322,7 +4447,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             'schema_id' => $schema->ref->schemaId,
             'owner_package' => $schema->ownerPackage,
             'fields' => $schema->fields,
-        ];
+        ] + $schema->rules;
     }
 
     /** @param array<string, mixed> $field

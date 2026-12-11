@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Closure;
+use Generator;
+use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
+use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageRuleViolations;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\SitePage\SitePageSpaces;
+use stdClass;
 
 /**
  * The one place a record write asks whether it may happen at all (larena-specs: storage write rules in the schema,
@@ -24,6 +32,25 @@ use Larena\Storage\SitePage\SitePageSpaces;
  *
  * What a value is, «an empty value is no value» among it, is the schema's normalization
  * (SchemaDefinitionNormalizer::normalizeValues()), which every one of these writes goes through.
+ *
+ * The rules a schema declares («Состав 1»: larena-specs docs/architecture/storage-write-rules-in-schema-design-2026-12-08.md
+ * §2, §5), asked by VersionedStorage in the transaction of every version it writes, whoever writes. Each refusal names
+ * the fields (StorageValuesRejected, REST 422), never a value:
+ * - `create_only` — the value is set when the record is created and no later write changes it, to another value or to
+ *   none (storage_record_create_only). A write that does not send the field keeps it (owner decision В-8 в).
+ * - `unique` / `uniques` — one record of the schema holds a value (a set of values): its key is a row of
+ *   larena_storage_record_keys under a unique index of the database, so of two writes at once one wins and the other is
+ *   refused (storage_record_unique_taken). A record without the value holds no key; an archived one holds its key
+ *   unless the rule says `archived: frees` (owner decision В-2 в).
+ * - `primary` — at most one record of a group has the flag (owner decision В-3 а), kept the same way
+ *   (storage_record_primary_taken); an archived record is no group's main one.
+ * - a reference (a `record` field): the record it names is in the target structure, in the record's scope, and not
+ *   archived (storage_record_reference_target_unavailable), asked when the value changes; with `target_same` the
+ *   target holds the same values in the fields named (storage_record_reference_target_foreign: a contact names a legal
+ *   entity of its own client). A field named by a `target_same` is the record's owner: while the record it names is
+ *   archived, the record takes no write but its archiving (storage_record_owner_archived), owner decision В-7 б.
+ * An import of a record's history (VersionedStorage::importRecord()) keeps the keys; its references are the
+ * importer's to map (a SitePack names records it writes later in the same run).
  */
 final class RecordWriteRules
 {
@@ -32,6 +59,42 @@ final class RecordWriteRules
 
     /** The operation a version that archives its record is written by. */
     public const ARCHIVING_OPERATION = 'delete';
+
+    /** The keys of the records: one row per record and rule it holds a key of, under a unique index. */
+    public const KEYS = 'larena_storage_record_keys';
+
+    /** The rule key of a schema's `primary` (a `uniques` key is [a-z][a-z0-9_]*, so it never is this). */
+    public const PRIMARY_RULE = ':primary';
+
+    public const CREATE_ONLY = 'create_only';
+    public const UNIQUE_TAKEN = 'unique_taken';
+    public const PRIMARY_TAKEN = 'primary_taken';
+    public const REFERENCE_UNAVAILABLE = 'reference_target_unavailable';
+    public const REFERENCE_FOREIGN = 'reference_target_foreign';
+    public const OWNER_ARCHIVED = 'owner_archived';
+
+    /** Why a write of a schema with keys is refused when the keys table is not installed. */
+    public const KEYS_UNAVAILABLE = 'storage_record_keys_unavailable';
+
+    /** The reason codes of the refusals of the schema's rules, said to a person in the site pages' words. */
+    public const REFUSALS = [
+        'storage_record_' . self::CREATE_ONLY,
+        'storage_record_' . self::UNIQUE_TAKEN,
+        'storage_record_' . self::PRIMARY_TAKEN,
+        'storage_record_' . self::REFERENCE_UNAVAILABLE,
+        'storage_record_' . self::REFERENCE_FOREIGN,
+        'storage_record_' . self::OWNER_ARCHIVED,
+        StorageRuleViolations::REASON,
+    ];
+
+    /** How many records of each broken rule a refusal names. */
+    public const REPORT_SAMPLE = 10;
+
+    private const STRUCTURES = 'larena_storage_workbench_structures';
+    private const SCOPE_FIELD = 'larena_scope_ref';
+
+    private ?bool $keysInstalled = null;
+    private ?bool $structuresInstalled = null;
 
     /**
      * @param (Closure(string, string...): ?string)|null $place why the records of a schema lie where nothing is
@@ -96,5 +159,468 @@ final class RecordWriteRules
         if ($why !== null) {
             throw new StorageRejected($why);
         }
+    }
+
+    /**
+     * Whether the schema declares a rule asked of its record values: create_only, a key, or a reference to check.
+     */
+    public static function governs(StorageSchemaVersion $schema): bool
+    {
+        if ($schema->rules !== []) {
+            return true;
+        }
+        foreach ($schema->fields as $field) {
+            if (($field['type'] ?? null) === 'record' || ($field['create_only'] ?? false) === true || ($field['unique'] ?? false) === true) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The values a change writes: a `create_only` field the write does not send keeps its value (owner decision В-8 в).
+     *
+     * @param array<string, mixed> $previous the record's current values
+     * @param array<array-key, mixed> $values
+     * @return array<array-key, mixed>
+     */
+    public static function keptValues(StorageSchemaVersion $schema, array $previous, #[\SensitiveParameter] array $values): array
+    {
+        foreach ($schema->fields as $field) {
+            $key = (string) $field['key'];
+            if (($field['create_only'] ?? false) === true && !array_key_exists($key, $values) && array_key_exists($key, $previous)) {
+                $values[$key] = $previous[$key];
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Refuses a change of a `create_only` field (to another value or to none), the values normalized as stored.
+     *
+     * @param array<string, mixed> $previous
+     * @param array<string, mixed> $next
+     * @throws StorageValuesRejected
+     */
+    public static function assertCreateOnly(StorageSchemaVersion $schema, array $previous, #[\SensitiveParameter] array $next): void
+    {
+        $violations = [];
+        foreach ($schema->fields as $field) {
+            $key = (string) $field['key'];
+            if (($field['create_only'] ?? false) === true && ($previous[$key] ?? null) !== ($next[$key] ?? null)) {
+                $violations[] = ['field' => $key, 'rule' => self::CREATE_ONLY, 'detail' => null];
+            }
+        }
+        if ($violations !== []) {
+            throw new StorageValuesRejected($violations);
+        }
+    }
+
+    /**
+     * The key rules of a schema: a field's `unique` (named by the field), each of `uniques`, and `primary`.
+     *
+     * @return list<array{key: string, kind: string, fields: list<string>, frees: bool, flag: ?string}>
+     */
+    public static function keyRules(StorageSchemaVersion $schema): array
+    {
+        $rules = [];
+        foreach ($schema->fields as $field) {
+            if (($field['unique'] ?? false) === true) {
+                $rules[] = ['key' => (string) $field['key'], 'kind' => 'unique', 'fields' => [(string) $field['key']], 'frees' => false, 'flag' => null];
+            }
+        }
+        foreach ($schema->rules['uniques'] ?? [] as $rule) {
+            $rules[] = ['key' => $rule['key'], 'kind' => 'unique', 'fields' => $rule['fields'], 'frees' => ($rule['archived'] ?? 'holds') === 'frees', 'flag' => null];
+        }
+        if (isset($schema->rules['primary'])) {
+            $rules[] = ['key' => self::PRIMARY_RULE, 'kind' => 'primary', 'fields' => $schema->rules['primary']['group'] ?? [],
+                'frees' => true, 'flag' => $schema->rules['primary']['field']];
+        }
+
+        return $rules;
+    }
+
+    /**
+     * The keys a record holds with these values: rule key => key hash. A unique key needs every field of its rule to
+     * have a value; a main record's key is its group's values, held only while its flag is on. An archived record
+     * holds the keys of the rules that keep them (`archived: holds`, the default) and no main record's key.
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, string>
+     */
+    public static function keysOf(StorageSchemaVersion $schema, #[\SensitiveParameter] array $values, bool $archived): array
+    {
+        $keys = [];
+        foreach (self::keyRules($schema) as $rule) {
+            if ($archived && $rule['frees']) {
+                continue;
+            }
+            if ($rule['flag'] !== null && ($values[$rule['flag']] ?? null) !== true) {
+                continue;
+            }
+            $parts = [];
+            foreach ($rule['fields'] as $field) {
+                $value = $values[$field] ?? null;
+                if ($rule['flag'] === null && $value === null) {
+                    continue 2;
+                }
+                $parts[] = $value;
+            }
+            $keys[$rule['key']] = hash('sha256', json_encode($parts, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR));
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Brings the record's keys from what it held to what it holds now, in the write's transaction: unchanged keys are
+     * not touched (an update that changes no rule's field costs nothing). A key another record holds refuses the write
+     * (storage_record_unique_taken, storage_record_primary_taken), also when two writes race: the database's unique
+     * index lets one of them in.
+     *
+     * @param array<string, string>|null $before null for a new record
+     * @param array<string, string> $after
+     * @throws StorageValuesRejected
+     */
+    public function writeKeys(ConnectionInterface $database, StorageSchemaVersion $schema, string $recordId, ?array $before, array $after): void
+    {
+        if (self::keyRules($schema) === [] && ($before ?? []) === []) {
+            return;
+        }
+        $this->assertKeysInstalled($database);
+        $schemaId = $schema->ref->schemaId;
+        $stale = [];
+        foreach ($before ?? [] as $rule => $hash) {
+            if (($after[$rule] ?? null) !== $hash) {
+                $stale[] = $rule;
+            }
+        }
+        if ($stale !== []) {
+            $database->table(self::KEYS)->where('schema_id', $schemaId)->where('record_id', $recordId)->whereIn('rule_key', $stale)->delete();
+        }
+        $rules = [];
+        foreach (self::keyRules($schema) as $rule) {
+            $rules[$rule['key']] = $rule;
+        }
+        foreach ($after as $rule => $hash) {
+            if (($before[$rule] ?? null) === $hash) {
+                continue;
+            }
+            // The insert is the check: no read before it that a write at the same moment could also pass.
+            try {
+                $database->table(self::KEYS)->insert(['schema_id' => $schemaId, 'rule_key' => $rule, 'key_hash' => $hash, 'record_id' => $recordId]);
+            } catch (QueryException $exception) {
+                if (!self::isUniqueViolation($exception)) {
+                    throw $exception;
+                }
+                $holder = $database->table(self::KEYS)->where('schema_id', $schemaId)->where('rule_key', $rule)->where('key_hash', $hash)->value('record_id');
+                if ($holder !== null && (string) $holder === $recordId) {
+                    continue;
+                }
+                $taken = $rules[$rule] ?? ['kind' => 'unique', 'fields' => [], 'flag' => null];
+                $fields = $taken['flag'] !== null ? [$taken['flag']] : $taken['fields'];
+                throw new StorageValuesRejected(array_map(static fn (string $field): array => [
+                    'field' => $field,
+                    'rule' => $taken['kind'] === 'primary' ? self::PRIMARY_TAKEN : self::UNIQUE_TAKEN,
+                    'detail' => $rule === self::PRIMARY_RULE ? null : $rule,
+                ], $fields === [] ? [$rule] : $fields));
+            }
+        }
+    }
+
+    /**
+     * Removes every key of the records (a purge, an import discarded), in the caller's transaction.
+     *
+     * @param list<string> $recordIds
+     */
+    public static function forgetKeys(ConnectionInterface $database, string $schemaId, array $recordIds): void
+    {
+        if ($recordIds !== [] && self::keysTable($database)) {
+            $database->table(self::KEYS)->where('schema_id', $schemaId)->whereIn('record_id', $recordIds)->delete();
+        }
+    }
+
+    /**
+     * The records breaking the schema's key rules, per rule: how many keys more than one record holds, how many
+     * records, and the first records (REPORT_SAMPLE). Empty when every rule holds (owner decision В-5: a rule is
+     * switched on only over clean data, the refusal says where it is broken).
+     *
+     * @param iterable<array{record_id: string, values: array<string, mixed>, archived: bool}> $records
+     * @return list<array{rule: string, kind: string, fields: list<string>, keys: int, records: int, sample: list<string>}>
+     */
+    public static function violations(StorageSchemaVersion $schema, iterable $records): array
+    {
+        return self::scan($schema, $records)['violations'];
+    }
+
+    /**
+     * Rebuilds the schema's keys from its records (a rule switched on or changed, a migration that touches a rule's
+     * field), in the caller's transaction, which holds the schema row for update so no record is written meanwhile.
+     * Refused with the report when records break a rule (StorageRuleViolations storage_schema_rule_violated); nothing
+     * is written then.
+     *
+     * @param iterable<array{record_id: string, values: array<string, mixed>, archived: bool}> $records
+     * @throws StorageRuleViolations
+     */
+    public function rebuildKeys(ConnectionInterface $database, StorageSchemaVersion $schema, iterable $records): void
+    {
+        $rules = self::keyRules($schema);
+        if ($rules === [] && !self::keysTable($database)) {
+            return;
+        }
+        $scan = self::scan($schema, $records);
+        if ($scan['violations'] !== []) {
+            throw new StorageRuleViolations($scan['violations']);
+        }
+        $this->assertKeysInstalled($database);
+        $schemaId = $schema->ref->schemaId;
+        $database->table(self::KEYS)->where('schema_id', $schemaId)->delete();
+        foreach (array_chunk($scan['rows'], 500) as $chunk) {
+            $database->table(self::KEYS)->insert(array_map(static fn (array $row): array => ['schema_id' => $schemaId] + $row, $chunk));
+        }
+    }
+
+    /**
+     * Whether the key rules or the fields they are over differ between two versions of a schema: the keys are rebuilt.
+     */
+    public static function keysChange(StorageSchemaVersion $from, StorageSchemaVersion $to): bool
+    {
+        $signature = static function (StorageSchemaVersion $schema): string {
+            $rules = self::keyRules($schema);
+            $fields = [];
+            foreach ($schema->fields as $field) {
+                $fields[(string) $field['key']] = [$field['type'] ?? null, $field['type_version'] ?? null, $field['constraints'] ?? null];
+            }
+            $over = [];
+            foreach ($rules as $rule) {
+                foreach (array_merge($rule['fields'], $rule['flag'] === null ? [] : [$rule['flag']]) as $key) {
+                    $over[$key] = $fields[$key] ?? null;
+                }
+            }
+            ksort($over);
+
+            return json_encode([$rules, $over], JSON_THROW_ON_ERROR);
+        };
+
+        return $signature($from) !== $signature($to);
+    }
+
+    /**
+     * The current version of every record of a schema, in chunks ordered by id: its values (converted by $convert from
+     * the schema version it was written under, when given) and whether it is archived.
+     *
+     * @param (Closure(int, array<string, mixed>): array<string, mixed>)|null $convert
+     * @return Generator<int, array{record_id: string, values: array<string, mixed>, archived: bool}>
+     */
+    public static function currentRecords(ConnectionInterface $database, string $schemaId, ?Closure $convert = null): Generator
+    {
+        $after = '';
+        do {
+            $rows = $database->table('larena_storage_records as heads')
+                ->join('larena_storage_record_versions as versions', static function ($join): void {
+                    $join->on('versions.schema_id', '=', 'heads.schema_id')
+                        ->on('versions.record_id', '=', 'heads.record_id')
+                        ->on('versions.revision', '=', 'heads.current_revision');
+                })
+                ->where('heads.schema_id', $schemaId)
+                ->where('heads.record_id', '>', $after)
+                ->orderBy('heads.record_id')
+                ->limit(500)
+                ->get(['heads.record_id', 'versions.schema_version', 'versions.values_json', 'versions.operation'])
+                ->all();
+            foreach ($rows as $row) {
+                $after = (string) $row->record_id;
+                $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
+                $values = is_array($values) ? $values : [];
+                yield [
+                    'record_id' => $after,
+                    'values' => $convert === null ? $values : $convert((int) $row->schema_version, $values),
+                    'archived' => (string) $row->operation === self::ARCHIVING_OPERATION,
+                ];
+            }
+        } while (count($rows) === 500);
+    }
+
+    /**
+     * Refuses a write whose references break the rules (see the class): asked after the values are normalized, before
+     * anything is written. $previous is null for a new record. Archiving asks nothing: it may always happen.
+     *
+     * @param array<string, mixed>|null $previous
+     * @param array<string, mixed> $next
+     * @throws StorageValuesRejected
+     */
+    public function assertReferences(ConnectionInterface $database, StorageSchemaVersion $schema, ?array $previous, #[\SensitiveParameter] array $next, string $operation): void
+    {
+        if ($operation === self::ARCHIVING_OPERATION) {
+            return;
+        }
+        $owners = [];
+        foreach ($schema->fields as $field) {
+            foreach ($field['target_same'] ?? [] as $same) {
+                $owners[(string) $same] = true;
+            }
+        }
+        $scope = is_string($next[self::SCOPE_FIELD] ?? null) ? $next[self::SCOPE_FIELD] : null;
+        $violations = [];
+        foreach ($schema->fields as $field) {
+            $key = (string) $field['key'];
+            if (($field['type'] ?? null) !== 'record' || ($field['encrypted'] ?? false) === true) {
+                continue;
+            }
+            $value = $next[$key] ?? null;
+            if (!is_string($value) || $value === '') {
+                continue;
+            }
+            $same = $field['target_same'] ?? [];
+            $changed = $previous === null || ($previous[$key] ?? null) !== $value;
+            foreach ($same as $other) {
+                $changed = $changed || ($previous[$other] ?? null) !== ($next[$other] ?? null);
+            }
+            if (!$changed && !isset($owners[$key])) {
+                continue;
+            }
+            $target = $this->referenceTarget($database, $field, $value, $scope);
+            if ($target === null || ($target['archived'] && $changed)) {
+                $violations[] = ['field' => $key, 'rule' => self::REFERENCE_UNAVAILABLE, 'detail' => null];
+                continue;
+            }
+            if ($target['archived']) {
+                $violations[] = ['field' => $key, 'rule' => self::OWNER_ARCHIVED, 'detail' => null];
+                continue;
+            }
+            if ($changed) {
+                foreach ($same as $other) {
+                    if (($target['values'][$other] ?? null) !== ($next[$other] ?? null)) {
+                        $violations[] = ['field' => $key, 'rule' => self::REFERENCE_FOREIGN, 'detail' => (string) $other];
+                        continue 2;
+                    }
+                }
+            }
+        }
+        if ($violations !== []) {
+            throw new StorageValuesRejected($violations);
+        }
+    }
+
+    /**
+     * The record a reference names, read in the write's transaction: whether it is archived and its values; null when
+     * it is not a record of the target structure (in the same scope, the structure not archived).
+     *
+     * @param array<string, mixed> $field
+     * @return array{archived: bool, values: array<string, mixed>}|null
+     */
+    private function referenceTarget(ConnectionInterface $database, array $field, string $recordId, ?string $scope): ?array
+    {
+        $structureId = $field['constraints']['target_structure_id'] ?? null;
+        if (!is_string($structureId) || preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) !== 1
+            || !($this->structuresInstalled ??= $database instanceof Connection && $database->getSchemaBuilder()->hasTable(self::STRUCTURES))) {
+            return null;
+        }
+        $structures = $database->table(self::STRUCTURES)->where('structure_id', $structureId);
+        if ($scope !== null) {
+            $structures->where('scope_ref', $scope);
+        }
+        $found = $structures->limit(2)->get(['storage_schema_id', 'archived_at'])->all();
+        if (count($found) !== 1 || $found[0]->archived_at !== null) {
+            return null;
+        }
+        $row = $database->table('larena_storage_records as heads')
+            ->join('larena_storage_record_versions as versions', static function ($join): void {
+                $join->on('versions.schema_id', '=', 'heads.schema_id')
+                    ->on('versions.record_id', '=', 'heads.record_id')
+                    ->on('versions.revision', '=', 'heads.current_revision');
+            })
+            ->where('heads.schema_id', (string) $found[0]->storage_schema_id)
+            ->where('heads.record_id', $recordId)
+            ->first(['versions.values_json', 'versions.operation']);
+        if (!$row instanceof stdClass) {
+            return null;
+        }
+        $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
+        $values = is_array($values) ? $values : [];
+        $targetScope = $values[self::SCOPE_FIELD] ?? null;
+        if ($scope !== null && is_string($targetScope) && $targetScope !== $scope) {
+            return null;
+        }
+
+        return ['archived' => (string) $row->operation === self::ARCHIVING_OPERATION, 'values' => $values];
+    }
+
+    /**
+     * @param iterable<array{record_id: string, values: array<string, mixed>, archived: bool}> $records
+     * @return array{violations: list<array{rule: string, kind: string, fields: list<string>, keys: int, records: int, sample: list<string>}>, rows: list<array{rule_key: string, key_hash: string, record_id: string}>}
+     */
+    private static function scan(StorageSchemaVersion $schema, iterable $records): array
+    {
+        $rules = [];
+        foreach (self::keyRules($schema) as $rule) {
+            $rules[$rule['key']] = $rule;
+        }
+        if ($rules === []) {
+            return ['violations' => [], 'rows' => []];
+        }
+        /** @var array<string, array<string, list<string>>> $holders */
+        $holders = [];
+        foreach ($records as $record) {
+            foreach (self::keysOf($schema, $record['values'], $record['archived']) as $rule => $hash) {
+                $holders[$rule][$hash][] = $record['record_id'];
+            }
+        }
+        $violations = [];
+        $rows = [];
+        foreach ($holders as $rule => $byHash) {
+            $keys = 0;
+            $broken = 0;
+            $sample = [];
+            foreach ($byHash as $hash => $ids) {
+                $rows[] = ['rule_key' => (string) $rule, 'key_hash' => (string) $hash, 'record_id' => $ids[0]];
+                if (count($ids) > 1) {
+                    $keys++;
+                    $broken += count($ids);
+                    foreach ($ids as $id) {
+                        if (count($sample) < self::REPORT_SAMPLE) {
+                            $sample[] = $id;
+                        }
+                    }
+                }
+            }
+            if ($keys > 0) {
+                $violations[] = [
+                    'rule' => (string) $rule,
+                    'kind' => $rules[$rule]['kind'],
+                    'fields' => $rules[$rule]['flag'] !== null ? [$rules[$rule]['flag'], ...$rules[$rule]['fields']] : $rules[$rule]['fields'],
+                    'keys' => $keys,
+                    'records' => $broken,
+                    'sample' => $sample,
+                ];
+            }
+        }
+
+        return ['violations' => $violations, 'rows' => $rows];
+    }
+
+    /** Whether the keys' table is installed (a host that has not run the platform migration yet has none). */
+    private static function keysTable(ConnectionInterface $database): bool
+    {
+        return $database instanceof Connection && $database->getSchemaBuilder()->hasTable(self::KEYS);
+    }
+
+    private function assertKeysInstalled(ConnectionInterface $database): void
+    {
+        $this->keysInstalled ??= self::keysTable($database);
+        if (!$this->keysInstalled) {
+            throw new StorageRejected(self::KEYS_UNAVAILABLE);
+        }
+    }
+
+    private static function isUniqueViolation(QueryException $exception): bool
+    {
+        $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+        $driver = (int) ($exception->errorInfo[1] ?? 0);
+
+        return $state === '23000' || $state === '23505' || $driver === 1062 || $driver === 19
+            || str_contains(strtolower($exception->getMessage()), 'unique');
     }
 }
