@@ -499,6 +499,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(DatabaseManager::class)->connection(),
             // The list of a schema's records reads the search the admin's lists of a package schema read.
             static fn (): StorageRecordSearchContract => $app->make(StorageRecordSearchContract::class),
+            $app->make(ShortTokenSchemas::class),
         ));
 
         // Storage serves its own handler references when an operation runs

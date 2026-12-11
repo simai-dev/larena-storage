@@ -41,9 +41,12 @@ interface AdminRecordTreeLevels
      * The ids of the records above a record, top first, from its active tree edge's path: no values and no rights asked,
      * what a setting inherited along the tree needs. Empty for a record at the top or with no active edge.
      *
+     * A schema closed to another server's short token is refused (T-039, ShortTokenSchemas): for the person named
+     * ($actor), or, with none named, while any such token's mark is in force in the request or the job.
+     *
      * @return list<string>
      */
-    public function ancestorIds(string $schemaId, string $relationKey, string $recordId): array;
+    public function ancestorIds(string $schemaId, string $relationKey, string $recordId, ?string $actor = null): array;
 
     /**
      * How many live records stand under a record, at any depth, by one query over its active tree edge's path: those
