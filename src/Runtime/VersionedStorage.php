@@ -145,6 +145,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $actor,
                 $correlationId,
                 $reasonRequired,
+                $normalized,
             ): StorageSchemaVersion {
                 $now = $this->timestamp();
                 if ($this->database->table('larena_storage_schemas')->where('schema_id', $schemaId)->exists()) {
@@ -179,6 +180,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $correlationId,
                     $now,
                     $reasonRequired,
+                    StorageSchemaVersion::rulesOf($normalized),
                 );
                 $this->emit('storage.schema.created', $actor, 'storage-schema:' . $schema->ref->key(), $correlationId, [
                     'schema_id' => $schemaId,
@@ -335,6 +337,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 // The id comes first: an encrypted value is bound to its record.
                 $recordId = 'record-' . bin2hex(random_bytes(16));
                 $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, []);
+                // The schema's rules over the values: its references, its keys (RecordWriteRules).
+                if (RecordWriteRules::governs($schemaVersion)) {
+                    $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
+                    $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
+                }
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
                 $now = $this->timestamp();
@@ -481,6 +488,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->where('record_id', $recordId)
                     ->where('schema_id', $schema->schemaId)
                     ->update(['current_hash' => $contentHash]);
+                // The keys of what the record is now; its references are the importer's to map (RecordWriteRules).
+                $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, $operation === RecordWriteRules::ARCHIVING_OPERATION));
                 // The record is in its schema's lists at once, as a written one is (a SitePack import still rebuilds).
                 $this->views?->recordWritten($schemaVersion, $recordId, $last, $this->viewValues($schemaVersion, $normalizedValues), $contentHash, $now, $now);
 
@@ -845,6 +854,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     }
                     // The records leave every slot of the storage's site витрина, whatever wrote it.
                     (new PublishedSiteViewRegistry($this->database, 0.0))->deleteRecords((string) $schemaId, $chunk);
+                    // And give up their keys (RecordWriteRules).
+                    RecordWriteRules::forgetKeys($this->database, (string) $schemaId, $chunk);
                     $versions += $this->database->table('larena_storage_record_versions')
                         ->where('schema_id', $schemaId)
                         ->whereIn('record_id', $chunk)
@@ -1286,6 +1297,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     throw new StorageRejected('storage_record_schema_not_current');
                 }
                 $encrypted = StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields);
+                // A schema with rules over the values reads the current ones: what a change keeps, what it may change.
+                $governed = RecordWriteRules::governs($schemaVersion);
                 $head = $this->database->table('larena_storage_records')
                     ->where('record_id', $expected->recordId)
                     ->where('schema_id', $expected->schemaId)
@@ -1310,7 +1323,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->where('record_id', $expected->recordId)
                     ->where('revision', $expected->revision)
                     ->sharedLock()
-                    ->first($encrypted === [] ? ['owner_ref', 'schema_version', 'content_hash', 'operation'] : ['owner_ref', 'schema_version', 'content_hash', 'operation', 'values_json']);
+                    ->first($encrypted === [] && !$governed ? ['owner_ref', 'schema_version', 'content_hash', 'operation'] : ['owner_ref', 'schema_version', 'content_hash', 'operation', 'values_json']);
                 if (!$expectedVersion instanceof stdClass) {
                     throw new StorageRejected('storage_record_version_unknown');
                 }
@@ -1326,8 +1339,22 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     throw new StorageRejected('storage_record_head_corrupt');
                 }
                 // The previous version's envelopes: an unchanged encrypted value keeps its ciphertext.
-                $previous = $encrypted === [] ? [] : $this->normalizer->decodeValues((string) $expectedVersion->values_json);
+                $previous = $encrypted === [] && !$governed ? [] : $this->normalizer->decodeValues((string) $expectedVersion->values_json);
+                if ($governed) {
+                    $values = RecordWriteRules::keptValues($schemaVersion, $previous, $values);
+                }
                 $normalizedValues = $this->storedValues($schemaVersion, $expected->recordId, $values, $previous);
+                if ($governed) {
+                    RecordWriteRules::assertCreateOnly($schemaVersion, $previous, $normalizedValues);
+                    $this->rules->assertReferences($this->database, $schemaVersion, $previous, $normalizedValues, $operation);
+                    $this->rules->writeKeys(
+                        $this->database,
+                        $schemaVersion,
+                        $expected->recordId,
+                        RecordWriteRules::keysOf($schemaVersion, $previous, (string) $expectedVersion->operation === RecordWriteRules::ARCHIVING_OPERATION),
+                        RecordWriteRules::keysOf($schemaVersion, $normalizedValues, $operation === RecordWriteRules::ARCHIVING_OPERATION),
+                    );
+                }
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
                 $nextRevision = $expected->revision + 1;
@@ -1423,6 +1450,15 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $fields[(string) $field['key']] = $field;
                 }
                 $encrypted = StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields);
+                // A schema that declares its main record names the group: the caller's is the declared one or none.
+                $declared = $schemaVersion->rules['primary'] ?? null;
+                if ($declared !== null && $declared['field'] === $flagField) {
+                    $declaredGroup = $declared['group'][0] ?? null;
+                    if ($groupField !== null && $groupField !== $declaredGroup) {
+                        throw new StorageRejected('storage_record_primary_invalid');
+                    }
+                    $groupField = $declaredGroup;
+                }
                 if (($fields[$flagField]['type'] ?? null) !== 'boolean' || in_array($flagField, $encrypted, true)
                     || ($groupField !== null && (!isset($fields[$groupField]) || in_array($groupField, $encrypted, true)))) {
                     throw new StorageRejected('storage_record_primary_invalid');
@@ -1626,6 +1662,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             $row->correlation_id === null ? null : (string) $row->correlation_id,
             (string) $row->created_at,
             ($definition['reason_required'] ?? false) === true,
+            StorageSchemaVersion::rulesOf($definition),
         );
     }
 

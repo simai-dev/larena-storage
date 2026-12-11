@@ -26,6 +26,8 @@ use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageRuleViolations;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\View\StorageViewSync;
@@ -124,6 +126,10 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             return $this->database->transaction(function () use ($source, $candidateDefinition, $actor, $correlationId, $declaredTransform): StorageSchemaMigrationPlan {
                 $snapshot = $this->snapshot($source, $candidateDefinition, true, $declaredTransform);
                 $report = $snapshot['report'];
+                if ($report->violations !== []) {
+                    // A write rule the records break: refused with where it is broken (owner decision В-5).
+                    throw new StorageRuleViolations($report->violations);
+                }
                 if (!$report->compatible) {
                     throw new StorageRejected($report->reasonCodes[0] ?? 'storage_schema_migration_plan_incompatible');
                 }
@@ -307,6 +313,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     $actor,
                     $correlationId,
                     $this->timestamp(),
+                    ($targetDefinition['reason_required'] ?? false) === true,
+                    StorageSchemaVersion::rulesOf($targetDefinition),
                 );
                 $versionRows = [];
                 foreach ($plan->records as $expected) {
@@ -349,6 +357,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     $valuesJson = $this->normalizer->canonicalJson($normalized);
                     $versionRows[$expected->before->recordId] = [
                         'head' => $head,
+                        'archived' => (string) $version->operation === RecordWriteRules::ARCHIVING_OPERATION,
                         'values' => $normalized,
                         'values_json' => $valuesJson,
                         'content_hash' => hash('sha256', $valuesJson),
@@ -374,11 +383,24 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     'correlation_id' => $correlationId,
                     'created_at' => $now,
                 ]);
-                $view = $this->views?->beginApply($targetSchema);
+                // A write rule switched on, off or changed rewrites no record: the keys are built over the records as
+                // they are, and a record that breaks the rule refuses the apply (owner decision В-5). Any other
+                // migration of a schema with keys rebuilds them over the migrated values.
+                $rulesOnly = $plan->compatibilityClass === OptionalFieldCompatibilityAnalyzer::WRITE_RULES;
+                $sourceSchema = new StorageSchemaVersion($plan->source, $sourceDefinition['owner_package'], $sourceDefinition['fields'], $plan->sourceHash,
+                    $actor, $correlationId, $now, false, StorageSchemaVersion::rulesOf($sourceDefinition));
+                if (RecordWriteRules::keyRules($targetSchema) !== [] || RecordWriteRules::keyRules($sourceSchema) !== []) {
+                    (new RecordWriteRules())->rebuildKeys($this->database, $targetSchema, array_map(
+                        static fn (string $recordId, array $row): array => ['record_id' => $recordId, 'values' => $row['values'], 'archived' => $row['archived']],
+                        array_keys($versionRows),
+                        array_values($versionRows),
+                    ));
+                }
+                $view = $rulesOnly ? null : $this->views?->beginApply($targetSchema);
 
                 $resultRecords = [];
                 $resultMaterial = [];
-                foreach ($plan->records as $expected) {
+                foreach ($rulesOnly ? [] : $plan->records as $expected) {
                     $stored = $versionRows[$expected->before->recordId];
                     $nextRevision = $expected->before->revision + 1;
                     $updatedRecord = $this->database->table('larena_storage_records')
@@ -541,6 +563,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             $recordsQuery->lockForUpdate();
         }
         $records = [];
+        // What the target's keys are built over: each record's values under the target and whether it is archived.
+        $keyed = [];
         foreach ($recordsQuery->get() as $headRow) {
             $versionQuery = $this->database->table('larena_storage_record_versions')
                 ->where('schema_id', $source->schemaId)
@@ -550,9 +574,12 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                 $versionQuery->lockForUpdate();
             }
             $version = $versionQuery->first();
+            // A record may be at an earlier version than the head when the versions since changed write rules only
+            // (OptionalFieldCompatibilityAnalyzer::WRITE_RULES rewrites no record): its values are checked under the
+            // target below like any other's.
             if (!$version instanceof stdClass
-                || (int) $headRow->current_schema_version !== $source->version
-                || (int) $version->schema_version !== $source->version
+                || (int) $headRow->current_schema_version > $source->version
+                || (int) $version->schema_version !== (int) $headRow->current_schema_version
                 || (string) $version->owner_ref !== (string) $headRow->owner_ref
                 || !hash_equals((string) $headRow->current_hash, (string) $version->content_hash)) {
                 throw new StorageRejected('storage_schema_migration_record_incompatible');
@@ -570,6 +597,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     'system:analysis',
                     null,
                     $this->timestamp(),
+                    ($targetDefinition['reason_required'] ?? false) === true,
+                    StorageSchemaVersion::rulesOf($targetDefinition),
                 );
                 try {
                     $normalized = $this->normalizer->normalizeValues(
@@ -593,6 +622,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     $compatibility['compatibility_class'] = 'incompatible';
                     $compatibility['reason_codes'][] = 'storage_schema_migration_record_incompatible';
                 }
+                $keyed[] = ['record_id' => (string) $headRow->record_id, 'values' => $normalized,
+                    'archived' => (string) $version->operation === RecordWriteRules::ARCHIVING_OPERATION];
             }
             $records[] = [
                 'record_id' => (string) $headRow->record_id,
@@ -603,6 +634,25 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             ];
         }
         $recordHeadsHash = hash('sha256', $this->normalizer->canonicalJson($records));
+        $violations = [];
+        if ($compatibility['compatible']) {
+            $violations = RecordWriteRules::violations(new StorageSchemaVersion(
+                new StorageSchemaVersionRef($source->schemaId, $source->version + 1),
+                $targetDefinition['owner_package'],
+                $targetDefinition['fields'],
+                $targetHash,
+                'system:analysis',
+                null,
+                $this->timestamp(),
+                false,
+                StorageSchemaVersion::rulesOf($targetDefinition),
+            ), $keyed);
+            if ($violations !== []) {
+                $compatibility['compatible'] = false;
+                $compatibility['compatibility_class'] = 'incompatible';
+                $compatibility['reason_codes'][] = StorageRuleViolations::REASON;
+            }
+        }
         $reasonCodes = array_values(array_unique($compatibility['reason_codes']));
         $report = new StorageSchemaCompatibilityReport(
             $source,
@@ -615,6 +665,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             count($records),
             $recordHeadsHash,
             $reasonCodes,
+            $violations,
         );
 
         return ['report' => $report, 'target_definition' => $targetDefinition, 'records' => $records];

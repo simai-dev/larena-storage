@@ -916,6 +916,13 @@ return [
         'language_folder_note' => 'The main language\'s folder changed.',
         'redirect_note' => 'The page\'s address changed.',
         'refusals' => [
+            'storage_record_create_only' => 'This field is set when the record is created and cannot be changed or cleared later.',
+            'storage_record_unique_taken' => 'Another record of this storage already has this value.',
+            'storage_record_primary_taken' => 'This group already has a main record. Clear its mark first, or make this record the main one with «Make main».',
+            'storage_record_reference_target_unavailable' => 'The chosen record does not exist, is archived or belongs to another storage.',
+            'storage_record_reference_target_foreign' => 'The chosen record belongs to another owner — choose one of the same owner.',
+            'storage_record_owner_archived' => 'The owner record is archived — no changes until it is restored. This record can still be archived.',
+            'storage_schema_rule_violated' => 'The rule cannot be switched on: records of this storage break it already. Fix them and try again.',
             'storage_record_archived' => 'The record is in the archive, so it cannot be changed. Restore it from the archive first to change it.',
             'storage_record_space_archived' => 'The space is archived, so nothing in it can be changed: its pages, records and files stay as they are until the space is restored. The site administrator restores it: «Spaces» → «Restore».',
             'site_record_address_taken' => 'This address is already taken by another record of this storage or a page of its section.',

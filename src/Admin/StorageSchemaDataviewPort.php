@@ -184,7 +184,7 @@ final readonly class StorageSchemaDataviewPort
             return ['answer' => 'refused', 'reason' => 'access_denied'] + $echoSequence;
         }
         $mayUpdate = $this->records->may($actor, 'storage.record.update');
-        $primary = $this->records->screen($schemaId)['primary'];
+        $primary = $this->records->primary($schemaId);
         $locale = $this->translator->getLocale();
         $context = PropertyRenderContext::admin($locale !== '' ? $locale : 'en', false, $actor, $scope);
         $rows = [];

@@ -207,6 +207,8 @@ final readonly class StorageFieldChangeRunner
             $change->createdBy,
             $change->correlationId,
             $change->startedAt,
+            false,
+            StorageSchemaVersion::rulesOf($target),
         );
 
         return [
@@ -441,6 +443,8 @@ final readonly class StorageFieldChangeRunner
             'storage-field-change-check',
             null,
             self::now(),
+            false,
+            StorageSchemaVersion::rulesOf($target),
         );
         $limit = max(1, $limit);
         $checked = 0;

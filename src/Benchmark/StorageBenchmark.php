@@ -68,6 +68,8 @@ final class StorageBenchmark
     private const SCOPE_FIELD = 'larena_scope_ref';
     private const STATE_FIELD = 'larena_record_state';
     private const SEED_CHUNK = 500;
+    /** The records each schema of the write rules' price holds (filled through the engine, so its keys are real). */
+    private const RULES_SEED = 2000;
     private const SECTION_COUNT = 20;
     private const SEARCH_TOKEN = 'quartzite';
     private const STATUS = ['draft', 'review', 'approved', 'published', 'retired'];
@@ -164,6 +166,90 @@ final class StorageBenchmark
             'seeding' => 'direct rows identical to the engine create (normalized values, canonical JSON, sha256 head and version hash)',
             'runs' => $runs,
         ];
+    }
+
+    /**
+     * The price of a schema's write rules (RecordWriteRules: larena-specs storage write rules «Состав 1», owner decision
+     * В-10 «at most +10% a write and an import»): the same writes on two package schemas of the same fields, one
+     * plain, one with a create_only unique email, a unique client and phone (a composite key), a main contact per
+     * client, each filled through the engine with the same records. Create, update (the phone changes: a key is
+     * rewritten) and import (three versions) are measured on each. An engine that refuses the rules (before them)
+     * measures the plain schema only.
+     *
+     * @param Closure(string): void $progress
+     * @return array<string, array<string, mixed>>
+     */
+    private function runRules(string $suffix, int $size, int $repeat, Closure $progress): array
+    {
+        $field = static fn (string $key, string $type, array $rules = []): array => ['key' => $key, 'type' => $type, 'type_version' => 1,
+            'required' => false, 'visibility' => 'admin', 'constraints' => []] + $rules;
+        $schemas = [];
+        foreach (['plain' => false, 'ruled' => true] as $kind => $ruled) {
+            $definition = ['schema_id' => 'bench.rules_' . $kind . '_' . $suffix, 'owner_package' => 'larena/storage', 'fields' => [
+                $field('name', 'string'),
+                $field('email', 'email', $ruled ? ['create_only' => true, 'unique' => true] : []),
+                $field('client', 'string'),
+                $field('phone', 'string'),
+                $field('main', 'boolean'),
+            ]] + ($ruled ? ['uniques' => [['key' => 'client_phone', 'fields' => ['client', 'phone']]], 'primary' => ['field' => 'main', 'group' => ['client']]] : []);
+            try {
+                $schemas[$kind] = $this->storage->registerSchemaVersion($definition, null, self::ACTOR)->ref;
+            } catch (StorageRejected $refused) {
+                $progress(sprintf('  rules: the %s schema is refused (%s); measured without it', $kind, $refused->reasonCode));
+            }
+        }
+        $values = static fn (int $index): array => ['name' => 'Contact ' . $index, 'email' => sprintf('c%07d@bench.test', $index),
+            'client' => 'client-' . intdiv($index, 5), 'phone' => sprintf('+7%010d', $index), 'main' => $index % 5 === 0];
+        $results = [];
+        foreach ($schemas as $kind => $schema) {
+            $started = hrtime(true);
+            /** @var list<\Larena\Storage\Contracts\StorageRecordVersionRef> $refs */
+            $refs = [];
+            for ($index = 0; $index < $size; $index++) {
+                $refs[] = $this->storage->create('bench:' . $index, $schema, $values($index), self::ACTOR)->ref();
+            }
+            $progress(sprintf('  rules: %s schema filled with %d records in %.1f s', $kind, $size, (hrtime(true) - $started) / 1e9));
+            $next = $size;
+            $operations = [
+                'create_record_' . $kind => function () use ($schema, $values, &$next): Closure {
+                    $index = $next++;
+
+                    return fn (): int => $this->storage->create('bench:' . $index, $schema, $values($index), self::ACTOR)->ref()->revision;
+                },
+                'update_record_' . $kind => function (int $iteration) use ($schema, &$refs, $values): Closure {
+                    $at = ($iteration * 7919) % count($refs);
+                    $ref = $refs[$at];
+                    $changed = ['phone' => sprintf('+8%010d', $iteration)] + $values($at);
+
+                    return function () use ($schema, $ref, $changed, &$refs, $at): int {
+                        $written = $this->storage->compareAndSwap('bench:' . $at, $ref, $schema, $changed, self::ACTOR)->ref();
+                        $refs[$at] = $written;
+
+                        return $written->revision;
+                    };
+                },
+                'import_record_' . $kind => function () use ($schema, $values, &$next): Closure {
+                    $index = $next++;
+                    $history = [['phone' => '+70000000000'] + $values($index), ['phone' => '+70000000001'] + $values($index), $values($index)];
+
+                    return fn (): int => $this->storage->importRecord('bench:' . $index, $schema, null, $history, false, self::ACTOR)->ref()->revision;
+                },
+            ];
+            foreach ($operations as $name => $operation) {
+                $results[$name] = $this->sample($name, $operation, $repeat);
+                $progress(sprintf('  %-20s %s', $name, self::summary($results[$name])));
+            }
+            // Cleared through the engine: the purge takes the keys too.
+            $all = [];
+            foreach ($this->connection->table('larena_storage_records')->where('schema_id', $schema->schemaId)->get(['record_id', 'current_revision']) as $row) {
+                $all[] = new \Larena\Storage\Contracts\StorageRecordVersionRef($schema->schemaId, (string) $row->record_id, (int) $row->current_revision);
+            }
+            foreach (array_chunk($all, 5000) as $chunk) {
+                $this->storage->purge($chunk, self::ACTOR);
+            }
+        }
+
+        return $results;
     }
 
     /**
@@ -314,6 +400,10 @@ final class StorageBenchmark
         foreach ($operations as $name => $operation) {
             $results[$name] = $this->sample($name, $operation, $repeat);
             $progress(sprintf('  %-20s %s', $name, self::summary($results[$name])));
+        }
+
+        if (!$viewsOnly) {
+            $results += $this->runRules($suffix, min($size, self::RULES_SEED), $repeat, $progress);
         }
 
         $fieldCount = count($structure->fields);

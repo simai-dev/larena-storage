@@ -7,6 +7,7 @@ namespace Larena\Storage\SchemaEvolution;
 use Larena\Property\Contracts\PropertyConstraintValidator;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Property\Enums\PropertySettingKind;
+use Larena\Property\Enums\PropertyValueKind;
 use Larena\Property\Runtime\PropertyTypeSettingsCatalog;
 use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
@@ -17,13 +18,22 @@ use Throwable;
 
 final readonly class SchemaDefinitionNormalizer
 {
+    /** A write rule the definition cannot hold (normalizeWriteRules()). */
+    public const RULE_INVALID = 'storage_schema_rule_invalid';
+
+    /** The kinds of value a unique key, a main record's group or `target_same` may be made of: one value each. */
+    private const KEYABLE_KINDS = [
+        PropertyValueKind::String, PropertyValueKind::Integer, PropertyValueKind::Boolean, PropertyValueKind::Decimal,
+        PropertyValueKind::Date, PropertyValueKind::Float, PropertyValueKind::ContentReference, PropertyValueKind::RecordReference,
+    ];
+
     public function __construct(private PropertyTypeRegistry $propertyTypes)
     {
     }
 
     /**
      * @param array<string, mixed> $definition
-     * @return array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>, partial_locales?: true, reason_required?: true, relations?: list<array<string, string>>}
+     * @return array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>, partial_locales?: true, reason_required?: true, relations?: list<array<string, string>>, uniques?: list<array{key: string, fields: list<string>, archived?: string}>, primary?: array{field: string, group?: list<string>}}
      */
     public function normalize(array $definition, bool $validateConstraints = true): array
     {
@@ -32,7 +42,9 @@ final readonly class SchemaDefinitionNormalizer
         // `partial_locales` is optional and kept only when true, so every definition
         // stored before it existed normalizes, and hashes, exactly as before.
         // `reason_required` (every change of a record needs a reason, VersionedStorage::compareAndSwap()) likewise.
-        if (array_values(array_diff($definitionKeys, ['partial_locales', 'reason_required', 'relations'])) !== ['fields', 'owner_package', 'schema_id']
+        // The write rules (`uniques`, `primary`, and the fields' `create_only`, `unique`, `target_same`) are kept the
+        // same way: only when declared (RecordWriteRules).
+        if (array_values(array_diff($definitionKeys, ['partial_locales', 'reason_required', 'relations', 'uniques', 'primary'])) !== ['fields', 'owner_package', 'schema_id']
             || (array_key_exists('partial_locales', $definition) && !is_bool($definition['partial_locales']))
             || (array_key_exists('reason_required', $definition) && !is_bool($definition['reason_required']))) {
             throw new StorageRejected('storage_schema_definition_unknown_key');
@@ -61,7 +73,7 @@ final readonly class SchemaDefinitionNormalizer
                 throw new StorageRejected('storage_schema_field_invalid');
             }
             $fieldKeys = array_keys($field);
-            $unknownFieldKeys = array_diff($fieldKeys, ['key', 'type', 'type_version', 'required', 'visibility', 'constraints', 'localized', 'encrypted']);
+            $unknownFieldKeys = array_diff($fieldKeys, ['key', 'type', 'type_version', 'required', 'visibility', 'constraints', 'localized', 'encrypted', 'create_only', 'unique', 'target_same']);
             if ($unknownFieldKeys !== []
                 || !array_key_exists('key', $field)
                 || !array_key_exists('type', $field)
@@ -85,6 +97,8 @@ final readonly class SchemaDefinitionNormalizer
                 || ($constraints !== [] && array_is_list($constraints))
                 || (array_key_exists('localized', $field) && !is_bool($field['localized']))
                 || (array_key_exists('encrypted', $field) && !is_bool($field['encrypted']))
+                || (array_key_exists('create_only', $field) && !is_bool($field['create_only']))
+                || (array_key_exists('unique', $field) && !is_bool($field['unique']))
                 || $this->propertyTypes->resolve($type, $typeVersion) === null) {
                 throw new StorageRejected('storage_schema_field_invalid');
             }
@@ -135,13 +149,138 @@ final readonly class SchemaDefinitionNormalizer
             // true, so a field that says nothing hashes as it always did.
             ] + (($field['localized'] ?? false) === true ? ['localized' => true] : [])
                 // Encrypted («Шифровать»): kept only when true, like localized.
-                + ($encrypted ? ['encrypted' => true] : []);
+                + ($encrypted ? ['encrypted' => true] : [])
+                // The field's write rules, each kept only when declared (RecordWriteRules).
+                + (($field['create_only'] ?? false) === true ? ['create_only' => true] : [])
+                + (($field['unique'] ?? false) === true ? ['unique' => true] : [])
+                + (array_key_exists('target_same', $field) ? self::targetSame($field['target_same'], $type) : []);
         }
+        [$uniques, $primary] = $this->normalizeWriteRules($normalizedFields, $definition['uniques'] ?? null, $definition['primary'] ?? null);
 
         return ['schema_id' => $schemaId, 'owner_package' => $ownerPackage, 'fields' => $normalizedFields]
             + ($partialLocales ? ['partial_locales' => true] : [])
             + ($reasonRequired ? ['reason_required' => true] : [])
-            + ($relations !== [] ? ['relations' => $relations] : []);
+            + ($relations !== [] ? ['relations' => $relations] : [])
+            + ($uniques !== [] ? ['uniques' => $uniques] : [])
+            + ($primary !== null ? ['primary' => $primary] : []);
+    }
+
+    /** @return array{target_same?: list<string>} */
+    private static function targetSame(mixed $keys, string $type): array
+    {
+        if ($type !== 'record' || !self::isFieldKeyList($keys, 1)) {
+            throw new StorageRejected(self::RULE_INVALID);
+        }
+        sort($keys, SORT_STRING);
+
+        return ['target_same' => $keys];
+    }
+
+    /** A list of 1 (or $min) to 4 distinct field keys. */
+    private static function isFieldKeyList(mixed $keys, int $min): bool
+    {
+        if (!is_array($keys) || !array_is_list($keys) || count($keys) < $min || count($keys) > 4
+            || count(array_unique(array_map(static fn (mixed $key): string => is_string($key) ? $key : '', $keys))) !== count($keys)) {
+            return false;
+        }
+        foreach ($keys as $key) {
+            if (!is_string($key) || preg_match('/^[a-z][a-z0-9_]{0,63}$/', $key) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The write rules of a definition, checked against its fields (larena-specs
+     * docs/architecture/storage-write-rules-in-schema-design-2026-12-08.md §2): a rule's field exists, is neither encrypted
+     * nor localized and holds one value (a string, number, date, flag, choice or reference: not a list, rows or a
+     * file); `primary.field` is a flag that is not `create_only`, its group one field or none; a field's `unique` and a `uniques` rule do not share a
+     * name; `target_same` names other fields of the schema. Each refusal is storage_schema_rule_invalid.
+     *
+     * @param list<array<string, mixed>> $fields
+     * @return array{0: list<array{key: string, fields: list<string>, archived?: string}>, 1: array{field: string, group?: list<string>}|null}
+     */
+    private function normalizeWriteRules(array $fields, mixed $uniques, mixed $primary): array
+    {
+        $byKey = [];
+        foreach ($fields as $field) {
+            $byKey[(string) $field['key']] = $field;
+        }
+        $keyable = function (string $key) use ($byKey): bool {
+            $field = $byKey[$key] ?? null;
+            if ($field === null || ($field['encrypted'] ?? false) === true || ($field['localized'] ?? false) === true) {
+                return false;
+            }
+            $kind = $this->propertyTypes->resolve((string) $field['type'], (int) $field['type_version'])?->valueKind;
+
+            return in_array($kind, self::KEYABLE_KINDS, true);
+        };
+        $names = [];
+        foreach ($fields as $field) {
+            $key = (string) $field['key'];
+            if (($field['unique'] ?? false) === true) {
+                if (!$keyable($key)) {
+                    throw new StorageRejected(self::RULE_INVALID);
+                }
+                $names[$key] = true;
+            }
+            if (($field['create_only'] ?? false) === true && ($field['encrypted'] ?? false) === true) {
+                throw new StorageRejected(self::RULE_INVALID);
+            }
+            foreach ($field['target_same'] ?? [] as $same) {
+                if ($same === $key || !$keyable((string) $same)) {
+                    throw new StorageRejected(self::RULE_INVALID);
+                }
+            }
+        }
+        $normalizedUniques = [];
+        if ($uniques !== null) {
+            if (!is_array($uniques) || !array_is_list($uniques) || $uniques === []) {
+                throw new StorageRejected(self::RULE_INVALID);
+            }
+            foreach ($uniques as $rule) {
+                if (!is_array($rule) || array_diff(array_keys($rule), ['key', 'fields', 'archived']) !== []
+                    || !is_string($rule['key'] ?? null) || preg_match('/^[a-z][a-z0-9_]{0,63}$/', $rule['key']) !== 1
+                    || isset($names[$rule['key']])
+                    || !self::isFieldKeyList($rule['fields'] ?? null, 1)
+                    || !in_array($rule['archived'] ?? 'holds', ['holds', 'frees'], true)) {
+                    throw new StorageRejected(self::RULE_INVALID);
+                }
+                foreach ($rule['fields'] as $key) {
+                    if (!$keyable($key)) {
+                        throw new StorageRejected(self::RULE_INVALID);
+                    }
+                }
+                $names[$rule['key']] = true;
+                // The fields in the order declared: the key is over them in this order.
+                $normalizedUniques[] = ['key' => $rule['key'], 'fields' => $rule['fields']]
+                    + (($rule['archived'] ?? 'holds') === 'frees' ? ['archived' => 'frees'] : []);
+            }
+            usort($normalizedUniques, static fn (array $left, array $right): int => $left['key'] <=> $right['key']);
+        }
+        $normalizedPrimary = null;
+        if ($primary !== null) {
+            $group = is_array($primary) ? ($primary['group'] ?? []) : null;
+            $flag = is_array($primary) && is_string($primary['field'] ?? null) ? $primary['field'] : '';
+            if (!is_array($primary) || array_diff(array_keys($primary), ['field', 'group']) !== []
+                || !isset($byKey[$flag]) || ($byKey[$flag]['type'] ?? null) !== 'boolean'
+                || ($byKey[$flag]['create_only'] ?? false) === true || ($byKey[$flag]['encrypted'] ?? false) === true
+                || ($byKey[$flag]['localized'] ?? false) === true
+                // One group field today: «Сделать основным» (VersionedStorage::switchPrimary()) groups by one.
+                || ($group !== [] && (!self::isFieldKeyList($group, 1) || count($group) > 1)) || in_array($flag, (array) $group, true)) {
+                throw new StorageRejected(self::RULE_INVALID);
+            }
+            foreach ((array) $group as $key) {
+                if (!$keyable((string) $key)) {
+                    throw new StorageRejected(self::RULE_INVALID);
+                }
+            }
+            $normalizedPrimary = ['field' => $flag] + ($group !== [] ? ['group' => array_values((array) $group)] : []);
+        }
+
+        return [$normalizedUniques, $normalizedPrimary];
     }
 
     /**

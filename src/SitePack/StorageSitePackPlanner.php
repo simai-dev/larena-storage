@@ -25,6 +25,7 @@ use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
+use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use stdClass;
 use Throwable;
@@ -128,6 +129,27 @@ final class StorageSitePackPlanner
     }
 
     /**
+     * The write rules the pack's schema line carries (its fields' create_only, unique, target_same; its uniques and
+     * primary), as a structure descriptor's `rules` names them; null when it carries none. The structure the import
+     * makes takes them before its first record (RecordWriteRules).
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function packRules(mixed $schema): ?array
+    {
+        if (!is_array($schema)) {
+            return null;
+        }
+        $rules = OptionalFieldCompatibilityAnalyzer::rulesOf(['fields' => array_values(array_filter(is_array($schema['fields'] ?? null) ? $schema['fields'] : [], 'is_array'))]
+            + array_intersect_key($schema, ['uniques' => true, 'primary' => true]));
+        if ($rules['fields'] === []) {
+            unset($rules['fields']);
+        }
+
+        return $rules === [] ? null : $rules;
+    }
+
+    /**
      * @return array{plan: StorageSitePackPlan, import: array<string, mixed>}
      */
     public function plan(StorageSitePackSource $source, StorageSitePackImportOptions $options): array
@@ -182,6 +204,8 @@ final class StorageSitePackPlanner
                 $this->actor,
                 null,
                 gmdate('Y-m-d H:i:s'),
+                false,
+                StorageSchemaVersion::rulesOf($definition['definition']),
             );
         }
 
@@ -271,7 +295,8 @@ final class StorageSitePackPlanner
                 'descriptor' => $descriptor,
                 'history_keep' => $plan->structure['history_keep'],
                 'package_id' => $source->packageId(),
-            ] + ($domainEntries !== [] ? ['site_bindings' => $domainEntries] : []) + ($merge && $target !== null ? [
+            ] + (!$merge && ($rules = self::packRules($structure['schema'] ?? null)) !== null ? ['rules' => $rules] : [])
+                + ($domainEntries !== [] ? ['site_bindings' => $domainEntries] : []) + ($merge && $target !== null ? [
                 'merge' => true,
                 'schema_version' => $target['schema']->ref->version,
                 'owner_prefix' => $target['structure']->recordOwnerPrefix ?? $adoption['owner_prefix'],

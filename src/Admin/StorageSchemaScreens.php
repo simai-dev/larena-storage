@@ -22,7 +22,8 @@ use InvalidArgumentException;
  *         'sort' => ['name', '_created_at'],             // a person sorts by these
  *         'owner_prefix' => 'client:',                   // the card creates records under this owner ref prefix
  *         'related' => [['schema_id' => 'registration.legal_entity', 'field' => 'client']], // lists in the card
- *         'primary' => ['field' => 'main', 'group' => 'client'], // «Сделать основным» (VersionedStorage::switchPrimary)
+ *         'primary' => ['field' => 'main', 'group' => 'client'], // «Сделать основным»: a temporary alias of the schema's
+ *                                                        // own `primary`, which wins (StorageSchemaRecords::primary())
  *         'page' => 'admin/registration/clients',        // where a record of the schema opens
  *     ]);
  *

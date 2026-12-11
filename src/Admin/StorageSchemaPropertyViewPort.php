@@ -284,7 +284,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         $key = match ($reason) {
             'storage_record_required_field_missing' => 'larena-storage::admin.schema_screens.required_missing',
             \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD => 'larena-storage::admin.site_pages.refusals.'.$reason,
-            default => null,
+            default => in_array($reason, \Larena\Storage\Runtime\RecordWriteRules::REFUSALS, true) ? 'larena-storage::admin.site_pages.refusals.'.$reason : null,
         };
         if ($key === null) {
             return null;
