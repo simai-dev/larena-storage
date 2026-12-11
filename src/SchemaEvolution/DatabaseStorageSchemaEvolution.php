@@ -309,6 +309,10 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     $this->timestamp(),
                 );
                 $versionRows = [];
+                // The records whose current version archives them (RecordWriteRules::ARCHIVING_OPERATION): the
+                // archive is read from the operation of the current version, so a migrated archived record is written
+                // by that operation too and stays archived; the migration is told by its result and its schema version.
+                $archivedRecords = [];
                 foreach ($plan->records as $expected) {
                     $head = $actualById[$expected->before->recordId] ?? null;
                     if (!$head instanceof stdClass
@@ -333,6 +337,9 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     $values = $this->normalizer->decodeValues((string) $version->values_json);
                     if (!hash_equals(hash('sha256', $this->normalizer->canonicalJson($values)), $expected->contentHash)) {
                         throw new StorageRejected('storage_schema_migration_record_incompatible');
+                    }
+                    if ((string) $version->operation === \Larena\Storage\Runtime\RecordWriteRules::ARCHIVING_OPERATION) {
+                        $archivedRecords[$expected->before->recordId] = true;
                     }
                     if ($declared) {
                         $normalized = $this->normalizer->normalizeValues(
@@ -405,7 +412,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                         'schema_version' => $plan->target->version,
                         'values_json' => $stored['values_json'],
                         'content_hash' => $stored['content_hash'],
-                        'operation' => 'schema_migration',
+                        'operation' => isset($archivedRecords[$expected->before->recordId]) ? \Larena\Storage\Runtime\RecordWriteRules::ARCHIVING_OPERATION : 'schema_migration',
                         'created_by' => $actor,
                         'correlation_id' => $correlationId,
                         'created_at' => $now,
