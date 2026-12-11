@@ -46,6 +46,10 @@ $check = new class implements DocumentSaveCheck {
     public function refusals(DocumentPortBinding $binding, string $actor, string $language, array $document, array $current): array
     {
         $this->asked[] = [$binding->recordId, $actor, $language, array_keys($current)];
+        // What the draft (or, before a publication, the site) already holds is kept whoever put it there.
+        if (str_contains((string) json_encode($current), 'secret')) {
+            return [];
+        }
         $found = [];
         foreach ($document['root']['slots']['default'] ?? [] as $node) {
             if (($node['data']['content'][0]['value'] ?? null) === 'secret') {
@@ -75,7 +79,7 @@ $save = static function (array $values) use ($port, &$keys): array {
 // A document the check passes is saved, and the check was asked for this author with the draft's documents.
 $kept = $save(['ru' => $document('ru', [$paragraph('Вторая версия')])]);
 storageViewExpect($kept['answer'] === 'applied', 'a document the check passes is saved: ' . json_encode($kept));
-storageViewExpect($check->asked === [[$record->recordId, $author, 'ru', ['ru']]], 'the check is asked for the author, the language and the draft before: ' . json_encode($check->asked));
+storageViewExpect(json_encode($check->asked) === json_encode([[$record->recordId, $author, 'ru', ['ru']]]), 'the check is asked for the author, the language and the draft before: ' . json_encode($check->asked));
 $revision = $kept['data']['revision'];
 
 // A document the check refuses is not kept: invalid with the check's diagnostics, in the port's form.
@@ -94,5 +98,25 @@ $plain = new DatabaseDocumentPorts($connection, $workbench, $runtime['publicatio
 $loaded = $plain->open($binding, $author)->send('document.load');
 $open = $plain->open($binding, $author)->send('document.save', ['values' => ['ru' => $document('ru', [$paragraph('secret')])], 'expected_revision' => $loaded['data']['revision'], 'client_key' => 'plain-1']);
 storageViewExpect($open['answer'] === 'applied', 'with no check bound a save is not held back: ' . json_encode($open));
+
+
+// Before a publication the check is asked again, for the one who publishes, with what the site shows as kept: the
+// draft another writer saved past the check is not put out by a person who may not choose its source.
+$publish = static function ($port, string $key): array {
+    $loaded = $port->send('document.load')['data'];
+
+    return $port->send('document.publish', ['client_key' => $key, 'revision' => $loaded['revision'], 'expected_published' => $loaded['published']['id'] ?? null]);
+};
+$check->asked = [];
+$held = $publish($port(), 'publish-1');
+storageViewExpect($held['answer'] === 'refused' && $held['reason'] === 'invalid' && ($held['data']['diagnostics'][0]['code'] ?? null) === 'source-not-allowed',
+    'a publication of a source the publisher may not choose is refused: ' . json_encode($held));
+storageViewExpect(json_encode($check->asked) === json_encode([[$record->recordId, $author, 'ru', []]]), 'the publication asks with what the site shows (nothing yet): ' . json_encode($check->asked));
+storageViewExpect(($port()->send('document.load')['data']['published'] ?? null) === null, 'nothing was published');
+// Once the site shows it (published by someone the host lets), a later publication keeps it.
+$out = $publish($plain->open($binding, $author), 'plain-publish-1');
+storageViewExpect($out['answer'] === 'applied', 'with no check bound the publication goes: ' . json_encode($out));
+$again = $publish($port(), 'publish-2');
+storageViewExpect($again['answer'] === 'applied', 'what the site already shows is published again: ' . json_encode($again));
 
 echo "DocumentPortSaveCheckTest OK\n";

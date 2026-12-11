@@ -18,6 +18,8 @@ final class StorageValuesRejected extends StorageRejected
     public const REQUIRED_FIELD_MISSING = 'required_field_missing';
 
     public const FIELD_INVALID = 'field_invalid';
+    /** A page document with a block bound to a data source its writer may not choose (CompositionWriteCheck). */
+    public const SOURCE_NOT_ALLOWED = 'source_not_allowed';
 
     /**
      * @param non-empty-list<array{field: string, rule: string, detail: ?string}> $violations in the order they were

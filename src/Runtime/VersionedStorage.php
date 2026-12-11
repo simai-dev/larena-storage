@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Runtime;
 
+use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
@@ -12,6 +13,7 @@ use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
+use Larena\Storage\Contracts\CompositionWriteCheck;
 use Larena\Storage\Contracts\StoragePublicProjection;
 use Larena\Storage\Contracts\StorageRecordHistoryPage;
 use Larena\Storage\Contracts\StorageRecordListItem;
@@ -30,6 +32,7 @@ use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
@@ -88,6 +91,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // The schemas a person reaches through another server's short token (T-039): only those their packages opened.
         // Without one given, none is open to such a token; anyone else is asked as before.
         private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
+        // The host's check of the page documents a write keeps (Closure(): ?CompositionWriteCheck: a block bound to a
+        // data source its writer may not choose is not kept), asked in the transaction of every version written,
+        // whoever writes. Without it every write goes as before.
+        private ?Closure $compositionWrites = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -409,6 +416,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
                     $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
                 }
+                $this->assertCompositions($schemaVersion, $actor, [], $normalizedValues);
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
                 $now = $this->timestamp();
@@ -1375,6 +1383,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $encrypted = StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields);
                 // A schema with rules over the values reads the current ones: what a change keeps, what it may change.
                 $governed = RecordWriteRules::governs($schemaVersion);
+                // So does a schema with page documents while their check is bound: a document kept as it was is not asked.
+                $composed = $this->compositionWrites !== null && self::compositionFields($schemaVersion) !== [];
                 $head = $this->database->table('larena_storage_records')
                     ->where('record_id', $expected->recordId)
                     ->where('schema_id', $expected->schemaId)
@@ -1399,7 +1409,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->where('record_id', $expected->recordId)
                     ->where('revision', $expected->revision)
                     ->sharedLock()
-                    ->first($encrypted === [] && !$governed ? ['owner_ref', 'schema_version', 'content_hash', 'operation'] : ['owner_ref', 'schema_version', 'content_hash', 'operation', 'values_json']);
+                    ->first($encrypted === [] && !$governed && !$composed ? ['owner_ref', 'schema_version', 'content_hash', 'operation'] : ['owner_ref', 'schema_version', 'content_hash', 'operation', 'values_json']);
                 if (!$expectedVersion instanceof stdClass) {
                     throw new StorageRejected('storage_record_version_unknown');
                 }
@@ -1415,7 +1425,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     throw new StorageRejected('storage_record_head_corrupt');
                 }
                 // The previous version's envelopes: an unchanged encrypted value keeps its ciphertext.
-                $previous = $encrypted === [] && !$governed ? [] : $this->normalizer->decodeValues((string) $expectedVersion->values_json);
+                $previous = $encrypted === [] && !$governed && !$composed ? [] : $this->normalizer->decodeValues((string) $expectedVersion->values_json);
                 if ($governed) {
                     $values = RecordWriteRules::keptValues($schemaVersion, $previous, $values);
                 }
@@ -1430,6 +1440,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
                         RecordWriteRules::keysOf($schemaVersion, $previous, (string) $expectedVersion->operation === RecordWriteRules::ARCHIVING_OPERATION),
                         RecordWriteRules::keysOf($schemaVersion, $normalizedValues, $operation === RecordWriteRules::ARCHIVING_OPERATION),
                     );
+                }
+                if ($composed) {
+                    $this->assertCompositions($schemaVersion, $actor, $previous, $normalizedValues);
                 }
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
@@ -2071,5 +2084,76 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private function tableExists(string $table): bool
     {
         return !$this->database instanceof Connection || $this->database->getSchemaBuilder()->hasTable($table);
+    }
+
+    /** The host's check of the page documents a write keeps (CompositionWriteCheck), when one is bound. */
+    private function compositionCheck(): ?CompositionWriteCheck
+    {
+        if ($this->compositionWrites === null) {
+            return null;
+        }
+        $check = ($this->compositionWrites)();
+
+        return $check instanceof CompositionWriteCheck ? $check : null;
+    }
+
+    /**
+     * The keys of the schema's `composition` fields, whose values are page documents by language.
+     *
+     * @return list<string>
+     */
+    private static function compositionFields(StorageSchemaVersion $schema): array
+    {
+        $keys = [];
+        foreach ($schema->fields as $field) {
+            if (($field['type'] ?? null) === 'composition' && is_string($field['key'] ?? null)) {
+                $keys[] = $field['key'];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Every page document the write changes is asked of the host (CompositionWriteCheck), each language on its own; a
+     * language the write leaves as it was is not asked, so a write that does not touch the document goes as before.
+     * A refusal refuses the write: the fields with what their writer may not keep (`source_not_allowed`).
+     *
+     * @param array<string, mixed> $previous the values before the write (none for a new record)
+     * @param array<string, mixed> $next the values as they would be kept
+     */
+    private function assertCompositions(StorageSchemaVersion $schema, string $actor, array $previous, array $next): void
+    {
+        if ($this->compositionWrites === null) {
+            return;
+        }
+        // The check is resolved at the first document the write changes: a write that changes none builds nothing.
+        $check = null;
+        $violations = [];
+        foreach (self::compositionFields($schema) as $key) {
+            $documents = $next[$key] ?? null;
+            if (!is_array($documents)) {
+                continue;
+            }
+            $kept = is_array($previous[$key] ?? null) ? $previous[$key] : [];
+            foreach ($documents as $language => $document) {
+                if (!is_array($document) || (array_key_exists($language, $kept) && $this->canonicalJson($kept[$language]) === $this->canonicalJson($document))) {
+                    continue;
+                }
+                $check ??= $this->compositionCheck() ?? false;
+                if ($check === false) {
+                    return;
+                }
+                foreach ($check->refusals($actor, (string) $language, $document, $kept) as $entry) {
+                    $code = is_string($entry['code'] ?? null) ? $entry['code'] : null;
+                    $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::SOURCE_NOT_ALLOWED,
+                        'detail' => $code !== null && preg_match('/\A[a-z][a-z0-9_-]{0,79}\z/D', $code) === 1 ? $code : null];
+                    break 2;
+                }
+            }
+        }
+        if ($violations !== []) {
+            throw new StorageValuesRejected($violations);
+        }
     }
 }

@@ -1377,6 +1377,11 @@ final class StorageServiceProvider extends ServiceProvider
             self::recordWriteRules($app),
             // Through another server's short token, only the schemas their packages opened.
             $app->make(ShortTokenSchemas::class),
+            // A page document keeps only the blocks' data sources its writer may choose, whoever writes it (the host
+            // binds the check: Root's bridge to Layout's source port); read at the write.
+            static fn (): ?\Larena\Storage\Contracts\CompositionWriteCheck => $app->bound(\Larena\Storage\Contracts\CompositionWriteCheck::class)
+                ? $app->make(\Larena\Storage\Contracts\CompositionWriteCheck::class)
+                : null,
         );
     }
 
