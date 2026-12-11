@@ -31,6 +31,7 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
@@ -84,6 +85,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // Whether the record takes a write at all (RecordWriteRules: an archived space, an archived record), asked in the
         // transaction of every record write, whoever writes. Without it every write goes as before.
         private RecordWriteRules $rules = new RecordWriteRules(),
+        // The schemas a person reaches through another server's short token (T-039): only those their packages opened.
+        // Without one given, none is open to such a token; anyone else is asked as before.
+        private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
@@ -309,6 +313,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertSchemaId($schemaId);
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
         $recordIds = array_values(array_unique($recordIds));
         if (count($recordIds) > self::MAX_BATCH_READ) {
             throw new StorageRejected('storage_record_batch_read_limit_exceeded');
@@ -377,6 +382,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
@@ -484,6 +490,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
         $this->assertDataWrite($schema, $lastValues, StorageDataWrites::CREATE);
@@ -640,6 +647,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
         return $this->writeNextVersion(
@@ -672,6 +680,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
             $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
@@ -697,6 +706,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw new StorageRejected('storage_record_history_prune_invalid');
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         sort($recordIds, SORT_STRING);
 
@@ -845,6 +855,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             $expected[$ref->recordId] = $ref->revision;
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.purge');
+        $this->shortTokenSchemas->assertReachable($actor, (string) $schemaId);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         $recordIds = array_map('strval', array_keys($expected));
         sort($recordIds, SORT_STRING);
@@ -991,6 +1002,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
     ): StorageRecordVersion {
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $this->shortTokenSchemas->assertReachable($actor, $ref->schemaId);
 
         return $this->recordVersionInternal($ref, $forUpdate);
     }
@@ -1005,6 +1017,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertOwnerRef($ownerRef);
         $this->assertActor($actor);
         $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
 
         try {
             $headQuery = $this->database->table('larena_storage_records')
@@ -1088,6 +1101,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
 
         $this->authorizer->assertAllowed($actor, 'storage.record.list');
+        $this->shortTokenSchemas->assertReachable($actor, $query->schemaId);
 
         try {
             $schemaHead = $this->database->table('larena_storage_schemas')
@@ -1225,6 +1239,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw new StorageRejected('storage_record_history_invalid');
         }
         $this->authorizer->assertAllowed($actor, self::HISTORY_READ_OPERATION);
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
 
         try {
             if (!$this->database->table('larena_storage_records')->where('schema_id', $schemaId)->where('record_id', $recordId)->exists()) {
@@ -1501,6 +1516,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {

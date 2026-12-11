@@ -48,7 +48,8 @@ final readonly class StorageSchemaRecordsSearchSource implements AdminSearchSour
             return null;
         }
         $items = [];
-        foreach ($this->records->schemaIds() as $schemaId) {
+        // Only the schemas the person reaches: through another server's short token, those their packages opened.
+        foreach ($this->records->schemaIdsFor($actor) as $schemaId) {
             if (count($items) >= $limit) {
                 break;
             }

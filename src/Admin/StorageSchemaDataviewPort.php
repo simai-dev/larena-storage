@@ -91,7 +91,7 @@ final readonly class StorageSchemaDataviewPort
             'view.reset', 'views.reset' => $this->views->resetView($actor, $scope, $schemaId, $payload),
             'preferences.save' => $this->views->preferences($actor, $scope, $schemaId, $payload),
             'view.save_shared' => $this->views->view($actor, $scope, $schemaId, 'view.save', ['target' => 'shared'] + $payload),
-            'view.create_record' => is_string($this->records->screen($schemaId)['owner_prefix']) && $this->records->may($actor, 'storage.record.create')
+            'view.create_record' => is_string($this->records->screen($schemaId)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $schemaId)
                 ? ['answer' => 'applied'] : ['answer' => 'unavailable', 'reason' => 'record_create_unavailable'],
             default => ['answer' => 'unavailable', 'reason' => 'capability-not-provided'],
         };
@@ -184,7 +184,7 @@ final readonly class StorageSchemaDataviewPort
         } catch (AccessMutationRejected) {
             return ['answer' => 'refused', 'reason' => 'access_denied'] + $echoSequence;
         }
-        $mayUpdate = $this->records->may($actor, 'storage.record.update');
+        $mayUpdate = $this->records->may($actor, 'storage.record.update', $schemaId);
         $primary = $this->records->primary($schemaId);
         $locale = $this->translator->getLocale();
         $context = PropertyRenderContext::admin($locale !== '' ? $locale : 'en', false, $actor, $scope);
@@ -262,7 +262,7 @@ final readonly class StorageSchemaDataviewPort
      */
     private function archiveSelected(string $actor, string $schemaId, array $payload): array
     {
-        if (!$this->records->may($actor, 'storage.record.delete')) {
+        if (!$this->records->may($actor, 'storage.record.delete', $schemaId)) {
             return ['answer' => 'refused', 'reason' => 'bulk_archive_denied'];
         }
         $ids = $payload['record_ids'] ?? null;
@@ -330,8 +330,8 @@ final readonly class StorageSchemaDataviewPort
         $active = !StorageSchemaRecords::archived($version);
         $allowed = match ($action) {
             'view' => true,
-            'edit', 'make_primary', 'record.make_primary' => $active && $this->records->may($actor, 'storage.record.update'),
-            'delete', 'archive' => $active && $this->records->may($actor, 'storage.record.delete'),
+            'edit', 'make_primary', 'record.make_primary' => $active && $this->records->may($actor, 'storage.record.update', $schemaId),
+            'delete', 'archive' => $active && $this->records->may($actor, 'storage.record.delete', $schemaId),
             default => false,
         };
         if (!$allowed) {
