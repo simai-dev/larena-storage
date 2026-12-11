@@ -51,6 +51,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
     // One purge runs in a single transaction; it matches the workbench scan limit.
     private const PURGE_LIMIT = 5000;
     private const PURGE_CHUNK = 500;
+    /** One batch read of current versions ({@see self::readAdminCurrentVersions()}) takes at most this many records. */
+    public const MAX_BATCH_READ = 500;
     /** The longest reason of a change, in characters. */
     public const CHANGE_REASON_MAX = 500;
     /** The most records a group of switchPrimary() may hold. */
@@ -291,6 +293,65 @@ final readonly class VersionedStorage implements VersionedStorageContract
         bool $forUpdate = false,
     ): StorageRecordVersion {
         return $this->metrics->timeRead(fn (): StorageRecordVersion => $this->readVersion($ref, $actor, $forUpdate));
+    }
+
+    /**
+     * The current versions of several records of one schema, read together: what {@see readAdminVersion()} answers
+     * for each record's current revision, with its right asked once and one query for all of them. Every version is
+     * verified as a single read verifies it (its values against their hash, the hash and the schema version against
+     * the record's head); a record that is not there, or that fails this, is left out, as its own read would refuse it.
+     *
+     * @param list<string> $recordIds at most {@see self::MAX_BATCH_READ}
+     * @return array<string, StorageRecordVersion> by record id
+     */
+    public function readAdminCurrentVersions(string $schemaId, array $recordIds, string $actor): array
+    {
+        $this->assertSchemaId($schemaId);
+        $this->assertActor($actor);
+        $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        $recordIds = array_values(array_unique($recordIds));
+        if (count($recordIds) > self::MAX_BATCH_READ) {
+            throw new StorageRejected('storage_record_batch_read_limit_exceeded');
+        }
+        if ($recordIds === []) {
+            return [];
+        }
+
+        return $this->metrics->timeRead(function () use ($schemaId, $recordIds): array {
+            try {
+                $rows = $this->database->table('larena_storage_records as heads')
+                    ->join('larena_storage_record_versions as versions', static function ($join): void {
+                        $join->on('versions.schema_id', '=', 'heads.schema_id')
+                            ->on('versions.record_id', '=', 'heads.record_id')
+                            ->on('versions.revision', '=', 'heads.current_revision');
+                    })
+                    ->where('heads.schema_id', $schemaId)
+                    ->whereIn('heads.record_id', $recordIds)
+                    ->select([
+                        'versions.schema_id', 'versions.record_id', 'versions.revision', 'versions.owner_ref',
+                        'versions.schema_version', 'versions.values_json', 'versions.content_hash',
+                        'versions.operation', 'versions.created_by', 'versions.correlation_id', 'versions.created_at',
+                        'heads.current_hash as head_hash', 'heads.current_schema_version as head_schema_version',
+                    ])
+                    ->get();
+            } catch (Throwable $exception) {
+                throw StoragePersistenceFailed::from($exception);
+            }
+            $versions = [];
+            foreach ($rows as $row) {
+                try {
+                    $version = $this->hydrateRecordVersion($row);
+                } catch (StorageRejected) {
+                    continue;
+                }
+                if (hash_equals($version->contentHash, (string) $row->head_hash)
+                    && $version->schema->version === (int) $row->head_schema_version) {
+                    $versions[$version->ref->recordId] = $version;
+                }
+            }
+
+            return $versions;
+        });
     }
 
     public function readAdminCurrentVersion(
