@@ -129,6 +129,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageOwnedTableShapeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaMigrationTableShapeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SchemaMigrationKeepsArchiveTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionAdversarialTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionOwnerProtectionTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionOwnerPolicyProviderOrderTest.php",

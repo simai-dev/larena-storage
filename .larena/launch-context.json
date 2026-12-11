@@ -547,6 +547,7 @@
     "tests/Integration/StoragePublishOnSaveTest.php",
     "src/Admin/StoragePublicationQueue.php",
     "src/Admin/StoragePublishOnSave.php",
+    "tests/Integration/SchemaMigrationKeepsArchiveTest.php",
     "src/DocumentPort/DocumentPublishCheck.php",
     "src/SitePage/SitePageDocument.php",
     "src/SitePage/SitePageMedia.php",
