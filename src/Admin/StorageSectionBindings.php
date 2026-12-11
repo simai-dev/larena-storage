@@ -111,6 +111,7 @@ final class StorageSectionBindings
             $app->make(\Larena\Storage\Contracts\StorageRecordSearch::class),
             $app->make(ActorOperationAuthorizer::class),
             $app->bound('translator') ? $app->make(\Illuminate\Contracts\Translation\Translator::class) : null,
+            $app->make(\Larena\Storage\PackageSchemas\ShortTokenSchemas::class),
         ));
         $app->scopedIf(StorageSchemaPropertyViewPort::class, static fn (Application $app): StorageSchemaPropertyViewPort
             => new StorageSchemaPropertyViewPort(
