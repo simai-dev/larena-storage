@@ -6,6 +6,16 @@ namespace Larena\Storage\SchemaEvolution;
 
 final readonly class OptionalFieldCompatibilityAnalyzer
 {
+    /**
+     * The class of a change of the write rules alone (a field's create_only, unique, target_same; the schema's uniques,
+     * primary): no record value changes and no version is rewritten; the keys are built over the records as they are,
+     * and records that break a rule refuse it (DatabaseStorageSchemaEvolution, RecordWriteRules).
+     */
+    public const WRITE_RULES = 'write_rules';
+
+    /** The write rule keys of a field. */
+    private const FIELD_RULE_KEYS = ['create_only', 'unique', 'target_same'];
+
     public function __construct(private SchemaDefinitionNormalizer $normalizer)
     {
     }
@@ -20,6 +30,19 @@ final readonly class OptionalFieldCompatibilityAnalyzer
         $reasons = [];
         if ($source['schema_id'] !== $target['schema_id'] || $source['owner_package'] !== $target['owner_package']) {
             $reasons[] = 'storage_schema_migration_identity_changed';
+        }
+        // A change of the write rules is a change of its own: nothing else changes with it.
+        if ($this->normalizer->canonicalJson(self::rulesOf($source)) !== $this->normalizer->canonicalJson(self::rulesOf($target))) {
+            if ($this->normalizer->canonicalJson(self::withoutRules($source)['fields']) !== $this->normalizer->canonicalJson(self::withoutRules($target)['fields'])) {
+                $reasons[] = 'storage_schema_migration_rules_combined';
+            }
+
+            return [
+                'compatible' => $reasons === [],
+                'compatibility_class' => $reasons === [] ? self::WRITE_RULES : 'incompatible',
+                'added_optional_count' => 0,
+                'reason_codes' => $reasons,
+            ];
         }
 
         $sourceByKey = [];
@@ -113,6 +136,9 @@ final readonly class OptionalFieldCompatibilityAnalyzer
         if ($source['schema_id'] !== $target['schema_id'] || $source['owner_package'] !== $target['owner_package']) {
             $reasons[] = 'storage_schema_migration_identity_changed';
         }
+        if ($this->normalizer->canonicalJson(self::rulesOf($source)) !== $this->normalizer->canonicalJson(self::rulesOf($target))) {
+            $reasons[] = 'storage_schema_migration_rules_combined';
+        }
         $sourceKeys = array_map(static fn (array $field): string => (string) $field['key'], $source['fields']);
         $added = array_filter($target['fields'], static fn (array $field): bool => !in_array((string) $field['key'], $sourceKeys, true));
         if ($this->normalizer->canonicalJson($source['fields']) === $this->normalizer->canonicalJson($target['fields'])) {
@@ -125,5 +151,42 @@ final readonly class OptionalFieldCompatibilityAnalyzer
             'added_optional_count' => count(array_filter($added, static fn (array $field): bool => ($field['required'] ?? false) === false)),
             'reason_codes' => $reasons,
         ];
+    }
+
+    /**
+     * The write rules of a definition: each field's rule keys and the schema's uniques and primary.
+     *
+     * @param array<string, mixed> $definition
+     * @return array<string, mixed>
+     */
+    public static function rulesOf(array $definition): array
+    {
+        $fields = [];
+        foreach (is_array($definition['fields'] ?? null) ? $definition['fields'] : [] as $field) {
+            $rules = array_intersect_key($field, array_flip(self::FIELD_RULE_KEYS));
+            if ($rules !== []) {
+                $fields[(string) $field['key']] = $rules;
+            }
+        }
+        ksort($fields);
+
+        return ['fields' => $fields] + array_intersect_key($definition, ['uniques' => true, 'primary' => true]);
+    }
+
+    /**
+     * The definition without its write rules.
+     *
+     * @param array<string, mixed> $definition
+     * @return array<string, mixed>
+     */
+    public static function withoutRules(array $definition): array
+    {
+        unset($definition['uniques'], $definition['primary']);
+        $definition['fields'] = array_map(
+            static fn (array $field): array => array_diff_key($field, array_flip(self::FIELD_RULE_KEYS)),
+            is_array($definition['fields'] ?? null) ? $definition['fields'] : [],
+        );
+
+        return $definition;
     }
 }

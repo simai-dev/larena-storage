@@ -311,6 +311,22 @@ that was never filled: a read does not return its pair.
 | required field, any type | refused | 422 `storage_record_required_field_missing`, the field named in `details.violations` with `required_field_missing` |
 | field the schema has not | refused | 422 `storage_record_unknown_field`, whatever the value |
 
+## The schema's write rules
+
+A schema may declare rules over its records' values (`create_only`, `unique` on
+a field, `uniques`, `primary`, `target_same` on a reference). Every write keeps
+them, whoever writes (the admin, this API, imports): the refusal is 422 with the
+fields named in `details.violations`, never a value.
+
+| Rule | Refusal | Notes |
+| --- | --- | --- |
+| `create_only` | 422 `storage_record_create_only` | set by the create; a PUT or PATCH that does not send the field keeps it; sending another value or none is refused |
+| `unique`, `uniques` | 422 `storage_record_unique_taken` | one record holds a value (a set of values); a record without it holds none; an archived record holds its key unless the rule says `archived: frees`; of two writes at once one wins |
+| `primary` | 422 `storage_record_primary_taken` | at most one main record per group |
+| a reference | 422 `storage_record_reference_target_unavailable` | asked when the value changes: the record must be in the target structure, in the same scope, not archived |
+| `target_same` | 422 `storage_record_reference_target_foreign` | the target holds the same values in the fields named (a contact's legal entity is one of its own client) |
+| an owner (a field named by a `target_same`) | 422 `storage_record_owner_archived` | while the record it names is archived the record takes no write but its archiving |
+
 What the rule does not change:
 
 - **A PUT still replaces the values as a whole.** A field whose pair is not

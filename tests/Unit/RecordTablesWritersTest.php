@@ -40,8 +40,12 @@ $shared = [
 ];
 $writes = ['insert', 'insertOrIgnore', 'insertUsing', 'insertGetId', 'update', 'updateOrInsert', 'upsert', 'delete', 'increment', 'decrement', 'truncate'];
 
-/** @return list<int> the line of every statement that writes one of the tables */
-$found = static function (string $source) use ($tables, $shared, $writes): array {
+/**
+ * @param list<string> $tables
+ * @param list<string> $shared
+ * @return Closure(string): list<int> the line of every statement that writes one of the tables
+ */
+$scanner = static fn (array $tables, array $shared): Closure => static function (string $source) use ($tables, $shared, $writes): array {
     $own = [];
     if (preg_match_all("/const\\s+(?:string\\s+)?([A-Z_]+)\\s*=\\s*'(" . implode('|', $tables) . ")'/", $source, $matches) > 0) {
         $own = $matches[1];
@@ -83,6 +87,7 @@ $found = static function (string $source) use ($tables, $shared, $writes): array
 
     return $lines;
 };
+$found = $scanner($tables, $shared);
 // The scanner itself.
 assert($found("<?php \$db->table('larena_storage_records')->insert(\$rows);") === [1]);
 assert($found("<?php class A { const RECORDS = 'larena_storage_records'; function f() {\n\$this->db->table(self::RECORDS)\n->where('a', 1)->delete(); } }") === [2]);
@@ -185,5 +190,24 @@ assert(str_contains((string) file_get_contents($root . '/src/Runtime/RecordWrite
 $rule = new ReflectionMethod(SitePageSpaces::class, 'whyNotWritable');
 assert(str_contains((string) $rule->getDocComment(), 'tests/Unit/RecordTablesWritersTest.php'));
 assert(str_contains((string) (new ReflectionClass(RecordWriteRules::class))->getDocComment(), 'tests/Unit/RecordTablesWritersTest.php'));
+
+// The records' keys (a schema's unique and main-record rules, larena_storage_record_keys) are written by the guard alone,
+// in the transaction of the record's version; a purge and a discarded SitePack import take them back with the records
+// (VersionedStorage, StorageSitePackImporter: through RecordWriteRules::forgetKeys() and the importer's list of the
+// records' tables).
+$foundKeys = $scanner([RecordWriteRules::KEYS], ['RecordWriteRules::KEYS']);
+assert($foundKeys("<?php \$db->table(RecordWriteRules::KEYS)->insert([]);") === [1]);
+$keyWriters = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS)) as $file) {
+    if ($file instanceof SplFileInfo && $file->getExtension() === 'php' && ($lines = $foundKeys((string) file_get_contents($file->getPathname()))) !== []) {
+        $keyWriters[substr($file->getPathname(), strlen($root) + 1)] = count($lines);
+    }
+}
+if ($keyWriters !== ['src/Runtime/RecordWriteRules.php' => 5]) {
+    throw new RuntimeException('The records\' keys are written past RecordWriteRules: ' . json_encode($keyWriters));
+}
+foreach (['src/Runtime/VersionedStorage.php' => 'RecordWriteRules::forgetKeys(', 'src/SitePack/StorageSitePackImporter.php' => 'RecordWriteRules::KEYS'] as $relative => $taken) {
+    assert(str_contains((string) file_get_contents($root . '/' . $relative), $taken), $relative . ' does not take the keys back with the records');
+}
 
 echo "Storage record tables writers ok\n";

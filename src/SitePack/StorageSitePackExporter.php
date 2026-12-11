@@ -126,7 +126,8 @@ final class StorageSitePackExporter
             'schema' => [
                 'owner_package' => $schema->ownerPackage,
                 'fields' => array_map(static fn (array $field): array => self::sorted($field), $definitionFields),
-            ],
+            // The schema's write rules over several fields, only when it has them (a field's own are in its line).
+            ] + $schema->rules,
             'role_bindings' => array_map(static fn (string $role): array => ['role_ref' => $role], $bindings),
             'source' => [
                 'structure_version' => $this->structure->version,
