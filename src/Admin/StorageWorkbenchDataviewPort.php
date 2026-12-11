@@ -13,6 +13,7 @@ use InvalidArgumentException;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Property\Contracts\PropertyFieldDefinition;
+use Larena\Property\Contracts\PropertyReferenceLabelResolver;
 use Larena\Property\Contracts\PropertyRenderContext;
 use Larena\Property\Runtime\PropertyDisplayProjector;
 use Larena\Property\Runtime\PropertyTypeRegistry;
@@ -39,6 +40,13 @@ use Throwable;
  */
 final readonly class StorageWorkbenchDataviewPort
 {
+    /**
+     * What a list's query asks of the gateway: the records only (the storage is read here, once) and the two actions
+     * the list shows (the row's «edit», the link of the slow-sort hint). The whole list of actions and the storages of
+     * the scope are for the section's page.
+     */
+    private const LIST_ONLY = ['only' => StorageSectionGateway::ONLY_RECORDS, 'permissions' => ['record.update', 'structure.configure']];
+
     private PropertyDisplayProjector $projector;
     private DataviewListIntents $views;
 
@@ -243,14 +251,14 @@ final readonly class StorageWorkbenchDataviewPort
             'structure_id' => $structureId, 'filters' => $filters, 'search' => $search === '' ? null : $search,
             'sort' => $normalizedSort, 'page' => $page, 'per_page' => $perPage,
             'include_archived' => $archived, 'surface' => 'storage_section',
-        ] + ($count === 'auto' ? [] : ['count' => $count]));
+        ] + self::LIST_ONLY + ($count === 'auto' ? [] : ['count' => $count]));
         $state = $read($filters);
         // A page past the end (the list shrank under a person's feet) is an empty page, not a failure:
         // the list ends where the first page is already short, or where Storage counts fewer records.
         if (($state['status'] ?? null) === 'rejected' && $page > 1) {
             $firstPage = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'filters' => $filters,
                 'search' => $search === '' ? null : $search, 'sort' => $normalizedSort, 'page' => 1, 'per_page' => $perPage,
-                'include_archived' => $archived, 'surface' => 'storage_section']);
+                'include_archived' => $archived, 'surface' => 'storage_section'] + self::LIST_ONLY);
             $firstItems = is_array($firstPage['records']['items'] ?? null) ? $firstPage['records']['items'] : [];
             if (($firstPage['status'] ?? null) === 'ok' && (count($firstItems) < $perPage
                 || (($firstPage['records']['matched_count_exact'] ?? true) === true && ($firstPage['records']['matched_count'] ?? 0) <= ($page - 1) * $perPage))) {
@@ -269,8 +277,20 @@ final readonly class StorageWorkbenchDataviewPort
             return ['answer' => in_array($state['status'] ?? null, ['denied', 'rejected'], true) ? 'refused' : 'unavailable',
                 'reason' => $state['reason_code'] ?? 'query_unavailable'] + $echoSequence;
         }
-        if (($state['selected_structure']['structure_id'] ?? null) !== $structureId || !is_string($state['scope_ref'] ?? null)) {
+        // The gateway answers the records only (LIST_ONLY) and leaves the storage to the read above; one that still
+        // names a storage must name this one.
+        $selected = is_array($state['selected_structure'] ?? null) ? $state['selected_structure'] : null;
+        if (($selected !== null && ($selected['structure_id'] ?? null) !== $structureId) || !is_string($state['scope_ref'] ?? null)) {
             return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'] + $echoSequence;
+        }
+        if ($selected === null) {
+            // A storage whose field keys this surface does not show is refused, as the section's own projection refuses it.
+            foreach ($structure->fields as $field) {
+                if (!StorageSectionGateway::fieldKeySafe((string) ($field['key'] ?? ''))) {
+                    return ['answer' => 'refused', 'reason' => 'storage_workbench_request_rejected'] + $echoSequence;
+                }
+            }
+            $selected = ['structure_id' => $structureId, 'fields' => $structure->fields, 'archived' => $structure->isArchived()];
         }
         $settings = $this->views->settingsData($actor, $state['scope_ref'], $structure, $fields, $savedViewId);
         $rows = [];
@@ -282,10 +302,12 @@ final readonly class StorageWorkbenchDataviewPort
                 .'?record_id={record}&record_mode=view#admin-record-view'
             : null;
         $urls = AdminDataviewCells::referenceUrls();
-        foreach ($state['records']['items'] ?? [] as $record) {
-            if (!is_array($record)) {
-                continue;
-            }
+        $items = array_values(array_filter(is_array($state['records']['items'] ?? null) ? $state['records']['items'] : [], 'is_array'));
+        // The labels of the page's references: the scope and the rights asked once for the answer, the records the
+        // rows point at read together, so the answer costs the same whatever the number of its rows.
+        $labels = $this->labels->page($fields, array_map(static fn (array $record): array
+            => is_array($record['values'] ?? null) ? $record['values'] : [], $items), $context, $structure);
+        foreach ($items as $record) {
             $display = [];
             foreach ($fields as $field) {
                 $key = $field['key'];
@@ -293,7 +315,7 @@ final readonly class StorageWorkbenchDataviewPort
                     PropertyFieldDefinition::make($key, (string) ($field['type'] ?? ''), 'lang:'.$key,
                         is_array($field['constraints'] ?? null) ? $field['constraints'] : [], ($field['required'] ?? false) === true),
                     is_int($field['type_version'] ?? null) ? $field['type_version'] : 1,
-                    $record['values'][$key] ?? null, $context, $this->labels,
+                    $record['values'][$key] ?? null, $context, $labels,
                 );
                 $display[$key] = AdminDataviewCells::value($field, $record['values'][$key] ?? null,
                     $projection->status === 'present' ? $projection->text : null,
@@ -327,9 +349,9 @@ final readonly class StorageWorkbenchDataviewPort
             // configure the storage, links the field's «Быстрая сортировка и фильтр». Null clears the hint.
             'sort_hint' => (new StorageSortHint($this->translator))->hint(
                 is_array($state['records'] ?? null) ? $state['records'] : [],
-                is_array($state['selected_structure'] ?? null) ? $state['selected_structure'] : null,
+                $selected,
                 ($state['permissions']['structure.configure'] ?? false) === true
-                    && ($state['selected_structure']['archived'] ?? false) !== true,
+                    && ($selected['archived'] ?? false) !== true,
                 '/admin/storage/'.rawurlencode($structureId).'/settings',
             ),
             'echo' => ['filters_chosen' => $chosen, 'filters' => FileKindFilter::echoKinds(DataviewFilterQuery::echo($chosen, $filters), $kinds), 'filters_rejected' => $rejected,
@@ -363,9 +385,21 @@ final readonly class StorageWorkbenchDataviewPort
         $list = new StorageWorkbenchRecordQuery($scope, $structureId, $filters, $search === '' ? null : $search,
             $normalizedSort === [] ? StorageListOrder::NEWEST_FIRST : $normalizedSort, StorageBoardWindow::PER_LANE_DEFAULT, null, $archived);
         try {
+            // The lanes' records first, then what they show: the labels of every lane are read together.
+            $values = [];
             $board = (new StorageBoardWindow($this->storage))->answer($window, $list, $actor,
-                fn (StorageWorkbenchRecord $record): array => ['display_values' => $this->display($fields, $record->values, $context)],
+                static function (StorageWorkbenchRecord $record) use (&$values): array {
+                    $values[$record->recordId] = $record->values;
+
+                    return [];
+                },
                 $this->boardLimits($actor, $scope, $structure, $window, $savedViewId));
+            $labels = $this->labels->page($fields, array_values($values), $context, $structure);
+            foreach ($board['lanes'] as $at => $lane) {
+                foreach (is_array($lane['records'] ?? null) ? $lane['records'] : [] as $row => $record) {
+                    $board['lanes'][$at]['records'][$row]['display_values'] = $this->display($fields, $values[$record['id']] ?? [], $context, $labels);
+                }
+            }
         } catch (StorageRejected $rejectedBoard) {
             $code = $rejectedBoard->reasonCode;
 
@@ -420,7 +454,7 @@ final readonly class StorageWorkbenchDataviewPort
      * @param list<array<string,mixed>> $fields @param array<string,mixed> $values
      * @return array<string,mixed>
      */
-    private function display(array $fields, array $values, PropertyRenderContext $context): array
+    private function display(array $fields, array $values, PropertyRenderContext $context, PropertyReferenceLabelResolver $labels): array
     {
         $display = [];
         foreach ($fields as $field) {
@@ -433,7 +467,7 @@ final readonly class StorageWorkbenchDataviewPort
                 PropertyFieldDefinition::make($key, (string) ($field['type'] ?? ''), 'lang:'.$key,
                     is_array($field['constraints'] ?? null) ? $field['constraints'] : [], ($field['required'] ?? false) === true),
                 is_int($field['type_version'] ?? null) ? $field['type_version'] : 1,
-                $values[$key] ?? null, $context, $this->labels,
+                $values[$key] ?? null, $context, $labels,
             );
             $display[$key] = AdminDataviewCells::value($field, $values[$key] ?? null, $projection->status === 'present' ? $projection->text : null, null);
         }

@@ -7,6 +7,7 @@ namespace Larena\Storage\Admin;
 use InvalidArgumentException;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
+use Larena\Storage\Contracts\StorageWorkbenchRecordBatch;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
@@ -46,6 +47,66 @@ final class StorageRecordReferences
         }
 
         return $this->labels[$key] = $label;
+    }
+
+    /**
+     * The labels of several records of one target structure, read together: the target's scope and rights are asked
+     * once and its records come in one query, where the workbench reads them so ({@see StorageWorkbenchRecordBatch}).
+     * Each label is the one {@see self::label()} gives, and is remembered for it; a list reads the labels of a whole
+     * page this way before it shows its rows.
+     *
+     * @param list<string> $recordIds
+     * @return array<string, string|null> by record id
+     */
+    public function labels(string $actorRef, string $scopeRef, string $targetStructureId, array $recordIds): array
+    {
+        $prefix = $actorRef."\n".$scopeRef."\n".$targetStructureId."\n";
+        $missing = [];
+        foreach (array_unique($recordIds) as $recordId) {
+            if (array_key_exists($prefix.$recordId, $this->labels)) {
+                continue;
+            }
+            if (preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) !== 1) {
+                $this->labels[$prefix.$recordId] = null;
+                continue;
+            }
+            $missing[] = $recordId;
+        }
+        if ($missing !== []) {
+            $structure = $this->structure($actorRef, $scopeRef, $targetStructureId);
+            $found = [];
+            if ($structure !== null && $this->workbench instanceof StorageWorkbenchRecordBatch) {
+                foreach (array_chunk($missing, StorageWorkbenchRecordBatch::MAX_RECORDS) as $chunk) {
+                    try {
+                        $found += $this->workbench->readRecords($scopeRef, $targetStructureId, $chunk, $actorRef);
+                    } catch (Throwable) {
+                        // Refused or unavailable: these records have no label, as when each is read alone.
+                    }
+                }
+            }
+            foreach ($missing as $recordId) {
+                if ($structure !== null && !$this->workbench instanceof StorageWorkbenchRecordBatch) {
+                    $this->label($actorRef, $scopeRef, $targetStructureId, $recordId);
+                    continue;
+                }
+                $this->labels[$prefix.$recordId] = $structure !== null && isset($found[$recordId]) ? $this->title($structure, $found[$recordId]) : null;
+            }
+        }
+        $labels = [];
+        foreach ($recordIds as $recordId) {
+            $labels[$recordId] = $this->labels[$prefix.$recordId] ?? null;
+        }
+
+        return $labels;
+    }
+
+    /**
+     * A structure the caller has just read through the workbench as this actor in this scope (the list's own): its
+     * records' labels need no second read of it.
+     */
+    public function known(string $actorRef, string $scopeRef, StorageWorkbenchStructure $structure): void
+    {
+        $this->structures[$actorRef."\n".$scopeRef."\n".$structure->structureId] ??= $structure;
     }
 
     /**

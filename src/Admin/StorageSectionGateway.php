@@ -64,6 +64,11 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     private const VALIDATION_EXCEPTION = 'Illuminate\\Validation\\ValidationException';
     private const MAX_JSON_BYTES = 1_048_576;
     private const MAX_STRUCTURES = 100;
+    /**
+     * A snapshot query's `only`: the records of the storage named, for a caller that has read the storage itself (the
+     * list's data view port). The storages of the scope are not listed and `selected_structure` is null.
+     */
+    public const ONLY_RECORDS = 'records';
 
     /** At most this many records are archived at once by an action on everything a filter finds. */
     private const MAX_BULK_MATCHING = 1000;
@@ -353,7 +358,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 'documents' => [],
                 'pages' => [],
                 'publication' => null,
-                'permissions' => $this->permissions($actor),
+                'permissions' => $this->permissions($actor, $this->askedPermissions($query)),
                 'limits' => [
                     'structures' => self::MAX_STRUCTURES,
                     'records_per_page' => 100,
@@ -505,19 +510,37 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if (($query['input_invalid'] ?? false) === true || count($query) > 16) {
             throw new InvalidArgumentException('storage_workbench_query_invalid');
         }
-        $structures = $this->workbench->listStructures($scopeRef, $actor, $includeArchivedStructures);
-        if (count($structures) > self::MAX_STRUCTURES) {
-            throw new RuntimeException('storage_workbench_structure_limit_exceeded');
-        }
-        // Other owners may store fields outside this admin surface's safe-key
-        // policy. Keep those structures out of this workbench without making
-        // every other structure in the actor's scope unavailable.
-        $structures = array_values(array_filter($structures, $this->isProjectionSafeStructure(...)));
         $structureId = $this->nullableIdentity($query['structure_id'] ?? null, '/\Aworkbench\.[a-z][a-z0-9_.:-]{0,109}\z/D');
+        // A list's own query (the data view port): the caller has read the storage itself as this actor in this scope
+        // and shows only its records, so the storages of the scope are not listed and the storage is not read a second
+        // time. The rights those two reads ask are still asked; the scope is checked by the list of the records.
+        $recordsOnly = array_key_exists('only', $query);
+        if ($recordsOnly && ($query['only'] !== self::ONLY_RECORDS || $structureId === null || ($query['records'] ?? null) === 'skip')) {
+            throw new InvalidArgumentException('storage_workbench_query_invalid');
+        }
+        $structures = [];
+        if ($recordsOnly) {
+            try {
+                $this->authorizer->assertAllowed($actor, 'storage.workbench.structure.list');
+                $this->authorizer->assertAllowed($actor, 'storage.workbench.structure.read');
+            } catch (AccessMutationRejected) {
+                // As the two reads refuse it.
+                throw new StorageRejected('storage_workbench_scope_denied');
+            }
+        } else {
+            $structures = $this->workbench->listStructures($scopeRef, $actor, $includeArchivedStructures);
+            if (count($structures) > self::MAX_STRUCTURES) {
+                throw new RuntimeException('storage_workbench_structure_limit_exceeded');
+            }
+            // Other owners may store fields outside this admin surface's safe-key
+            // policy. Keep those structures out of this workbench without making
+            // every other structure in the actor's scope unavailable.
+            $structures = array_values(array_filter($structures, $this->isProjectionSafeStructure(...)));
+        }
         $selected = null;
         $records = ['items' => [], 'continuation' => null, 'matched_count' => 0, 'matched_count_exact' => true,
             'sort_unindexed' => [], 'large' => false, 'sort_default' => false, 'history' => []];
-        if ($structureId !== null) {
+        if ($structureId !== null && !$recordsOnly) {
             $selected = $this->workbench->readStructure($scopeRef, $structureId, $actor);
         }
         // A page that needs the storage and not its list (settings, import, jobs, one record) asks with records = skip,
@@ -575,23 +598,65 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     }
 
     /**
-     * Which storage and record actions the actor may take, by action name.
+     * Which storage and record actions the actor may take, by action name: all of them, or only those named.
      *
+     * @param list<string>|null $only
      * @return array<string, bool>
      */
-    public function permissions(string $actor): array
+    public function permissions(string $actor, ?array $only = null): array
     {
         $result = [];
+        // Several actions stand behind one right: each right is asked once.
+        $held = [];
         foreach (self::PERMISSIONS as $key => $operation) {
-            try {
-                $this->authorizer->assertAllowed($actor, $operation);
-                $result[$key] = true;
-            } catch (Throwable) {
-                $result[$key] = false;
+            if ($only !== null && !in_array($key, $only, true)) {
+                continue;
             }
+            if (!array_key_exists($operation, $held)) {
+                try {
+                    $this->authorizer->assertAllowed($actor, $operation);
+                    $held[$operation] = true;
+                } catch (Throwable) {
+                    $held[$operation] = false;
+                }
+            }
+            $result[$key] = $held[$operation];
         }
 
         return $result;
+    }
+
+    /**
+     * The actions a query asks about (`permissions`: a list of action names), or null for all of them. A list's own
+     * query names the few it shows; an action nobody knows is an invalid query.
+     *
+     * @param array<string, mixed> $query
+     * @return list<string>|null
+     */
+    private function askedPermissions(array $query): ?array
+    {
+        if (!array_key_exists('permissions', $query)) {
+            return null;
+        }
+        $asked = $query['permissions'];
+        if (!is_array($asked) || !array_is_list($asked) || count($asked) > count(self::PERMISSIONS)) {
+            throw new InvalidArgumentException('storage_workbench_query_invalid');
+        }
+        foreach ($asked as $key) {
+            if (!is_string($key) || !isset(self::PERMISSIONS[$key])) {
+                throw new InvalidArgumentException('storage_workbench_query_invalid');
+            }
+        }
+
+        return $asked;
+    }
+
+    /** Whether a field key may leave through this surface (its safe-key policy). */
+    public static function fieldKeySafe(string $key): bool
+    {
+        return preg_match('/\A[a-z][a-z0-9_]{0,63}\z/D', $key) === 1
+            && !in_array(strtolower($key), self::FORBIDDEN_KEYS, true)
+            && preg_match('/(?:^|_)(?:path|disk|storage_key|private|secret|password|token|html|raw)(?:_|$)/i', $key) !== 1;
     }
 
     /** @param array<string, mixed> $payload @return array<string, string> */
@@ -2223,9 +2288,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
 
     private function assertSafeKey(string $key): void
     {
-        if (preg_match('/\A[a-z][a-z0-9_]{0,63}\z/D', $key) !== 1
-            || in_array(strtolower($key), self::FORBIDDEN_KEYS, true)
-            || preg_match('/(?:^|_)(?:path|disk|storage_key|private|secret|password|token|html|raw)(?:_|$)/i', $key) === 1) {
+        if (!self::fieldKeySafe($key)) {
             throw new InvalidArgumentException('storage_workbench_key_unsafe');
         }
     }

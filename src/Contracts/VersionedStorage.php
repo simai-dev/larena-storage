@@ -196,6 +196,16 @@ interface VersionedStorage
     ): StorageRecordVersion;
 
     /**
+     * The current versions of several records of one schema, read together under one check of the right to read a
+     * record: what readAdminVersion() answers for each record's current revision. A record that is not there, or
+     * whose version does not agree with its head, is left out.
+     *
+     * @param list<string> $recordIds at most 500
+     * @return array<string, StorageRecordVersion> by record id
+     */
+    public function readAdminCurrentVersions(string $schemaId, array $recordIds, string $actor): array;
+
+    /**
      * A locking read is effective only inside an ambient database transaction.
      */
     public function readAdminCurrentVersion(
