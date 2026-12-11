@@ -474,6 +474,22 @@ documentEditorExpect($node instanceof AdminSfElement && $node->tag === 'sf-edito
         'data-larena-document-port-edition' => '1.0.1', 'data-larena-document-capabilities' => '["history"]',
         'data-larena-document-rights' => '{"save":true,"publish":false}'], 'the editor carries its port', $node);
 
+// The blocks' data sources (simai.composition.source-port) are named beside the port only where the application has
+// their route, and only for a person who may save the page.
+$router = new Illuminate\Routing\Router(new Illuminate\Events\Dispatcher());
+$router->post($base . '/sources', static fn () => null)->name(StorageDocumentEditorController::SOURCES_ROUTE);
+$router->getRoutes()->refreshNameLookups();
+$withSources = new StorageDocumentEditorController($editorService, new DocumentEditorConfig(), $words, $pages,
+    new SourceBackedComponentRegistry(FrontendRuntimeLock::fromArray($lock)), $router);
+$sourced = $withSources->editorNode($bound, ['save' => true, 'publish' => false], $base);
+documentEditorExpect($sourced instanceof AdminSfElement && ($sourced->host['data-larena-source-port'] ?? null) === $base . '/sources', 'an author gets the sources address', $sourced);
+$reading = $withSources->editorNode($bound, ['save' => false, 'publish' => false], $base);
+documentEditorExpect($reading instanceof AdminSfElement && !array_key_exists('data-larena-source-port', $reading->host), 'a reader who may not save gets none', $reading);
+$noRoute = new StorageDocumentEditorController($editorService, new DocumentEditorConfig(), $words, $pages,
+    new SourceBackedComponentRegistry(FrontendRuntimeLock::fromArray($lock)), new Illuminate\Routing\Router(new Illuminate\Events\Dispatcher()));
+$plain = $noRoute->editorNode($bound, ['save' => true, 'publish' => false], $base);
+documentEditorExpect($plain instanceof AdminSfElement && !array_key_exists('data-larena-source-port', $plain->host), 'without the application\'s route none', $plain);
+
 // 8. The editor's page buttons (sf-editor page-settings, Editor set 1.7.0: the port's capabilities draw none). The page
 // gives `publish` only for a page with a site to a reader the port lets publish, and `history` where the record's
 // page shows it; nothing else of the page's settings (no name, address, template, theme: the editor would let the

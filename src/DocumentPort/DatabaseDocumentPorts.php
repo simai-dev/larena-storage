@@ -19,7 +19,8 @@ use Throwable;
  * of the reader (an archived record is not written). The element announces `history`, and `publish` when the binding
  * names a site; `levels` (area inheritance) comes later, so every page carries all of its areas. Where the host
  * binds a DocumentPublishCheck, a publication and a rollback ask it first: a document the site would not show is refused `invalid`
- * with the check's diagnostics, and the draft stays as saved.
+ * with the check's diagnostics, and the draft stays as saved. Where it binds a DocumentSaveCheck, a save asks it for the
+ * person saving: what they may not keep refuses the save `invalid` with the check's diagnostics, and nothing is written.
  */
 final readonly class DatabaseDocumentPorts
 {
@@ -30,6 +31,7 @@ final readonly class DatabaseDocumentPorts
         private DocumentPortRights $rights,
         private ?LocalizedValues $translations = null,
         private ?DocumentPublishCheck $publishCheck = null,
+        private ?DocumentSaveCheck $saveCheck = null,
     ) {
     }
 
@@ -60,8 +62,10 @@ final readonly class DatabaseDocumentPorts
         $element = new DocumentPortElement($binding->target, $binding->languages, $binding->capabilities(), $binding->limits, $rights);
 
         $check = $this->publishCheck;
+        $saving = $this->saveCheck;
 
         return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
-            $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document));
+            $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document),
+            $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current));
     }
 }

@@ -75,6 +75,7 @@ final class DocumentPort
         private readonly ?DocumentPortStore $store,
         private readonly ?string $refusal,
         private readonly ?\Closure $publishCheck = null,
+        private readonly ?\Closure $saveCheck = null,
     ) {
     }
 
@@ -82,10 +83,13 @@ final class DocumentPort
      * @param (\Closure(string, array<string, mixed>): list<array<string, mixed>>)|null $publishCheck the host's check
      *        of a document before it is published (DocumentPublishCheck for this element): the language and its
      *        document in, the diagnostics that refuse the publication out
+     * @param (\Closure(string, array<string, mixed>, array<string, mixed>): list<array<string, mixed>>)|null $saveCheck the
+     *        host's check of a document before it is saved, for the person saving (DocumentSaveCheck): the language,
+     *        its document as it would be kept and the draft's documents now in, the diagnostics that refuse the save out
      */
-    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null): self
+    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null): self
     {
-        return new self($element, $store, null, $publishCheck);
+        return new self($element, $store, null, $publishCheck, $saveCheck);
     }
 
     /**
@@ -272,6 +276,10 @@ final class DocumentPort
                     return self::refused('area-locked');
                 }
             }
+        }
+        $refused = $this->refusedToKeep($values, $next, $current['values']);
+        if ($refused !== null) {
+            return $refused;
         }
         $written = $this->store()->write($expected, $next, is_string($key) ? ['intent' => 'document.save', 'client_key' => $key, 'params_hash' => $hash] : null);
 
@@ -847,6 +855,41 @@ final class DocumentPort
         $languages = array_values(array_filter($this->element->languages, static fn (string $language): bool => array_key_exists($language, $values)));
 
         return $answer + ['not_shown' => $this->notShown($languages, $values)];
+    }
+
+    /**
+     * The host's check of a save (DocumentSaveCheck) for each language the save writes: what the person may not keep
+     * refuses the save `invalid` with the check's diagnostics, in the port's form; nothing is written. Null: kept.
+     *
+     * @param array<string, mixed> $values the languages the save names
+     * @param array<string, mixed> $next the documents as they would be kept
+     * @param array<string, mixed> $current the draft's documents now
+     * @return array<string, mixed>|null
+     */
+    private function refusedToKeep(array $values, array $next, array $current): ?array
+    {
+        if ($this->saveCheck === null) {
+            return null;
+        }
+        $found = [];
+        foreach (array_keys($values) as $language) {
+            $language = (string) $language;
+            $document = $next[$language] ?? null;
+            if (!is_array($document)) {
+                continue;
+            }
+            foreach (($this->saveCheck)($language, $document, $current) as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $found[] = ['code' => is_string($entry['code'] ?? null) && $entry['code'] !== '' ? $entry['code'] : 'not-allowed', 'severity' => 'error',
+                    'path' => is_string($entry['path'] ?? null) ? $entry['path'] : '/values/' . $language, 'language' => $language]
+                    + array_filter($entry, static fn (mixed $value, string|int $key): bool => is_string($key) && !in_array($key, ['code', 'severity', 'path', 'language'], true)
+                        && (is_scalar($value) || $value === null), ARRAY_FILTER_USE_BOTH);
+            }
+        }
+
+        return $found === [] ? null : self::refused('invalid', ['diagnostics' => $found]);
     }
 
     /**
