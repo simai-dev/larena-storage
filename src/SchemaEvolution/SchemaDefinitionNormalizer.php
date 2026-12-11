@@ -262,14 +262,16 @@ final readonly class SchemaDefinitionNormalizer
         }
         $normalizedPrimary = null;
         if ($primary !== null) {
-            $group = is_array($primary) ? ($primary['group'] ?? []) : null;
+            // No group (one main record in the storage) is said by leaving `group` out; given, it names one field.
+            $group = is_array($primary) && array_key_exists('group', $primary) ? $primary['group'] : [];
             $flag = is_array($primary) && is_string($primary['field'] ?? null) ? $primary['field'] : '';
             if (!is_array($primary) || array_diff(array_keys($primary), ['field', 'group']) !== []
                 || !isset($byKey[$flag]) || ($byKey[$flag]['type'] ?? null) !== 'boolean'
                 || ($byKey[$flag]['create_only'] ?? false) === true || ($byKey[$flag]['encrypted'] ?? false) === true
                 || ($byKey[$flag]['localized'] ?? false) === true
                 // One group field today: «Сделать основным» (VersionedStorage::switchPrimary()) groups by one.
-                || ($group !== [] && (!self::isFieldKeyList($group, 1) || count($group) > 1)) || in_array($flag, (array) $group, true)) {
+                || (array_key_exists('group', $primary) && (!self::isFieldKeyList($group, 1) || count($group) !== 1))
+                || in_array($flag, (array) $group, true)) {
                 throw new StorageRejected(self::RULE_INVALID);
             }
             foreach ((array) $group as $key) {

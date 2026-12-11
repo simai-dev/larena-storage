@@ -407,6 +407,7 @@ return [
                 'localized_unavailable' => 'The archive has translations, and translations are not available on this site now.',
                 'publication_unavailable' => 'Publication is not available on this site — import the records as drafts.',
                 'publication_denied' => 'You may not publish records — import them as drafts.',
+                'rule_violated' => 'Records of the archive break the rule «:subject»: several records hold one value (:count). Fix the data at the source and export again.',
                 'site_domain_taken' => 'The domain :subject belongs to another site. Remove it there, or import without moving the domains.',
                 'site_domains_invalid' => 'The archive\'s domains do not fit this site: import without moving the domains.',
                 'site_domains_denied' => 'You may not change the sites\' domains: import without moving the domains.',
@@ -431,6 +432,7 @@ return [
                 'encrypted_values_decrypted' => 'The values of the encrypted field «:subject» are open in the archive; the import encrypts them with this site\'s key.',
                 'list_target_unresolved' => 'Lists that name a storage not found on this site will show as unavailable: :count.',
                 'locale_left_out' => 'The language :subject is not on this site: its translations are not added.',
+                'rules_differ' => 'The archive\'s write rules differ from this site\'s — the records are checked against the site\'s rules.',
                 'other' => 'Notes: :count.',
             ],
             'reasons' => [

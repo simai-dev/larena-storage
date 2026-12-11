@@ -236,6 +236,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordWriteRulesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordWriteKeysTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchWriteRulesTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSitePackWriteRulesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/WorkbenchSchemaOperationsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageDeclaredOperationsTest.php",
             "php tests/Unit/MariaDbDriverDetectionTest.php",

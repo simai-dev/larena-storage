@@ -91,6 +91,7 @@ try {
         'unique on a localized field' => ['fields' => [$field('name', 'string', ['unique' => true, 'localized' => true])]],
         'primary on a string' => ['primary' => ['field' => 'name']],
         'primary on a create_only flag' => ['fields' => [$field('name', 'string'), $field('main', 'boolean', ['create_only' => true])], 'primary' => ['field' => 'main']],
+        'primary with an empty group (no group is said by leaving it out)' => ['fields' => [$field('name', 'string'), $field('main', 'boolean')], 'primary' => ['field' => 'main', 'group' => []]],
         'primary grouped by two fields' => ['fields' => [$field('name', 'string'), $field('kind', 'string'), $field('main', 'boolean')], 'primary' => ['field' => 'main', 'group' => ['name', 'kind']]],
         'target_same on a string field' => ['fields' => [$field('name', 'string', ['target_same' => ['name']])]],
         'target_same naming the reference itself' => ['fields' => [$field('ref', 'record', ['target_same' => ['ref']], ['target_structure_id' => 'workbench.clients'])]],
