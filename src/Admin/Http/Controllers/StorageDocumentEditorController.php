@@ -8,8 +8,10 @@ use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Contracts\Translation\Translator;
 use Illuminate\Contracts\View\Factory as ViewFactory;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Larena\Admin\Runtime\AdminControls;
 use Larena\Admin\Runtime\AdminElement;
 use Larena\Admin\Runtime\AdminElementDocumentRenderer;
 use Larena\Admin\Runtime\AdminNode;
@@ -51,6 +53,9 @@ final readonly class StorageDocumentEditorController
 
     private const MAX_PAYLOAD_BYTES = 1_200_000;
 
+    /** The session key of what the last «Перевести» told the person. */
+    private const FLASH = 'larena_storage_document_translate';
+
     public function __construct(
         private StorageDocumentEditor $editor,
         private Config $config,
@@ -85,7 +90,11 @@ final readonly class StorageDocumentEditorController
         if ($this->editor->blocksKept($actor, $bound['binding']) !== []) {
             // A page made of «Блоки страницы»: the editor does not read them yet and would open it empty, and its
             // publication would take the page's place on the site. The page says why instead of an editor.
+            $parts = [...$parts, ...$this->flashed($request)];
             $parts[] = AdminSfElement::alert($this->word('blocks_kept'), 'warning', $this->word('blocks_kept_title'));
+            if ($rights['save']) {
+                $parts[] = $this->translatePanel($request, $base, $bound['binding']->languages[0] ?? '', $this->editor->hasDocument($actor, $bound['binding']));
+            }
             StorageSectionController::breadcrumbs($request, ['label' => $bound['structure_label']], $structure, $this->sectionPath(), $heading);
 
             return $this->views->make('larena-storage::admin.document-editor', [
@@ -96,6 +105,7 @@ final readonly class StorageDocumentEditorController
                 'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
             ]);
         }
+        $parts = [...$parts, ...$this->flashed($request)];
         if (!$rights['save']) {
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
@@ -118,6 +128,35 @@ final readonly class StorageDocumentEditorController
             'recordPath' => $recordPath,
             'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
         ]);
+    }
+
+    /**
+     * «Перевести»: the page's «Блоки страницы» as a draft of its document (StorageDocumentEditor::translateBlocks()), one
+     * page at a time, then back to the page: the editor opens the draft, or the page says why nothing was moved. A draft
+     * document already there is replaced only when the form asks (`replace`); a reader who may not save gets 403.
+     */
+    public function translate(Request $request, string $structure, string $record, string $field): RedirectResponse
+    {
+        $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
+        $bound = $this->editor->bind($actor, $structure, $record, $field);
+        if ($bound === 'access-denied') {
+            throw new AccessDeniedHttpException('storage_document_editor_denied');
+        }
+        if (is_string($bound)) {
+            throw new NotFoundHttpException('storage_document_editor_unknown');
+        }
+        $result = $this->editor->translateBlocks($actor, $bound['binding'], $request->input('replace') === '1');
+        if (($result['reason'] ?? null) === 'access-denied') {
+            throw new AccessDeniedHttpException('storage_document_editor_denied');
+        }
+        $base = $this->sectionPath() . '/' . rawurlencode($structure) . '/' . rawurlencode($record) . '/document/' . rawurlencode($field);
+        if ($request->hasSession()) {
+            $request->session()->flash(self::FLASH, ($result['answer'] ?? null) === 'translated'
+                ? ['type' => 'success', 'text' => $this->word('translate.translated', ['nodes' => (string) $result['nodes']])]
+                : ['type' => 'danger', 'text' => $this->refusal($result)]);
+        }
+
+        return new RedirectResponse($base, 303);
     }
 
     /** The port: {intent, payload} in, the port's answer out (HTTP 200), its empty objects kept. */
@@ -283,6 +322,53 @@ final readonly class StorageDocumentEditorController
         ];
     }
 
+    /**
+     * The «Перевести» panel of a page made of blocks: what it does, and its button; where the record already holds a
+     * draft document, the button that replaces it and says so.
+     */
+    private function translatePanel(Request $request, string $base, string $language, bool $hasDocument): AdminNode
+    {
+        $token = $request->hasSession() ? (string) $request->session()->token() : '';
+        $form = new AdminElement('form', ['method' => 'post', 'action' => $base . '/translate', 'data-larena-document-translate' => null], [
+            new AdminElement('input', ['type' => 'hidden', 'name' => '_token', 'value' => $token, 'autocomplete' => 'off']),
+            ...($hasDocument ? [new AdminElement('input', ['type' => 'hidden', 'name' => 'replace', 'value' => '1'])] : []),
+            AdminControls::submitNode($this->word($hasDocument ? 'translate.replace_button' : 'translate.button'), $hasDocument ? 'danger' : 'primary'),
+        ]);
+
+        return new AdminElement('section', ['class' => 'larena-panel flex flex-col gap-1', 'aria-labelledby' => 'storage-document-translate'], [
+            new AdminElement('h2', ['id' => 'storage-document-translate'], $this->word('translate.title')),
+            new AdminElement('p', [], $this->word('translate.text', ['language' => $language])),
+            ...($hasDocument ? [AdminSfElement::alert($this->word('translate.draft_exists'), 'warning')] : []),
+            $form,
+        ]);
+    }
+
+    /** @return list<AdminNode> what the last «Перевести» told the person */
+    private function flashed(Request $request): array
+    {
+        $said = $request->hasSession() ? $request->session()->get(self::FLASH) : null;
+        if (!is_array($said) || !is_string($said['text'] ?? null) || !in_array($said['type'] ?? null, ['success', 'danger'], true)) {
+            return [];
+        }
+
+        return [new AdminElement('div', ['role' => $said['type'] === 'success' ? 'status' : 'alert'], [AdminSfElement::alert($said['text'], $said['type'])])];
+    }
+
+    /** Why nothing was moved, in the person's words. @param array<string, mixed> $result */
+    private function refusal(array $result): string
+    {
+        $reason = is_string($result['reason'] ?? null) ? $result['reason'] : 'storage-unavailable';
+        $details = [];
+        foreach (array_slice(is_array($result['diagnostics'] ?? null) ? $result['diagnostics'] : [], 0, 3) as $diagnostic) {
+            $details[] = is_string($diagnostic['message'] ?? null) ? $diagnostic['message'] : (string) ($diagnostic['code'] ?? '');
+        }
+        $key = 'translate.reasons.' . $reason;
+        $word = $this->word($key, ['block' => (string) ($result['block'] ?? ''), 'nodes' => (string) ($result['nodes'] ?? ''),
+            'max' => (string) \Larena\Property\Runtime\CompositionDocument::MAX_NODES, 'details' => implode('; ', $details)]);
+
+        return $word === 'larena-storage::admin.section.document_editor.' . $key ? $this->word('translate.reasons.storage-unavailable') : $word;
+    }
+
     private function actor(Request $request): ?string
     {
         $actor = $request->attributes->get((string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'));
@@ -301,9 +387,10 @@ final readonly class StorageDocumentEditorController
         return new Response(DocumentPortJson::answer($answer), 200, $headers);
     }
 
-    private function word(string $key): string
+    /** @param array<string, string> $replace */
+    private function word(string $key, array $replace = []): string
     {
-        return (string) $this->translator->get('larena-storage::admin.section.document_editor.' . $key);
+        return (string) $this->translator->get('larena-storage::admin.section.document_editor.' . $key, $replace);
     }
 
     private function sectionPath(): string

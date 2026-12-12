@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Larena\Storage\DocumentPort;
 
 use Illuminate\Database\ConnectionInterface;
+use InvalidArgumentException;
+use Larena\Property\Runtime\CompositionDocument;
 use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
+use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\SitePage\SitePageBlocksGuard;
-use InvalidArgumentException;
+use Larena\Storage\SitePage\SitePageBlocksTranslation;
 use Throwable;
 
 /**
@@ -64,6 +67,107 @@ final readonly class DatabaseDocumentPorts
         } catch (Throwable) {
             return [];
         }
+    }
+
+    /**
+     * «Перевести»: the page's «Блоки страницы» in its main language as the editor's document, kept as a new draft of the
+     * record (SitePageBlocksTranslation). Nothing is published: the person checks the draft in the editor and publishes
+     * it. The draft's content form becomes «Текст» there, so the document is what the site shows once it is published;
+     * the blocks stay in the record and in its history.
+     *
+     * Refused, nothing written: `access-denied` for a reader who may not save the page's document (or an archived
+     * record), `not-blocks` where the page does not show its own blocks in the main language, `draft-exists` where the
+     * record already holds a document in that language and the person did not ask to replace it, the translation's own
+     * reasons (`SitePageBlocksTranslation`: a block of another type, a picture, a table cell, too many nodes),
+     * `too-big` past the element's bytes, `invalid` with the host's diagnostics where the host would not keep or show
+     * the document, `stale-revision` when the record moved meanwhile.
+     *
+     * @return array{answer: 'translated', revision: string, nodes: int, language: string}|array{answer: 'refused', reason: string, nodes?: int, block?: string, diagnostics?: list<array<string, mixed>>}
+     */
+    public function translateBlocks(DocumentPortBinding $binding, string $actor, bool $replace): array
+    {
+        $refused = static fn (string $reason, array $more = []): array => ['answer' => 'refused', 'reason' => $reason] + $more;
+        if ($this->blocks === null || $binding->fieldKey !== SitePagesStorage::DOCUMENT_FIELD || $binding->languages === []) {
+            return $refused('not-blocks');
+        }
+        $language = $binding->languages[0];
+        try {
+            $rights = $this->rights->rights($binding, $actor);
+            if ($rights === null || $rights['save'] !== true) {
+                return $refused('access-denied');
+            }
+            $record = $this->workbench->readRecord($binding->scopeRef, $binding->structureId, $binding->recordId, $actor);
+        } catch (Throwable) {
+            return $refused('access-denied');
+        }
+        if ($record->state !== 'active') {
+            return $refused('access-denied');
+        }
+        $values = $record->values;
+        if (!$this->hasContentMode($binding, $actor)) {
+            // Only a storage of site pages has the content form the draft is switched to «Текст» by.
+            return $refused('not-blocks');
+        }
+        if (!in_array($language, $this->blocksKept($binding, $actor), true) || !SitePageBlocksGuard::showsBlocks($values)) {
+            return $refused('not-blocks');
+        }
+        $field = is_array($values[$binding->fieldKey] ?? null) ? $values[$binding->fieldKey] : [];
+        if (!$replace && is_array($field[$language] ?? null) && $field[$language] !== []) {
+            return $refused('draft-exists');
+        }
+        $blocks = $values['blocks'];
+        if (is_string($blocks)) {
+            $blocks = json_decode($blocks, true);
+        }
+        $made = SitePageBlocksTranslation::document(is_array($blocks) ? array_values($blocks) : [],
+            SitePageBlocksTranslation::documentId((string) ($binding->target['ref'] ?? '')), $language, $binding->limits['max_nodes']);
+        if (!isset($made['document'])) {
+            return $refused($made['reason'], array_diff_key($made, ['reason' => true]));
+        }
+        $document = $made['document'];
+        if ($this->saveCheck instanceof DocumentSaveCanonical) {
+            $document = $this->saveCheck->canonical($binding, $actor, $language, $document);
+        }
+        if (CompositionDocument::bytes($document) > $binding->limits['max_bytes']) {
+            return $refused('too-big');
+        }
+        $diagnostics = [...($this->saveCheck?->refusals($binding, $actor, $language, $document, $field) ?? []),
+            ...($this->publishCheck?->refusals($binding, $language, $document) ?? [])];
+        if ($diagnostics !== []) {
+            return $refused('invalid', ['diagnostics' => $diagnostics]);
+        }
+        $field[$language] = $document;
+        $next = $values;
+        $next[$binding->fieldKey] = $field;
+        $next['content_mode'] = SitePagesStorage::CONTENT_MODE_TEXT;
+        try {
+            $written = $this->workbench->updateRecord($binding->scopeRef, $binding->structureId, $binding->recordId,
+                $record->revision, $next, $actor, 'site-page-blocks-translation');
+        } catch (StorageConflict) {
+            return $refused('stale-revision');
+        } catch (StorageRejected $rejected) {
+            return $refused($rejected->reasonCode === 'storage_workbench_record_revision_conflict' ? 'stale-revision' : 'invalid',
+                ['diagnostics' => [['code' => 'invalid', 'path' => '/values/' . $language, 'message' => $rejected->reasonCode]]]);
+        } catch (Throwable) {
+            return $refused('storage-unavailable');
+        }
+
+        return ['answer' => 'translated', 'revision' => (string) $written->revision, 'nodes' => $made['nodes'], 'language' => $language];
+    }
+
+    /** Whether the record's storage has the site page's content form (SitePagesStorage: «Текст» or «Блоки»). */
+    private function hasContentMode(DocumentPortBinding $binding, string $actor): bool
+    {
+        try {
+            foreach ($this->workbench->readStructure($binding->scopeRef, $binding->structureId, $actor)->fields as $field) {
+                if (($field['key'] ?? null) === 'content_mode') {
+                    return true;
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        return false;
     }
 
     public function open(DocumentPortBinding $binding, ?string $actor): DocumentPort

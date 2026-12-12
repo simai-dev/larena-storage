@@ -146,6 +146,29 @@ final readonly class StorageDocumentEditor
     }
 
     /**
+     * «Перевести»: the page's «Блоки страницы» as a draft of the editor's document (DatabaseDocumentPorts::translateBlocks()).
+     *
+     * @return array<string, mixed>
+     */
+    public function translateBlocks(string $actor, DocumentPortBinding $binding, bool $replace): array
+    {
+        return $this->ports->translateBlocks($binding, $actor, $replace);
+    }
+
+    /** Whether the record already holds a document in the element's main language: a translation would replace it. */
+    public function hasDocument(string $actor, DocumentPortBinding $binding): bool
+    {
+        try {
+            $values = $this->workbench->readRecord($binding->scopeRef, $binding->structureId, $binding->recordId, $actor)->values;
+        } catch (Throwable) {
+            return false;
+        }
+        $document = is_array($values[$binding->fieldKey] ?? null) ? $values[$binding->fieldKey][$binding->languages[0] ?? ''] ?? null : null;
+
+        return is_array($document) && $document !== [];
+    }
+
+    /**
      * Whether the record's page shows this reader the record's history: the read that page itself makes (the
      * workbench's recordHistory, `storage.workbench.record.history` in the record's scope), asked for one version. A
      * reader it refuses is refused the record's page too, so the editor offers them no «История».

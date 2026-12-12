@@ -573,7 +573,9 @@
     "src/SitePage/Blocks/SafeLink.php",
     "tests/Unit/SiteDataBlocksTest.php",
     "src/SitePage/SitePageBlocksGuard.php",
-    "tests/Integration/DocumentPortPageBlocksTest.php"
+    "tests/Integration/DocumentPortPageBlocksTest.php",
+    "src/SitePage/SitePageBlocksTranslation.php",
+    "tests/Integration/SitePageBlocksTranslationTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",
