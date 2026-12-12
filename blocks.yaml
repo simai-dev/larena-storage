@@ -1,0 +1,51 @@
+# The site's blocks with data, owned by larena/storage (Layout's BlockRegistry reads this file where Layout is installed).
+# The source of each block's data is chosen in the page editor through the source port (simai.composition.source-port):
+# a storage's list for «Список записей» (shape cards), the site's pages or a storage's tree for «Меню» (shape menu). The
+# page is drawn by the block's server class from what the source gives the page's visitor; the view is a ready SIMAI
+# Framework element (sf-list, sf-menu), nothing of Storage's own.
+blocks:
+  storage.records:
+    version: 1.0.0
+    category: smart
+    mode: leaf
+    profiles: [ui-layout]
+    data_schema: { type: object, additionalProperties: false, properties: {} }
+    props_schema: { type: object, additionalProperties: false, properties: {} }
+    presentation: { views: [default], presets: [], modifiers: [] }
+    slots: {}
+    renderer: { kind: custom-element, name: sf-list }
+    assets: []
+    capabilities: [html]
+    catalogue: { group: data, label_key: storage.block.records, icon: view_agenda }
+    data_bindings: { items: { shapes: [cards], empty_key: storage.block.records_empty } }
+    server: Larena\Storage\SitePage\Blocks\RecordsBlock
+  storage.menu:
+    version: 1.0.0
+    category: smart
+    mode: leaf
+    profiles: [ui-layout]
+    data_schema: { type: object, additionalProperties: false, properties: {} }
+    props_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        orientation: { type: string, enum: [vertical, horizontal], default: vertical }
+    presentation: { views: [default], presets: [], modifiers: [] }
+    slots: {}
+    renderer: { kind: custom-element, name: sf-menu }
+    assets: []
+    capabilities: [html]
+    catalogue: { group: data, label_key: storage.block.menu, icon: menu }
+    data_bindings: { items: { shapes: [menu], empty_key: storage.block.menu_empty } }
+    server: Larena\Storage\SitePage\Blocks\MenuBlock
+words:
+  ru:
+    storage.block.records: Список записей
+    storage.block.records_empty: Записей нет
+    storage.block.menu: Меню
+    storage.block.menu_empty: Пунктов меню нет
+  en:
+    storage.block.records: Record list
+    storage.block.records_empty: No records
+    storage.block.menu: Menu
+    storage.block.menu_empty: No menu items

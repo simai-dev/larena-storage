@@ -875,6 +875,15 @@ final class StorageServiceProvider extends ServiceProvider
             AccessOperationRegistry::class,
             static fn (AccessOperationRegistry $registry): bool => self::registerAccessOperations($registry),
         );
+        // The site's blocks with data («Список записей», «Меню»: blocks.yaml), where Layout is installed: their source is
+        // chosen in the page editor through Layout's source port, the page is drawn by their server classes.
+        if (class_exists(\Larena\Layout\Blocks\BlockRegistry::class)) {
+            $declare = static fn (\Larena\Layout\Blocks\BlockRegistry $registry) => $registry->declare('larena/storage', dirname(__DIR__, 2).'/blocks.yaml');
+            $this->app->afterResolving(\Larena\Layout\Blocks\BlockRegistry::class, $declare);
+            if ($this->app->resolved(\Larena\Layout\Blocks\BlockRegistry::class)) {
+                $declare($this->app->make(\Larena\Layout\Blocks\BlockRegistry::class));
+            }
+        }
         // The admin's Storage section and the storage workbench stand are Storage's own UI (owner decision 2026-10-29),
         // contributed into larena/admin only where the admin is installed: a site without it loads none of it.
         if ($this->composesAdmin()) {
