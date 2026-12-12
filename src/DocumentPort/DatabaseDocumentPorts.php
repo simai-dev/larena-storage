@@ -23,6 +23,7 @@ use Throwable;
  * binds a DocumentPublishCheck, a publication and a rollback ask it first: a document the site would not show is refused `invalid`
  * with the check's diagnostics, and the draft stays as saved. Where it binds a DocumentSaveCheck, a save asks it for the
  * person saving: what they may not keep refuses the save `invalid` with the check's diagnostics, and nothing is written.
+ * A check that is also a DocumentSaveCanonical puts each document the save writes in the host's form first.
  *
  * A site page's document (SitePagesStorage::DOCUMENT_FIELD) in a language where the page shows its «Блоки страницы»
  * (SitePageBlocksGuard::languages(): the editor does not read them yet) is neither saved nor published: both are
@@ -107,7 +108,8 @@ final readonly class DatabaseDocumentPorts
         }
 
         return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
-            $publishing, $keeping);
+            $publishing, $keeping,
+            $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null);
     }
 
     /** The words a person is told, in the reader's language; the key itself where no translator answers. */
