@@ -73,12 +73,22 @@ assert($rows === [
 ], json_encode($rows, JSON_UNESCAPED_UNICODE));
 assert(! str_contains($records, '<script>'), 'the text is in an escaped attribute, never markup');
 assert((new RecordsBlock())->render($block('sf-list', ['items' => null], ['items' => 'error'])) === '<sf-list items="[]"></sf-list>');
+// No more rows than one published list page (the most a source reads).
+$many = array_map(static fn (int $n): array => ['id' => 'r'.$n, 'title' => 'T'.$n], range(1, \Larena\Storage\Contracts\PublishedListQuery::MAX_LIMIT + 5));
+preg_match('/items="([^"]*)"/', (new RecordsBlock())->render($block('sf-list', ['items' => ['items' => $many]], ['items' => 'ready'])), $long);
+assert(count(json_decode(html_entity_decode($long[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'), true)) === \Larena\Storage\Contracts\PublishedListQuery::MAX_LIMIT);
+
+// A label with markup in it is text, in the menu and in the list.
+$scripted = (new MenuBlock())->render($block('sf-menu', ['items' => ['items' => [['label' => '<script>alert(1)</script>', 'url' => '/x']]]], ['items' => 'ready']));
+assert($scripted === '<sf-menu orientation="vertical"><ul><li><a href="/x">&lt;script&gt;alert(1)&lt;/script&gt;</a></li></ul></sf-menu>', $scripted);
+$listed = (new RecordsBlock())->render($block('sf-list', ['items' => ['items' => [['title' => '<script>alert(1)</script>']]]], ['items' => 'ready']));
+assert(! str_contains($listed, '<script>') && str_contains($listed, '&lt;script&gt;'), $listed);
 
 // A link a block prints is the site's path or an http(s) address.
 foreach (['/', '/a/b?c=1', 'https://x.org', 'http://x.org/p'] as $good) {
     assert(SafeLink::of($good) === $good, $good);
 }
-foreach (['', '//x.org', 'javascript:alert(1)', 'JAVASCRIPT:x', 'data:text/html,x', 'a/b', "/a\nb", '/a b', '\\\\x', 'https://', 'mailto:a@b'] as $bad) {
+foreach (['', '//x.org', 'javascript:alert(1)', 'JAVASCRIPT:x', 'JaVaScRiPt:alert(1)', 'jAvAsCrIpT:x', ' javascript:x', "java\tscript:x", 'data:text/html,x', 'DaTa:x', 'vbscript:x', 'a/b', "/a\nb", '/a b', '/\\', '/\\evil.example', '\\\\x', 'https://', 'mailto:a@b'] as $bad) {
     assert(SafeLink::of($bad) === null, $bad);
 }
 
