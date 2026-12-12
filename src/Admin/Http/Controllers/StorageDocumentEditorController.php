@@ -58,6 +58,7 @@ final readonly class StorageDocumentEditorController
         private ViewFactory $views,
         private ?SourceBackedComponentRegistry $registry = null,
         private ?\Illuminate\Routing\Router $router = null,
+        private ?\Larena\Layout\Blocks\BlockRegistry $blocks = null,
     ) {
     }
 
@@ -177,7 +178,7 @@ final readonly class StorageDocumentEditorController
             'data-larena-document-port-edition' => DocumentPort::EDITION,
             'data-larena-document-capabilities' => (string) json_encode($binding->capabilities(), JSON_UNESCAPED_SLASHES),
             'data-larena-document-rights' => (string) json_encode($rights, JSON_UNESCAPED_SLASHES),
-        ] + ($rights['save'] && $this->router?->has(self::SOURCES_ROUTE) === true ? [
+        ] + $this->packageBlocks() + ($rights['save'] && $this->router?->has(self::SOURCES_ROUTE) === true ? [
             // The blocks' data sources: only for a person who may save the page (the application's route asks again).
             'data-larena-source-port' => $base . '/sources',
         ] : []) + ($page === [] ? [] : [
@@ -189,6 +190,26 @@ final readonly class StorageDocumentEditorController
                 'words' => $this->pageWords(),
             ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
         ]));
+    }
+
+    /**
+     * The packages' program blocks (Layout's BlockRegistry: their blocks.yaml) for the editor's catalogue, beside the
+     * Framework's own: sf-editor `types` (their manifests) and `words` (their labels), which form-state.js sets on it.
+     * Nothing where Layout is not installed or no package declares a block.
+     *
+     * @return array<string, string>
+     */
+    private function packageBlocks(): array
+    {
+        $manifests = $this->blocks?->manifests() ?? [];
+        if ($this->blocks === null || $manifests === []) {
+            return [];
+        }
+
+        return [
+            'data-larena-document-types' => (string) json_encode(array_values($manifests), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+            'data-larena-document-words' => (string) json_encode((object) $this->blocks->words(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        ];
     }
 
     /**

@@ -565,7 +565,12 @@
     "src/Contracts/StorageSchemaCompatibilityReport.php",
     "tests/Integration/StorageSitePackWriteRulesTest.php",
     "src/Contracts/CompositionWriteCheck.php",
-    "tests/Integration/VersionedStorageCompositionWriteCheckTest.php"
+    "tests/Integration/VersionedStorageCompositionWriteCheckTest.php",
+    "blocks.yaml",
+    "src/SitePage/Blocks/MenuBlock.php",
+    "src/SitePage/Blocks/RecordsBlock.php",
+    "src/SitePage/Blocks/SafeLink.php",
+    "tests/Unit/SiteDataBlocksTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

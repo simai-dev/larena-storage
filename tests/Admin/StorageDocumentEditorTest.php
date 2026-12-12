@@ -490,6 +490,25 @@ $noRoute = new StorageDocumentEditorController($editorService, new DocumentEdito
 $plain = $noRoute->editorNode($bound, ['save' => true, 'publish' => false], $base);
 documentEditorExpect($plain instanceof AdminSfElement && !array_key_exists('data-larena-source-port', $plain->host), 'without the application\'s route none', $plain);
 
+// The packages' program blocks join the editor's catalogue beside the Framework's: their manifests and words on the
+// editor (form-state.js sets them as its `types` and `words`); none where Layout has no package block.
+if (class_exists(\Larena\Layout\Blocks\BlockRegistry::class)) {
+    $blockRegistry = new \Larena\Layout\Blocks\BlockRegistry();
+    $blockRegistry->declare('larena/storage', dirname(__DIR__, 2) . '/blocks.yaml');
+    $withBlocks = new StorageDocumentEditorController($editorService, new DocumentEditorConfig(), $words, $pages,
+        new SourceBackedComponentRegistry(FrontendRuntimeLock::fromArray($lock)), null, $blockRegistry);
+    $catalogued = $withBlocks->editorNode($bound, ['save' => true, 'publish' => false], $base);
+    if (!$catalogued instanceof AdminSfElement) {
+        throw new RuntimeException('the editor is drawn');
+    }
+    $types = json_decode((string) ($catalogued->host['data-larena-document-types'] ?? 'null'), true);
+    $blockWords = json_decode((string) ($catalogued->host['data-larena-document-words'] ?? 'null'), true);
+    documentEditorExpect(is_array($types) && array_column($types, 'type') === ['storage.menu', 'storage.records']
+        && $types[0]['data_bindings']['items']['shapes'] === ['menu'] && $types[1]['data_bindings']['items']['shapes'] === ['cards'], 'the editor is given the package blocks', $catalogued);
+    documentEditorExpect(($blockWords['ru']['storage.block.records'] ?? null) === 'Список записей', 'and their words', $catalogued);
+    documentEditorExpect($plain instanceof AdminSfElement && !array_key_exists('data-larena-document-types', $plain->host), 'no registry: no package blocks', $plain);
+}
+
 // 8. The editor's page buttons (sf-editor page-settings, Editor set 1.7.0: the port's capabilities draw none). The page
 // gives `publish` only for a page with a site to a reader the port lets publish, and `history` where the record's
 // page shows it; nothing else of the page's settings (no name, address, template, theme: the editor would let the
