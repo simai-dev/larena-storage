@@ -76,6 +76,7 @@ final class DocumentPort
         private readonly ?string $refusal,
         private readonly ?\Closure $publishCheck = null,
         private readonly ?\Closure $saveCheck = null,
+        private readonly ?\Closure $saveForm = null,
     ) {
     }
 
@@ -87,10 +88,13 @@ final class DocumentPort
      *        host's check of a document before it is saved, for the person saving (DocumentSaveCheck): the language,
      *        its document as it would be kept and the draft's documents now in, the diagnostics that refuse the save out
      *        (asked again before a publication, the live publication's documents as what is kept)
+     * @param (\Closure(string, array<string, mixed>): array<string, mixed>)|null $saveForm the host's form of a document
+     *        as it is kept (DocumentSaveCanonical, for the person saving): the language and its document in, the
+     *        document to keep out; asked before the size check and the save check
      */
-    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null): self
+    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null, ?\Closure $saveForm = null): self
     {
-        return new self($element, $store, null, $publishCheck, $saveCheck);
+        return new self($element, $store, null, $publishCheck, $saveCheck, $saveForm);
     }
 
     /**
@@ -254,7 +258,7 @@ final class DocumentPort
             if (isset($level['diagnostics'])) {
                 return self::refused('would-lose', ['diagnostics' => $level['diagnostics']]);
             }
-            $next[(string) $language] = $level['value'];
+            $next[(string) $language] = $this->saveForm === null ? $level['value'] : ($this->saveForm)((string) $language, $level['value']);
         }
         // As max_bytes counts a value (simai:area marks removed), summed over every language the element would hold.
         $total = array_sum(array_map(static fn (mixed $value): int => CompositionDocument::bytes($value), $next));

@@ -6,6 +6,7 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Larena\Storage\DocumentPort\DatabaseDocumentPorts;
 use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\DocumentPort\DocumentPortRights;
+use Larena\Storage\DocumentPort\DocumentSaveCanonical;
 use Larena\Storage\DocumentPort\DocumentSaveCheck;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
@@ -118,5 +119,31 @@ $out = $publish($plain->open($binding, $author), 'plain-publish-1');
 storageViewExpect($out['answer'] === 'applied', 'with no check bound the publication goes: ' . json_encode($out));
 $again = $publish($port(), 'publish-2');
 storageViewExpect($again['answer'] === 'applied', 'what the site already shows is published again: ' . json_encode($again));
+
+// A check that is also the host's form (DocumentSaveCanonical): each document the save writes is put in the host's
+// words first (here «host» becomes «larena/storage»), the check sees it so, and the draft keeps it so.
+$formed = new class implements DocumentSaveCheck, DocumentSaveCanonical {
+    /** @var list<string> */
+    public array $seen = [];
+
+    public function canonical(DocumentPortBinding $binding, string $actor, string $language, array $document): array
+    {
+        return json_decode(str_replace('"host"', '"larena\\/storage"', (string) json_encode($document)), true);
+    }
+
+    public function refusals(DocumentPortBinding $binding, string $actor, string $language, array $document, array $current): array
+    {
+        $this->seen[] = $document['root']['slots']['default'][0]['data']['content'][0]['value'] ?? '';
+
+        return [];
+    }
+};
+$shaping = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, $formed);
+$loaded = $shaping->open($binding, $author)->send('document.load');
+$shaped = $shaping->open($binding, $author)->send('document.save', ['values' => ['ru' => $document('ru', [$paragraph('host')])], 'expected_revision' => $loaded['data']['revision'], 'client_key' => 'form-1']);
+storageViewExpect($shaped['answer'] === 'applied', 'a document in the host\'s form is saved: ' . json_encode($shaped));
+storageViewExpect($formed->seen === ['larena/storage'], 'the check sees the document as it is kept: ' . json_encode($formed->seen));
+$stored = $shaping->open($binding, $author)->send('document.load')['data']['values']['ru']['root']['slots']['default'][0]['data']['content'][0]['value'] ?? null;
+storageViewExpect($stored === 'larena/storage', 'the draft keeps the host\'s form: ' . json_encode($stored));
 
 echo "DocumentPortSaveCheckTest OK\n";
