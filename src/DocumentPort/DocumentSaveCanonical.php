@@ -10,8 +10,9 @@ namespace Larena\Storage\DocumentPort;
  * kept with the source's real owner). Storage knows nothing of what its blocks read; the host's DocumentSaveCheck may
  * also implement this.
  *
- * Asked for each language a save writes, before the port's size check and the host's DocumentSaveCheck, which then
- * see the document as it would be kept. It changes the words of the document, never what the person may keep: the
+ * Asked for each language a save writes, after the port's checks of the document as sent; the document it returns
+ * is held to the element's limits of nodes and bytes again (one document, then all languages together) and then to
+ * the host's DocumentSaveCheck, which see the document as it would be kept. It changes the words of the document, never what the person may keep: the
  * check still decides. A host without it keeps the document as sent.
  */
 interface DocumentSaveCanonical

@@ -565,6 +565,7 @@
     "tests/Integration/StorageWorkbenchWriteRulesTest.php",
     "src/Contracts/StorageSchemaCompatibilityReport.php",
     "tests/Integration/StorageSitePackWriteRulesTest.php",
+    "src/Contracts/CompositionWriteCanonical.php",
     "src/Contracts/CompositionWriteCheck.php",
     "tests/Integration/VersionedStorageCompositionWriteCheckTest.php",
     "blocks.yaml",
