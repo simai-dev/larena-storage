@@ -102,6 +102,8 @@ return [
             'open' => 'Page editor: :field',
             'back' => 'Back to the record',
             'read_only' => 'View only: you may not change this record.',
+            'blocks_kept_title' => 'This page is made of page blocks',
+            'blocks_kept' => "The editor cannot open page blocks yet: it would show the page empty, and publishing from it would replace the whole page on the site. So the editor does not open here. Edit the page as before: the page card → «Appearance» → its blocks. If something was already typed in the editor, that draft will not be published; bring back the version before it in the page's «History».",
             'waiting_title' => 'The page editor is not connected yet',
             'waiting_text' => 'The page is kept and opens in the editor once SIMAI Framework releases the editor with the page storage port. Until then nothing changes here.',
             'page' => [

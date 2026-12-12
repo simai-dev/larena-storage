@@ -135,6 +135,17 @@ final readonly class StorageDocumentEditor
     }
 
     /**
+     * The languages in which the element is a site page's document over «Блоки страницы» the page shows
+     * (DatabaseDocumentPorts::blocksKept()): the editor is not opened on such a page, and its port keeps no document.
+     *
+     * @return list<string>
+     */
+    public function blocksKept(string $actor, DocumentPortBinding $binding): array
+    {
+        return $this->ports->blocksKept($binding, $actor);
+    }
+
+    /**
      * Whether the record's page shows this reader the record's history: the read that page itself makes (the
      * workbench's recordHistory, `storage.workbench.record.history` in the record's scope), asked for one version. A
      * reader it refuses is refused the record's page too, so the editor offers them no «История».
