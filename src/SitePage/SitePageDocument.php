@@ -17,6 +17,11 @@ use Larena\Storage\FirstRun\SitePagesStorage;
  *
  * A page has a document in a language when the field holds a JSON object for it; anything else (no field, another
  * language only, a value that is not an object) is no document, and the page shows what it showed before.
+ *
+ * On a page that shows its «Блоки страницы» (SitePageBlocksGuard::showsBlocks()) a document with no block of content
+ * (empty(): only the page, its sections and areas) is no document either (review of 1.7.88): an editor once opened
+ * there left such a draft behind, and it would have kept the page from being published or put an empty page out in
+ * place of the article. The page shows its blocks, and the draft stays stored as it was.
  */
 final class SitePageDocument
 {
@@ -42,8 +47,46 @@ final class SitePageDocument
         if (!is_array($document) || $document === [] || array_is_list($document) || !is_array($document['root'] ?? null)) {
             return null;
         }
+        if (self::empty($document) && SitePageBlocksGuard::showsBlocks($values)) {
+            return null;
+        }
         /** @var array<string, mixed> $document */
         return $document;
+    }
+
+    /** The node types a document is laid out by; every other node is a block of content. */
+    private const LAYOUT = 'layout.';
+
+    /**
+     * Whether a document holds no block of content: nothing under its root but the page's layout (`layout.*` nodes:
+     * the page, its sections and areas), as the editor makes a page no one has written in yet.
+     *
+     * @param array<string, mixed> $document
+     */
+    public static function empty(array $document): bool
+    {
+        return !self::content($document['root'] ?? null, 0);
+    }
+
+    private static function content(mixed $node, int $depth): bool
+    {
+        if (!is_array($node)) {
+            return false;
+        }
+        $type = $node['type'] ?? null;
+        if (!is_string($type) || !str_starts_with($type, self::LAYOUT) || $depth > self::MAX_DEPTH) {
+            // A node that is not layout, or one past the depth a document is read to, counts as content: kept, never dropped.
+            return true;
+        }
+        foreach (is_array($node['slots'] ?? null) ? $node['slots'] : [] as $children) {
+            foreach (is_array($children) ? $children : [] as $child) {
+                if (self::content($child, $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

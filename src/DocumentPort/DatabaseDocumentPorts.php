@@ -8,6 +8,7 @@ use Illuminate\Database\ConnectionInterface;
 use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
+use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\SitePage\SitePageBlocksGuard;
@@ -64,6 +65,65 @@ final readonly class DatabaseDocumentPorts
         } catch (Throwable) {
             return [];
         }
+    }
+
+    /**
+     * «Убрать черновик документа» (review of 1.7.88): the editor's document is taken out of the page's draft in the
+     * languages where the page shows its «Блоки страницы» (blocksKept()), so the page is published again with its
+     * blocks. Only who may save the page does it; the blocks, the other languages and the revision out on the site are
+     * not touched: the draft becomes a new revision without the document.
+     *
+     * @return array{answer: 'cleared', revision: string, languages: list<string>}|array{answer: 'refused', reason: string}
+     */
+    public function clearDraft(DocumentPortBinding $binding, string $actor): array
+    {
+        $refused = static fn (string $reason): array => ['answer' => 'refused', 'reason' => $reason];
+        if ($this->blocks === null || $binding->fieldKey !== SitePagesStorage::DOCUMENT_FIELD) {
+            return $refused('not-blocks');
+        }
+        try {
+            $rights = $this->rights->rights($binding, $actor);
+            if ($rights === null || $rights['save'] !== true) {
+                return $refused('access-denied');
+            }
+            $record = $this->workbench->readRecord($binding->scopeRef, $binding->structureId, $binding->recordId, $actor);
+        } catch (Throwable) {
+            return $refused('access-denied');
+        }
+        if ($record->state !== 'active') {
+            return $refused('access-denied');
+        }
+        $field = $record->values[$binding->fieldKey] ?? null;
+        if (is_string($field) && $field !== '') {
+            $field = json_decode($field, true);
+        }
+        $field = is_array($field) ? $field : [];
+        $languages = array_values(array_filter($this->blocksKept($binding, $actor),
+            static fn (string $language): bool => is_array($field[$language] ?? null) && $field[$language] !== []));
+        if ($languages === []) {
+            return $refused('no-draft');
+        }
+        foreach ($languages as $language) {
+            unset($field[$language]);
+        }
+        $next = $record->values;
+        if ($field === []) {
+            unset($next[$binding->fieldKey]);
+        } else {
+            $next[$binding->fieldKey] = $field;
+        }
+        try {
+            $written = $this->workbench->updateRecord($binding->scopeRef, $binding->structureId, $binding->recordId,
+                $record->revision, $next, $actor, 'site-page-document-draft-cleared');
+        } catch (StorageConflict) {
+            return $refused('stale-revision');
+        } catch (StorageRejected $rejected) {
+            return $refused($rejected->reasonCode === 'storage_workbench_record_revision_conflict' ? 'stale-revision' : 'invalid');
+        } catch (Throwable) {
+            return $refused('storage-unavailable');
+        }
+
+        return ['answer' => 'cleared', 'revision' => (string) $written->revision, 'languages' => $languages];
     }
 
     public function open(DocumentPortBinding $binding, ?string $actor): DocumentPort
