@@ -258,7 +258,17 @@ final class DocumentPort
             if (isset($level['diagnostics'])) {
                 return self::refused('would-lose', ['diagnostics' => $level['diagnostics']]);
             }
-            $next[(string) $language] = $this->saveForm === null ? $level['value'] : ($this->saveForm)((string) $language, $level['value']);
+            if ($this->saveForm === null) {
+                $next[(string) $language] = $level['value'];
+                continue;
+            }
+            // The host's form may be a little longer (a binding's real owner for `host`): its limits are asked again.
+            $kept = ($this->saveForm)((string) $language, $level['value']);
+            $tooLarge = $this->tooLarge((string) $language, $kept);
+            if ($tooLarge !== null) {
+                return $tooLarge;
+            }
+            $next[(string) $language] = $kept;
         }
         // As max_bytes counts a value (simai:area marks removed), summed over every language the element would hold.
         $total = array_sum(array_map(static fn (mixed $value): int => CompositionDocument::bytes($value), $next));
@@ -527,19 +537,34 @@ final class DocumentPort
                     'code' => $error['code'], 'severity' => 'error', 'path' => '/values/' . $language . $error['path'], 'language' => $language,
                 ], array_slice($errors, 0, 20))]);
             }
-            // The refusal names the value and the limit it passes (draft 3).
-            $nodes = CompositionDocument::nodes($document);
-            $bytes = CompositionDocument::bytes($document);
-            if ($nodes > $element->limits['max_nodes'] || $bytes > $element->limits['max_bytes']) {
-                [$code, $limit, $total] = $nodes > $element->limits['max_nodes']
-                    ? ['max-nodes', $element->limits['max_nodes'], $nodes] : ['max-bytes', $element->limits['max_bytes'], $bytes];
-
-                return self::refused('too-large', ['diagnostics' => [['code' => $code, 'severity' => 'error', 'path' => '/values/' . $language,
-                    'language' => $language, 'limit' => $limit, 'total' => $total]]]);
+            $tooLarge = $this->tooLarge((string) $language, $document);
+            if ($tooLarge !== null) {
+                return $tooLarge;
             }
         }
 
         return null;
+    }
+
+    /**
+     * One document over the element's limits of nodes or bytes: refused `too-large`, naming the value and the limit it
+     * passes (draft 3). Asked of a document as sent and again as the host keeps it (DocumentSaveCanonical).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function tooLarge(string $language, mixed $document): ?array
+    {
+        $element = $this->element();
+        $nodes = CompositionDocument::nodes($document);
+        $bytes = CompositionDocument::bytes($document);
+        if ($nodes <= $element->limits['max_nodes'] && $bytes <= $element->limits['max_bytes']) {
+            return null;
+        }
+        [$code, $limit, $total] = $nodes > $element->limits['max_nodes']
+            ? ['max-nodes', $element->limits['max_nodes'], $nodes] : ['max-bytes', $element->limits['max_bytes'], $bytes];
+
+        return self::refused('too-large', ['diagnostics' => [['code' => $code, 'severity' => 'error', 'path' => '/values/' . $language,
+            'language' => $language, 'limit' => $limit, 'total' => $total]]]);
     }
 
     /**

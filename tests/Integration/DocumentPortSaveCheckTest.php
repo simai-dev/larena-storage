@@ -146,4 +146,17 @@ storageViewExpect($formed->seen === ['larena/storage'], 'the check sees the docu
 $stored = $shaping->open($binding, $author)->send('document.load')['data']['values']['ru']['root']['slots']['default'][0]['data']['content'][0]['value'] ?? null;
 storageViewExpect($stored === 'larena/storage', 'the draft keeps the host\'s form: ' . json_encode($stored));
 
+// The host's form is held to the element's limits again: a document that fits as sent but not as kept is refused
+// too-large, and nothing is written.
+$sent = $document('ru', [$paragraph('host')]);
+$tight = new DocumentPortBinding($scope, 'workbench.pages', $record->recordId, 'document', $site, ['level' => 'page', 'ref' => 'page:/news/'], ['ru', 'en'],
+    ['max_nodes' => 100, 'max_bytes' => \Larena\Property\Runtime\CompositionDocument::bytes($sent) + 2]);
+$before = $shaping->open($tight, $author)->send('document.load')['data'];
+$seenBefore = count($formed->seen);
+$over = $shaping->open($tight, $author)->send('document.save', ['values' => ['ru' => $sent], 'expected_revision' => $before['revision'], 'client_key' => 'form-2']);
+storageViewExpect($over['answer'] === 'refused' && $over['reason'] === 'too-large' && ($over['data']['diagnostics'][0]['code'] ?? null) === 'max-bytes',
+    'a document over the limit as the host keeps it is refused: ' . json_encode($over));
+storageViewExpect(count($formed->seen) === $seenBefore, 'the save check is not asked of a document over the limit');
+storageViewExpect($shaping->open($tight, $author)->send('document.load')['data']['revision'] === $before['revision'], 'nothing was written');
+
 echo "DocumentPortSaveCheckTest OK\n";
