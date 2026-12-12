@@ -539,7 +539,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 foreach ($versions as $index => $values) {
                     /** @var array<string, mixed> $values */
                     // An unchanged encrypted value keeps the envelope of the version before.
-                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $normalizedValues);
+                    $before = $normalizedValues;
+                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $before);
+                    // Its page documents are the importer's, as a write's are (CompositionWriteCheck, in the host's form
+                    // first): each version is asked about what it changes from the version before, the first about all.
+                    $normalizedValues = $this->keptCompositions($schemaVersion, $actor, $before, $normalizedValues);
                     $valuesJson = $this->canonicalJson($normalizedValues);
                     $contentHash = hash('sha256', $valuesJson);
                     $revision = $index + 1;
