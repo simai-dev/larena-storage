@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageRuleViolations;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Runtime\RecordWriteRules;
@@ -40,6 +41,14 @@ try {
     };
 
     $workbench->createStructure($scope, ['structure_id' => 'workbench.clients', 'label' => 'Clients', 'fields' => [$field('name', 10)]], $actor);
+    // A section's storage points to the section's storages, never to a package's schema (record@1 `target_schema_id`).
+    try {
+        $workbench->createStructure($scope, ['structure_id' => 'workbench.packaged', 'label' => 'Packaged',
+            'fields' => [$field('client', 10, 'record', ['target_schema_id' => 'server_registration.client'])]], $actor);
+        throw new RuntimeException('a section storage named a package schema');
+    } catch (StorageRejected $exception) {
+        workbenchExpect($exception->reasonCode === 'storage_workbench_structure_field_invalid', 'a section\'s storage names no package\'s schema');
+    }
     $workbench->createStructure($scope, ['structure_id' => 'workbench.entities', 'label' => 'Entities',
         'fields' => [$field('title', 10), $field('client', 20, 'record', ['target_structure_id' => 'workbench.clients'])]], $actor);
     $contactFields = [

@@ -562,6 +562,7 @@
     "src/Exceptions/StorageRuleViolations.php",
     "database/migrations/platform/2026_12_11_000001_create_larena_storage_record_keys_table.php",
     "tests/Integration/RecordWriteKeysTest.php",
+    "tests/Integration/RecordPackageSchemaReferenceTest.php",
     "tests/Integration/StorageWorkbenchWriteRulesTest.php",
     "src/Contracts/StorageSchemaCompatibilityReport.php",
     "tests/Integration/StorageSitePackWriteRulesTest.php",

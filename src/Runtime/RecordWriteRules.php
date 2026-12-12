@@ -49,6 +49,10 @@ use stdClass;
  *   target holds the same values in the fields named (storage_record_reference_target_foreign: a contact names a legal
  *   entity of its own client). A field named by a `target_same` is the record's owner: while the record it names is
  *   archived, the record takes no write but its archiving (storage_record_owner_archived), owner decision В-7 б.
+ *   The target is a storage of the section (`target_structure_id`) or a package's schema (`target_schema_id`,
+ *   Servers' request 2026-12-12): the same schema or one of the same owner package, asked when a schema version is
+ *   written (assertSchemaTargets(), storage_schema_record_target_invalid). A record a package schema's reference names
+ *   is never purged (referencedFromSchemas(), storage_record_purge_referenced), as a section's.
  * An import of a record's history (VersionedStorage::importRecord()) keeps the keys; its references are the
  * importer's to map (a SitePack names records it writes later in the same run).
  */
@@ -91,6 +95,12 @@ final class RecordWriteRules
     public const REPORT_SAMPLE = 10;
 
     private const STRUCTURES = 'larena_storage_workbench_structures';
+
+    /** Why a schema version is refused whose reference names a package's schema it may not name. */
+    public const SCHEMA_TARGET_INVALID = 'storage_schema_record_target_invalid';
+
+    /** How many record ids one look for references reading the versions asks at once. */
+    private const REFERENCED_CHUNK = 100;
     private const SCOPE_FIELD = 'larena_scope_ref';
 
     private ?bool $keysInstalled = null;
@@ -513,6 +523,10 @@ final class RecordWriteRules
      */
     private function referenceTarget(ConnectionInterface $database, array $field, string $recordId, ?string $scope): ?array
     {
+        $schemaId = $field['constraints']['target_schema_id'] ?? null;
+        if (is_string($schemaId)) {
+            return preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) === 1 ? self::currentRecord($database, $schemaId, $recordId, $scope) : null;
+        }
         $structureId = $field['constraints']['target_structure_id'] ?? null;
         if (!is_string($structureId) || preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) !== 1
             || !($this->structuresInstalled ??= $database instanceof Connection && $database->getSchemaBuilder()->hasTable(self::STRUCTURES))) {
@@ -526,13 +540,25 @@ final class RecordWriteRules
         if (count($found) !== 1 || $found[0]->archived_at !== null) {
             return null;
         }
+
+        return self::currentRecord($database, (string) $found[0]->storage_schema_id, $recordId, $scope);
+    }
+
+    /**
+     * The current version of a record of the schema: whether it is archived and its values; null when there is none
+     * (or it is of another scope).
+     *
+     * @return array{archived: bool, values: array<string, mixed>}|null
+     */
+    private static function currentRecord(ConnectionInterface $database, string $schemaId, string $recordId, ?string $scope): ?array
+    {
         $row = $database->table('larena_storage_records as heads')
             ->join('larena_storage_record_versions as versions', static function ($join): void {
                 $join->on('versions.schema_id', '=', 'heads.schema_id')
                     ->on('versions.record_id', '=', 'heads.record_id')
                     ->on('versions.revision', '=', 'heads.current_revision');
             })
-            ->where('heads.schema_id', (string) $found[0]->storage_schema_id)
+            ->where('heads.schema_id', $schemaId)
             ->where('heads.record_id', $recordId)
             ->first(['versions.values_json', 'versions.operation']);
         if (!$row instanceof stdClass) {
@@ -546,6 +572,101 @@ final class RecordWriteRules
         }
 
         return ['archived' => (string) $row->operation === self::ARCHIVING_OPERATION, 'values' => $values];
+    }
+
+    /**
+     * A schema version's references to packages' schemas (`target_schema_id`) name the schema itself or a schema of
+     * the same owner package, registered already: a package's records never point into another package's (Servers'
+     * request 2026-12-12). Asked when a schema or its next version is written, in that transaction.
+     *
+     * @param list<array<string, mixed>> $fields
+     * @throws StorageRejected storage_schema_record_target_invalid
+     */
+    public static function assertSchemaTargets(ConnectionInterface $database, string $schemaId, string $ownerPackage, array $fields): void
+    {
+        foreach ($fields as $field) {
+            $target = ($field['type'] ?? null) === 'record' ? ($field['constraints']['target_schema_id'] ?? null) : null;
+            if (!is_string($target) || $target === $schemaId) {
+                continue;
+            }
+            $owner = $database->table('larena_storage_schemas as schemas')
+                ->join('larena_storage_schema_versions as versions', static function ($join): void {
+                    $join->on('versions.schema_id', '=', 'schemas.schema_id')
+                        ->on('versions.version', '=', 'schemas.current_version');
+                })
+                ->where('schemas.schema_id', $target)
+                ->value('versions.owner_package');
+            if (!is_string($owner) || $owner !== $ownerPackage) {
+                throw new StorageRejected(self::SCHEMA_TARGET_INVALID);
+            }
+        }
+    }
+
+    /**
+     * Whether a record of a schema's current version names one of the records through a reference to a package's
+     * schema (`target_schema_id`): such a record is never purged (owner decision on record@1, 2026-10-04). References
+     * from the records themselves do not hold them; an archived record's do.
+     *
+     * @param list<string> $recordIds
+     */
+    public static function referencedFromSchemas(ConnectionInterface $database, string $schemaId, array $recordIds): bool
+    {
+        if ($recordIds === []) {
+            return false;
+        }
+        // A schema id and a record id hold no `%`; an `_` matching any letter only widens the look, and every row found
+        // is decoded and compared exactly.
+        $needle = '%"target_schema_id":' . json_encode($schemaId, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . '%';
+        $sources = $database->table('larena_storage_schemas as schemas')
+            ->join('larena_storage_schema_versions as versions', static function ($join): void {
+                $join->on('versions.schema_id', '=', 'schemas.schema_id')
+                    ->on('versions.version', '=', 'schemas.current_version');
+            })
+            ->where('versions.definition', 'like', $needle)
+            ->get(['schemas.schema_id', 'versions.definition'])
+            ->all();
+        $purged = array_fill_keys($recordIds, true);
+        foreach ($sources as $source) {
+            $definition = json_decode((string) $source->definition, true, 512, JSON_THROW_ON_ERROR);
+            $keys = [];
+            foreach (is_array($definition) && is_array($definition['fields'] ?? null) ? $definition['fields'] : [] as $field) {
+                if (is_array($field) && ($field['type'] ?? null) === 'record' && ($field['constraints']['target_schema_id'] ?? null) === $schemaId) {
+                    $keys[] = (string) $field['key'];
+                }
+            }
+            if ($keys === []) {
+                continue;
+            }
+            foreach (array_chunk($recordIds, self::REFERENCED_CHUNK) as $chunk) {
+                $rows = $database->table('larena_storage_records as heads')
+                    ->join('larena_storage_record_versions as versions', static function ($join): void {
+                        $join->on('versions.schema_id', '=', 'heads.schema_id')
+                            ->on('versions.record_id', '=', 'heads.record_id')
+                            ->on('versions.revision', '=', 'heads.current_revision');
+                    })
+                    ->where('heads.schema_id', (string) $source->schema_id)
+                    ->where(static function ($query) use ($chunk): void {
+                        foreach ($chunk as $recordId) {
+                            $query->orWhere('versions.values_json', 'like', '%"' . $recordId . '"%');
+                        }
+                    })
+                    ->get(['heads.record_id', 'versions.values_json'])
+                    ->all();
+                foreach ($rows as $row) {
+                    if ((string) $source->schema_id === $schemaId && isset($purged[(string) $row->record_id])) {
+                        continue;
+                    }
+                    $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
+                    foreach ($keys as $key) {
+                        if (is_array($values) && is_string($values[$key] ?? null) && isset($purged[$values[$key]])) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -164,6 +164,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 if ($this->database->table('larena_storage_schemas')->where('schema_id', $schemaId)->exists()) {
                     throw new StorageConflict('storage_schema_already_exists');
                 }
+                RecordWriteRules::assertSchemaTargets($this->database, $schemaId, $ownerPackage, $fields);
                 $version = 1;
                 $this->database->table('larena_storage_schemas')->insert([
                     'schema_id' => $schemaId,
@@ -414,6 +415,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 // The schema's rules over the values: its references, its keys (RecordWriteRules).
                 if (RecordWriteRules::governs($schemaVersion)) {
                     $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
+                    $this->assertReferencesReachable($schemaVersion, $actor, null, $normalizedValues);
                     $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
                 }
                 $this->assertCompositions($schemaVersion, $actor, [], $normalizedValues);
@@ -871,6 +873,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         try {
             return $this->database->transaction(function () use ($schemaId, $expected, $recordIds, $actor, $correlationId): int {
                 $this->rules->assertWritable((string) $schemaId, ...$recordIds);
+                // A record a package schema's reference names stays (owner decision on record@1, 2026-10-04).
+                if (RecordWriteRules::referencedFromSchemas($this->database, (string) $schemaId, $recordIds)) {
+                    throw new StorageRejected('storage_record_purge_referenced');
+                }
                 $heads = [];
                 foreach (array_chunk($recordIds, self::PURGE_CHUNK) as $chunk) {
                     foreach ($this->database->table('larena_storage_records')
@@ -1433,6 +1439,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 if ($governed) {
                     RecordWriteRules::assertCreateOnly($schemaVersion, $previous, $normalizedValues);
                     $this->rules->assertReferences($this->database, $schemaVersion, $previous, $normalizedValues, $operation);
+                    $this->assertReferencesReachable($schemaVersion, $actor, $previous, $normalizedValues);
                     $this->rules->writeKeys(
                         $this->database,
                         $schemaVersion,
@@ -2058,6 +2065,30 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private function timestamp(): string
     {
         return gmdate('Y-m-d H:i:s');
+    }
+
+    /**
+     * A reference to a package's schema (`target_schema_id`) that a write sets or changes names a record of a schema the
+     * writer reaches: a person limited by a short token names none in a schema closed to it. Refused as a target that is
+     * not there, so the refusal does not tell what the closed schema holds.
+     *
+     * @param array<string, mixed>|null $previous
+     * @param array<string, mixed> $next
+     * @throws StorageValuesRejected
+     */
+    private function assertReferencesReachable(StorageSchemaVersion $schema, string $actor, ?array $previous, #[\SensitiveParameter] array $next): void
+    {
+        foreach ($schema->fields as $field) {
+            $target = ($field['type'] ?? null) === 'record' ? ($field['constraints']['target_schema_id'] ?? null) : null;
+            $key = (string) $field['key'];
+            $value = $next[$key] ?? null;
+            if (!is_string($target) || !is_string($value) || $value === '' || ($previous[$key] ?? null) === $value) {
+                continue;
+            }
+            if (!$this->shortTokenSchemas->reaches($actor, $target)) {
+                throw new StorageValuesRejected([['field' => $key, 'rule' => RecordWriteRules::REFERENCE_UNAVAILABLE, 'detail' => null]]);
+            }
+        }
     }
 
     private function canonicalJson(mixed $value): string

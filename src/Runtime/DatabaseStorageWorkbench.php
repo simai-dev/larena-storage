@@ -4231,6 +4231,10 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                 || isset($positions[$position])) {
                 throw new StorageRejected('storage_workbench_structure_field_invalid');
             }
+            // A section's storage points to the section's storages (`target_structure_id`), never to a package's schema.
+            if (is_array($field['constraints'] ?? null) && array_key_exists('target_schema_id', $field['constraints'])) {
+                throw new StorageRejected('storage_workbench_structure_field_invalid');
+            }
             $keysSeen[$key] = true;
             $positions[$position] = true;
             $normalized[] = [
