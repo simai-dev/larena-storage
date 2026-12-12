@@ -21,6 +21,7 @@ use Throwable;
  * binds a DocumentPublishCheck, a publication and a rollback ask it first: a document the site would not show is refused `invalid`
  * with the check's diagnostics, and the draft stays as saved. Where it binds a DocumentSaveCheck, a save asks it for the
  * person saving: what they may not keep refuses the save `invalid` with the check's diagnostics, and nothing is written.
+ * A check that is also a DocumentSaveCanonical puts each document the save writes in the host's form first.
  */
 final readonly class DatabaseDocumentPorts
 {
@@ -66,6 +67,7 @@ final readonly class DatabaseDocumentPorts
 
         return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
             $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document),
-            $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current));
+            $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current),
+            $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null);
     }
 }
