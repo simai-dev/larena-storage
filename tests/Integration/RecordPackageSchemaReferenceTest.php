@@ -25,6 +25,9 @@ require_once __DIR__ . '/../Support/versioned-storage-fixture.php';
  *    there); the schema opened, the same write passes.
  * 4. The purge (owner decision on record@1): a record named by another record is never purged, archived or not; a
  *    record named only by the records purged with it is.
+ * 5. Without the right to read records (security review of 1.7.91), whoever writes: a record that is there, one that is
+ *    not, one archived and one of another schema are refused alike — the same exception, rule, detail and text.
+ * 6. The scope: a write with a scope names only a record of that scope; a record of no scope is of none.
  * A section's storage never names a package's schema: StorageWorkbenchWriteRulesTest.
  */
 
@@ -99,6 +102,49 @@ try {
     $opened = $storage->create('entity:limited', $entities, ['name' => 'Limited', 'client' => $alpha->ref()->recordId], $limited);
     $expect($opened->version->values['client'] === $alpha->ref()->recordId, 'the target opened, the same write passes');
 
+    // 5. Without the right to read records: one answer, whatever is named.
+    $noRead = new VersionedStorage($connection, PropertyTypeRegistry::builtIns(),
+        new VersionedStorageFixtureAuthorizer(['storage.record.create', 'storage.record.update']),
+        new AuditEventPipeline(new DefaultAuditRedactor(), [new VersionedStorageFixtureAuditSink()]), shortTokenSchemas: $schemas);
+    $answer = static function (callable $call): string {
+        try {
+            $call();
+        } catch (StorageValuesRejected $exception) {
+            return json_encode([$exception::class, $exception->reasonCode, $exception->getMessage(), $exception->violations], JSON_THROW_ON_ERROR);
+        }
+        throw new RuntimeException('a reference written without the right to read');
+    };
+    $archivedClient = $storage->create('client:archived', $clients, ['name' => 'Archived'], 'user:1');
+    $storage->transition('client:archived', $archivedClient->ref(), $clients, $archivedClient->version->values, 'delete', 'user:1');
+    $answers = [];
+    foreach (['there' => $beta->ref()->recordId, 'not there' => 'record-' . str_repeat('0', 32), 'archived' => $archivedClient->ref()->recordId,
+        'of another schema' => $item->ref()->recordId] as $case => $named) {
+        $answers[$case] = $answer(static fn () => $noRead->create('entity:no-read', $entities, ['name' => 'No read', 'client' => $named], 'user:2'));
+    }
+    $expect(count(array_unique($answers)) === 1, 'without the right to read, every target is answered alike: ' . json_encode($answers));
+    $expect(str_contains($answers['there'], RecordWriteRules::REFERENCE_UNAVAILABLE), 'as a target that is not there');
+    $expect($answers['there'] === $answer(static fn () => $storage->create('entity:none2', $entities, ['client' => 'record-' . str_repeat('0', 32)], 'user:1')),
+        'the very answer a reader gets for a record that is not there');
+    $entityNow = $storage->readAdminCurrentVersion('server_registration.legal_entity', 'entity:alpha', 'user:1');
+    $kept = $noRead->compareAndSwap('entity:alpha', $entityNow->ref, $entities, ['name' => 'Alpha kept'] + $entityNow->values, 'user:2');
+    $expect($kept->version->values['client'] === $alpha->ref()->recordId, 'a reference the change leaves as it was needs no reading');
+
+    // 6. The scope.
+    $scopedClients = $storage->registerSchemaVersion(['schema_id' => 'server_registration.scoped_client', 'owner_package' => $package,
+        'fields' => [$field('larena_scope_ref', 'string'), $field('name', 'string')]], null, 'user:1')->ref;
+    $scopedEntities = $storage->registerSchemaVersion(['schema_id' => 'server_registration.scoped_entity', 'owner_package' => $package,
+        'fields' => [$field('larena_scope_ref', 'string'), $field('client', 'record', ['target_schema_id' => 'server_registration.scoped_client'])]], null, 'user:1')->ref;
+    $ofAlpha = $storage->create('scoped:alpha', $scopedClients, ['larena_scope_ref' => 'scope:alpha', 'name' => 'A'], 'user:1');
+    $ofBeta = $storage->create('scoped:beta', $scopedClients, ['larena_scope_ref' => 'scope:beta', 'name' => 'B'], 'user:1');
+    $ofNone = $storage->create('scoped:none', $scopedClients, ['name' => 'None'], 'user:1');
+    $inAlpha = static fn (string $named): array => ['larena_scope_ref' => 'scope:alpha', 'client' => $named];
+    $expect($storage->create('scoped:a1', $scopedEntities, $inAlpha($ofAlpha->ref()->recordId), 'user:1')->version->values['client'] === $ofAlpha->ref()->recordId,
+        'a record of the write\'s scope is named');
+    foreach (['another scope' => $ofBeta, 'no scope' => $ofNone] as $case => $other) {
+        $expect($refusedWith(static fn () => $storage->create('scoped:x', $scopedEntities, $inAlpha($other->ref()->recordId), 'user:1'), $case)
+            === ['client:' . RecordWriteRules::REFERENCE_UNAVAILABLE], 'a record of ' . $case . ' is not the write\'s scope\'s');
+    }
+
     // 4. The purge.
     $expect($refusedWith(static fn () => $storage->purge([$alpha->ref()], 'user:1'), 'a named record')
         === ['storage_record_purge_referenced'], 'a record named by another record is never purged');
@@ -112,6 +158,15 @@ try {
     $delta = $storage->create('client:delta', $clients, ['name' => 'Delta'], 'user:1');
     $epsilon = $storage->create('client:epsilon', $clients, ['name' => 'Epsilon', 'parent' => $delta->ref()->recordId], 'user:1');
     $expect($storage->purge([$delta->ref(), $epsilon->ref()], 'user:1') >= 2, 'a record named only by the records purged with it is purged');
+    // A large purge (more than a hundred records) is the one pass over the referencing schema: the same answers.
+    $many = [];
+    for ($i = 0; $i < 105; $i++) {
+        $many[] = $storage->create('client:many-' . $i, $clients, ['name' => 'Many ' . $i], 'user:1')->ref();
+    }
+    $storage->create('entity:many', $entities, ['name' => 'Many LLC', 'client' => $many[104]->recordId], 'user:1');
+    $expect($refusedWith(static fn () => $storage->purge($many, 'user:1'), 'a large purge with a named record')
+        === ['storage_record_purge_referenced'], 'a large purge holding a named record is refused');
+    $expect($storage->purge(array_slice($many, 0, 104), 'user:1') >= 104, 'the same records but the named one are purged');
 
     echo "Storage record package schema references ok\n";
 } finally {

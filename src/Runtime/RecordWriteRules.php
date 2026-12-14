@@ -99,8 +99,11 @@ final class RecordWriteRules
     /** Why a schema version is refused whose reference names a package's schema it may not name. */
     public const SCHEMA_TARGET_INVALID = 'storage_schema_record_target_invalid';
 
-    /** How many record ids one look for references reading the versions asks at once. */
-    private const REFERENCED_CHUNK = 100;
+    /** How many current records of a referencing schema one page of the look for references reads. */
+    private const REFERENCED_PAGE = 1000;
+
+    /** Up to how many purged records the look for references is one query naming them. */
+    private const REFERENCED_FEW = 100;
     private const SCOPE_FIELD = 'larena_scope_ref';
 
     private ?bool $keysInstalled = null;
@@ -545,8 +548,13 @@ final class RecordWriteRules
     }
 
     /**
-     * The current version of a record of the schema: whether it is archived and its values; null when there is none
-     * (or it is of another scope).
+     * The current version of a record of the schema: whether it is archived and its values; null when there is none,
+     * or when the write has a scope and the record is not of it (security review of 1.7.91: a record without a scope
+     * is of no scope, so it is not the scope's either).
+     *
+     * The scope is asked of the one row read by its id, not in the query: it is a value of the record
+     * (`larena_scope_ref` in values_json, of no index), and a record id is one record, so asking it of that row is the
+     * same filter. A section's storage is also found by its scope (referenceTarget()).
      *
      * @return array{archived: bool, values: array<string, mixed>}|null
      */
@@ -566,8 +574,7 @@ final class RecordWriteRules
         }
         $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
         $values = is_array($values) ? $values : [];
-        $targetScope = $values[self::SCOPE_FIELD] ?? null;
-        if ($scope !== null && is_string($targetScope) && $targetScope !== $scope) {
+        if ($scope !== null && ($values[self::SCOPE_FIELD] ?? null) !== $scope) {
             return null;
         }
 
@@ -637,7 +644,11 @@ final class RecordWriteRules
             if ($keys === []) {
                 continue;
             }
-            foreach (array_chunk($recordIds, self::REFERENCED_CHUNK) as $chunk) {
+            // At most one look over the source per purge (security review of 1.7.91: a query of a hundred LIKEs per
+            // hundred records made a large purge read the source again and again). A few records: one query that
+            // finds the rows naming them. More: one pass over the source's current records, a page at a time, in
+            // which only the rows holding a reference in one of the keys are decoded.
+            if (count($recordIds) <= self::REFERENCED_FEW) {
                 $rows = $database->table('larena_storage_records as heads')
                     ->join('larena_storage_record_versions as versions', static function ($join): void {
                         $join->on('versions.schema_id', '=', 'heads.schema_id')
@@ -645,23 +656,64 @@ final class RecordWriteRules
                             ->on('versions.revision', '=', 'heads.current_revision');
                     })
                     ->where('heads.schema_id', (string) $source->schema_id)
-                    ->where(static function ($query) use ($chunk): void {
-                        foreach ($chunk as $recordId) {
+                    ->where(static function ($query) use ($recordIds): void {
+                        foreach ($recordIds as $recordId) {
                             $query->orWhere('versions.values_json', 'like', '%"' . $recordId . '"%');
                         }
                     })
                     ->get(['heads.record_id', 'versions.values_json'])
                     ->all();
-                foreach ($rows as $row) {
-                    if ((string) $source->schema_id === $schemaId && isset($purged[(string) $row->record_id])) {
-                        continue;
-                    }
-                    $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
-                    foreach ($keys as $key) {
-                        if (is_array($values) && is_string($values[$key] ?? null) && isset($purged[$values[$key]])) {
-                            return true;
+                if (self::namesAny($rows, (string) $source->schema_id === $schemaId, $keys, $purged)) {
+                    return true;
+                }
+                continue;
+            }
+            $last = '';
+            do {
+                $rows = $database->table('larena_storage_records as heads')
+                    ->join('larena_storage_record_versions as versions', static function ($join): void {
+                        $join->on('versions.schema_id', '=', 'heads.schema_id')
+                            ->on('versions.record_id', '=', 'heads.record_id')
+                            ->on('versions.revision', '=', 'heads.current_revision');
+                    })
+                    ->where('heads.schema_id', (string) $source->schema_id)
+                    ->where('heads.record_id', '>', $last)
+                    ->where(static function ($query) use ($keys): void {
+                        foreach ($keys as $key) {
+                            $query->orWhere('versions.values_json', 'like', '%' . json_encode($key, JSON_THROW_ON_ERROR) . ':"record-%');
                         }
-                    }
+                    })
+                    ->orderBy('heads.record_id')
+                    ->limit(self::REFERENCED_PAGE)
+                    ->get(['heads.record_id', 'versions.values_json'])
+                    ->all();
+                if (self::namesAny($rows, (string) $source->schema_id === $schemaId, $keys, $purged)) {
+                    return true;
+                }
+                $last = $rows === [] ? $last : (string) $rows[count($rows) - 1]->record_id;
+            } while (count($rows) === self::REFERENCED_PAGE);
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether one of the rows names a purged record in one of the keys; a purged record's own references do not hold it.
+     *
+     * @param array<array-key, stdClass> $rows with record_id and values_json
+     * @param list<string> $keys
+     * @param array<string, true> $purged
+     */
+    private static function namesAny(array $rows, bool $sameSchema, array $keys, array $purged): bool
+    {
+        foreach ($rows as $row) {
+            if ($sameSchema && isset($purged[(string) $row->record_id])) {
+                continue;
+            }
+            $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
+            foreach ($keys as $key) {
+                if (is_array($values) && is_string($values[$key] ?? null) && isset($purged[$values[$key]])) {
+                    return true;
                 }
             }
         }

@@ -182,4 +182,36 @@ storageViewExpect($ports->translateBlocks($bindingOf($picture->recordId), $actor
 $field = new DocumentPortBinding($scope, 'workbench.site_pages', $page->recordId, 'body_doc', $site, ['level' => 'page', 'ref' => 'x'], ['ru']);
 storageViewExpect($ports->translateBlocks($field, $actor, false)['reason'] === 'not-blocks', 'only the page document field');
 
+// A write the storage refuses: the person reads words, the code goes to the log (security review of 1.7.91).
+$workbench->createStructure($scope, ['structure_id' => 'workbench.locked_pages', 'label' => 'Locked pages', 'fields' => [
+    publishedSiteViewField('title', 10, 'string', 'public', ['max_length' => 200], false, true),
+    publishedSiteViewField('content_mode', 15, 'choice', 'public', ['options' => [['value' => 'text', 'label' => 'Text'], ['value' => 'blocks', 'label' => 'Blocks']]]),
+    publishedSiteViewField('blocks', 30, 'content', 'public'),
+    publishedSiteViewField('document', 40, 'composition', 'public'),
+], 'rules' => ['fields' => ['content_mode' => ['create_only' => true]]]], $actor);
+$logged = new class extends Psr\Log\AbstractLogger {
+    /** @var list<array{string, array<array-key, mixed>}> */
+    public array $lines = [];
+
+    public function log($level, string|Stringable $message, array $context = []): void
+    {
+        $this->lines[] = [(string) $message, $context];
+    }
+};
+$words = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader(), 'ru');
+$words->addLines(['admin.section.document_editor.translate.refused' => 'Страницу не удалось перевести.'], 'ru', 'larena-storage');
+$speaking = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, null, new SitePageBlocksGuard($runtime['read']), $words, $logged);
+$locked = $workbench->createRecord($scope, 'workbench.locked_pages', ['title' => 'Замок', 'content_mode' => 'blocks', 'blocks' => $article], $actor);
+$lockedBinding = new DocumentPortBinding($scope, 'workbench.locked_pages', $locked->recordId, 'document', $site,
+    ['level' => 'page', 'ref' => 'record:workbench.locked_pages/' . $locked->recordId . '/document'], ['ru', 'en']);
+$refusedWrite = $speaking->translateBlocks($lockedBinding, $actor, false);
+$said = json_encode($refusedWrite, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+storageViewExpect(($refusedWrite['reason'] ?? null) === 'invalid' && ($refusedWrite['diagnostics'][0]['message'] ?? null) === 'Страницу не удалось перевести.',
+    'the person reads words: ' . $said);
+storageViewExpect(!str_contains($said, 'storage_'), 'no code of Storage reaches the person: ' . $said);
+storageViewExpect(count($logged->lines) === 1 && $logged->lines[0][0] === 'storage_page_blocks_translation_refused'
+    && str_starts_with((string) ($logged->lines[0][1]['reason'] ?? ''), 'storage_'), 'the code is in the log: ' . json_encode($logged->lines));
+storageViewExpect($current($page->recordId)->revision >= 1 && $workbench->readRecord($scope, 'workbench.locked_pages', $locked->recordId, $actor)->revision === $locked->revision,
+    'and nothing is written');
+
 echo "SitePageBlocksTranslationTest passed.\n";

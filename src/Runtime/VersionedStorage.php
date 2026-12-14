@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Contracts\QueryScopeProvider;
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
 use Larena\Storage\Contracts\CompositionWriteCanonical;
@@ -415,8 +416,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, []);
                 // The schema's rules over the values: its references, its keys (RecordWriteRules).
                 if (RecordWriteRules::governs($schemaVersion)) {
-                    $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
+                    // Whether the writer may read the targets first: a target it may not read is refused before anything
+                    // about the target is looked at, as one that is not there.
                     $this->assertReferencesReachable($schemaVersion, $actor, null, $normalizedValues);
+                    $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
                     $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
                 }
                 $normalizedValues = $this->keptCompositions($schemaVersion, $actor, [], $normalizedValues);
@@ -1443,8 +1446,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $normalizedValues = $this->storedValues($schemaVersion, $expected->recordId, $values, $previous);
                 if ($governed) {
                     RecordWriteRules::assertCreateOnly($schemaVersion, $previous, $normalizedValues);
-                    $this->rules->assertReferences($this->database, $schemaVersion, $previous, $normalizedValues, $operation);
                     $this->assertReferencesReachable($schemaVersion, $actor, $previous, $normalizedValues);
+                    $this->rules->assertReferences($this->database, $schemaVersion, $previous, $normalizedValues, $operation);
                     $this->rules->writeKeys(
                         $this->database,
                         $schemaVersion,
@@ -2074,8 +2077,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
 
     /**
      * A reference to a package's schema (`target_schema_id`) that a write sets or changes names a record of a schema the
-     * writer reaches: a person limited by a short token names none in a schema closed to it. Refused as a target that is
-     * not there, so the refusal does not tell what the closed schema holds.
+     * writer may read, whoever writes (security review of 1.7.91): it holds `storage.record.read`, and a person limited
+     * by a short token reaches the schema. Asked before the target is looked at and refused exactly as a target that is
+     * not there (the same rule, no detail), so a writer who may not read the schema learns nothing of what it holds —
+     * neither whether a record is there, nor whether it is archived or of another owner.
      *
      * @param array<string, mixed>|null $previous
      * @param array<string, mixed> $next
@@ -2083,6 +2088,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
      */
     private function assertReferencesReachable(StorageSchemaVersion $schema, string $actor, ?array $previous, #[\SensitiveParameter] array $next): void
     {
+        $reads = null;
         foreach ($schema->fields as $field) {
             $target = ($field['type'] ?? null) === 'record' ? ($field['constraints']['target_schema_id'] ?? null) : null;
             $key = (string) $field['key'];
@@ -2090,10 +2096,22 @@ final readonly class VersionedStorage implements VersionedStorageContract
             if (!is_string($target) || !is_string($value) || $value === '' || ($previous[$key] ?? null) === $value) {
                 continue;
             }
-            if (!$this->shortTokenSchemas->reaches($actor, $target)) {
+            if (!($reads ??= $this->mayReadRecords($actor)) || !$this->shortTokenSchemas->reaches($actor, $target)) {
                 throw new StorageValuesRejected([['field' => $key, 'rule' => RecordWriteRules::REFERENCE_UNAVAILABLE, 'detail' => null]]);
             }
         }
+    }
+
+    /** Whether the actor holds `storage.record.read`: asked as every read of a record asks it (readVersion()). */
+    private function mayReadRecords(string $actor): bool
+    {
+        try {
+            $this->authorizer->assertAllowed($actor, 'storage.record.read');
+        } catch (AccessMutationRejected) {
+            return false;
+        }
+
+        return true;
     }
 
     private function canonicalJson(mixed $value): string
