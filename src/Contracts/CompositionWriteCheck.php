@@ -13,7 +13,9 @@ namespace Larena\Storage\Contracts;
  * VersionedStorage asks it in the transaction of every record version it writes, for each language of a `composition`
  * field whose document the write changes; a language the write leaves as it was is not asked. A refusal refuses the
  * write as a whole: StorageValuesRejected with the rule `source_not_allowed` on the field (REST answers 422), and
- * nothing is kept. A record's history imported as it was (VersionedStorage::importRecord()) is not asked.
+ * nothing is kept. A record's history imported (VersionedStorage::importRecord(), a SitePack) is asked too, for the
+ * importer: each version for the documents it changes from the version before, the first for all of them; a refusal
+ * imports nothing.
  *
  * No check bound: a write is not held back, as before.
  */

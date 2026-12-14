@@ -377,6 +377,8 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
                     ];
                 }
 
+                // The next version's references to packages' schemas name its own package's (RecordWriteRules).
+                RecordWriteRules::assertSchemaTargets($this->database, $plan->target->schemaId, $targetDefinition['owner_package'], $targetDefinition['fields']);
                 $now = $this->timestamp();
                 $updatedSchema = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $plan->source->schemaId)

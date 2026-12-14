@@ -165,6 +165,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 if ($this->database->table('larena_storage_schemas')->where('schema_id', $schemaId)->exists()) {
                     throw new StorageConflict('storage_schema_already_exists');
                 }
+                RecordWriteRules::assertSchemaTargets($this->database, $schemaId, $ownerPackage, $fields);
                 $version = 1;
                 $this->database->table('larena_storage_schemas')->insert([
                     'schema_id' => $schemaId,
@@ -415,6 +416,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 // The schema's rules over the values: its references, its keys (RecordWriteRules).
                 if (RecordWriteRules::governs($schemaVersion)) {
                     $this->rules->assertReferences($this->database, $schemaVersion, null, $normalizedValues, 'create');
+                    $this->assertReferencesReachable($schemaVersion, $actor, null, $normalizedValues);
                     $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
                 }
                 $normalizedValues = $this->keptCompositions($schemaVersion, $actor, [], $normalizedValues);
@@ -539,7 +541,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 foreach ($versions as $index => $values) {
                     /** @var array<string, mixed> $values */
                     // An unchanged encrypted value keeps the envelope of the version before.
-                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $normalizedValues);
+                    $before = $normalizedValues;
+                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $before);
+                    // Its page documents are the importer's, as a write's are (CompositionWriteCheck, in the host's form
+                    // first): each version is asked about what it changes from the version before, the first about all.
+                    $normalizedValues = $this->keptCompositions($schemaVersion, $actor, $before, $normalizedValues);
                     $valuesJson = $this->canonicalJson($normalizedValues);
                     $contentHash = hash('sha256', $valuesJson);
                     $revision = $index + 1;
@@ -872,6 +878,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         try {
             return $this->database->transaction(function () use ($schemaId, $expected, $recordIds, $actor, $correlationId): int {
                 $this->rules->assertWritable((string) $schemaId, ...$recordIds);
+                // A record a package schema's reference names stays (owner decision on record@1, 2026-10-04).
+                if (RecordWriteRules::referencedFromSchemas($this->database, (string) $schemaId, $recordIds)) {
+                    throw new StorageRejected('storage_record_purge_referenced');
+                }
                 $heads = [];
                 foreach (array_chunk($recordIds, self::PURGE_CHUNK) as $chunk) {
                     foreach ($this->database->table('larena_storage_records')
@@ -1434,6 +1444,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 if ($governed) {
                     RecordWriteRules::assertCreateOnly($schemaVersion, $previous, $normalizedValues);
                     $this->rules->assertReferences($this->database, $schemaVersion, $previous, $normalizedValues, $operation);
+                    $this->assertReferencesReachable($schemaVersion, $actor, $previous, $normalizedValues);
                     $this->rules->writeKeys(
                         $this->database,
                         $schemaVersion,
@@ -2061,6 +2072,30 @@ final readonly class VersionedStorage implements VersionedStorageContract
         return gmdate('Y-m-d H:i:s');
     }
 
+    /**
+     * A reference to a package's schema (`target_schema_id`) that a write sets or changes names a record of a schema the
+     * writer reaches: a person limited by a short token names none in a schema closed to it. Refused as a target that is
+     * not there, so the refusal does not tell what the closed schema holds.
+     *
+     * @param array<string, mixed>|null $previous
+     * @param array<string, mixed> $next
+     * @throws StorageValuesRejected
+     */
+    private function assertReferencesReachable(StorageSchemaVersion $schema, string $actor, ?array $previous, #[\SensitiveParameter] array $next): void
+    {
+        foreach ($schema->fields as $field) {
+            $target = ($field['type'] ?? null) === 'record' ? ($field['constraints']['target_schema_id'] ?? null) : null;
+            $key = (string) $field['key'];
+            $value = $next[$key] ?? null;
+            if (!is_string($target) || !is_string($value) || $value === '' || ($previous[$key] ?? null) === $value) {
+                continue;
+            }
+            if (!$this->shortTokenSchemas->reaches($actor, $target)) {
+                throw new StorageValuesRejected([['field' => $key, 'rule' => RecordWriteRules::REFERENCE_UNAVAILABLE, 'detail' => null]]);
+            }
+        }
+    }
+
     private function canonicalJson(mixed $value): string
     {
         return $this->normalizer->canonicalJson($value);
@@ -2119,8 +2154,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
      * Every page document the write changes is asked of the host (CompositionWriteCheck), each language on its own; a
      * language the write leaves as it was is not asked, so a write that does not touch the document goes as before.
      * A refusal refuses the write: the fields with what their writer may not keep (`source_not_allowed`). A check that
-     * is also a CompositionWriteCanonical puts each such document in the host's form first; the values are then held
-     * to the record's size cap again.
+     * is also a CompositionWriteCanonical puts each such document in the host's form first; each field it changed is
+     * then held to its type again (a document's nodes and bytes, the field's constraints) and the values to the record's
+     * size cap.
      *
      * @param array<string, mixed> $previous the values before the write (none for a new record)
      * @param array<string, mixed> $next the values as they would be kept
@@ -2131,7 +2167,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         if ($this->compositionWrites === null) {
             return $next;
         }
-        $formed = false;
+        /** @var array<string, true> $formed the fields the host's form changed */
+        $formed = [];
         // The check is resolved at the first document the write changes: a write that changes none builds nothing.
         $check = null;
         $violations = [];
@@ -2154,7 +2191,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     if ($formedDocument !== $document) {
                         $document = $formedDocument;
                         $next[$key][$language] = $document;
-                        $formed = true;
+                        $formed[$key] = true;
                     }
                 }
                 foreach ($check->refusals($actor, (string) $language, $document, $kept) as $entry) {
@@ -2168,7 +2205,20 @@ final readonly class VersionedStorage implements VersionedStorageContract
         if ($violations !== []) {
             throw new StorageValuesRejected($violations);
         }
-        if ($formed && strlen($this->canonicalJson($next)) > DatabaseStorageWorkbench::MAX_VALUES_BYTES) {
+        // The host's form is a little longer: each field it changed is held to its type again (a document's nodes and
+        // bytes, the field's own constraints), as the write held it, then the values to the record's cap.
+        foreach ($schema->fields as $field) {
+            $key = $field['key'] ?? null;
+            if (!is_string($key) || !isset($formed[$key])) {
+                continue;
+            }
+            $result = $this->propertyTypes->normalizeAndValidate('composition', (int) ($field['type_version'] ?? 1), $next[$key],
+                is_array($field['constraints'] ?? null) ? $field['constraints'] : []);
+            if (!$result->canBePersistedByOwner()) {
+                throw new StorageValuesRejected([['field' => $key, 'rule' => StorageValuesRejected::FIELD_INVALID, 'detail' => $result->errors[0] ?? null]]);
+            }
+        }
+        if ($formed !== [] && strlen($this->canonicalJson($next)) > DatabaseStorageWorkbench::MAX_VALUES_BYTES) {
             throw new StorageRejected('storage_workbench_record_values_too_large');
         }
 

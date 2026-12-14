@@ -339,13 +339,14 @@ assert($access->export(StorageDataWrites::CAPABILITY)->allowed && !$access->writ
 $routes = (string) file_get_contents(__DIR__ . '/../../routes/admin/storage-section.php');
 assert(str_contains($routes, '$write = class_exists(StorageDataWrites::GUARD_CLASS) ? [StorageDataWrites::MIDDLEWARE] : [];'));
 foreach (['dispatch', 'structure.dispatch', 'field-change.cancel', 'encryption.rotate', 'encryption.retry', 'import.preview', 'import.apply',
-    'jobs.apply', 'sitepack.import.upload', 'sitepack.import.plan', 'sitepack.import.apply', 'sitepack.import.cancel', 'sitepack.import.retry'] as $name) {
+    'jobs.apply', 'sitepack.import.upload', 'sitepack.import.plan', 'sitepack.import.apply', 'sitepack.import.cancel', 'sitepack.import.retry',
+    'document.translate', 'document.clear-draft'] as $name) {
     assert(str_contains($routes, "->name('" . $name . "')->middleware(\$write);"), 'a write route takes the data rules: ' . $name);
 }
 foreach (['jobs.export', 'sitepack.export', 'reveal', 'jobs.download', 'sitepack.download', 'records', 'index'] as $name) {
     assert(str_contains($routes, "->name('" . $name . "');"), 'an export or reading route does not: ' . $name);
 }
-assert(substr_count($routes, '->middleware($write)') === 13);
+assert(substr_count($routes, '->middleware($write)') === 15);
 
 // 4. A removed addon: its storages refuse every write and keep their data; Storage's own storages go on.
 [$gateway, , $access] = $section([], '2026-11-26T12:00:00+00:00');
