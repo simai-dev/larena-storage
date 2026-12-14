@@ -47,6 +47,12 @@ final readonly class SitePageRules
 
     public const SLUG_PUBLISHED = 'site_page_slug_published';
 
+    /**
+     * A page whose language shows its «Блоки страницы» would show the page editor's document there instead
+     * (SitePageBlocksGuard): refused on every path a page is published by, until the blocks are moved into the editor.
+     */
+    public const DOCUMENT_REPLACES_BLOCKS = SitePageBlocksGuard::REPLACES_BLOCKS;
+
     /** @param Closure(): list<string> $reserved the first segments the application answers */
     public function __construct(
         private SitePageTree $tree,
@@ -56,6 +62,7 @@ final readonly class SitePageRules
         private ?SiteLanguages $languages = null,
         private ?SiteRecordAddresses $records = null,
         private ?Closure $documentRefused = null,
+        private ?SitePageBlocksGuard $blocks = null,
     ) {
     }
 
@@ -149,6 +156,11 @@ final readonly class SitePageRules
             if ($document !== null && ($this->documentRefused)($recordId, $locale, $document) === true) {
                 return self::DOCUMENT_NOT_SHOWN;
             }
+        }
+        // A document does not take the place of the page's «Блоки страницы» until they are moved into the editor.
+        $why = $this->blocks?->whyNotPublish($schemaId, $recordId, $site, $locale, $revision);
+        if ($why !== null) {
+            return $why;
         }
         $slug = $this->read->keyValuesAt($schemaId, [['record_id' => $recordId, 'revision' => $revision]], $locale, SitePagePath::SLUG_FIELD)[$recordId] ?? '';
         if ($slug === '') {

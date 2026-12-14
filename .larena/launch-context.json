@@ -572,7 +572,9 @@
     "src/SitePage/Blocks/MenuBlock.php",
     "src/SitePage/Blocks/RecordsBlock.php",
     "src/SitePage/Blocks/SafeLink.php",
-    "tests/Unit/SiteDataBlocksTest.php"
+    "tests/Unit/SiteDataBlocksTest.php",
+    "src/SitePage/SitePageBlocksGuard.php",
+    "tests/Integration/DocumentPortPageBlocksTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

@@ -9,6 +9,8 @@ use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 use InvalidArgumentException;
 use Throwable;
 
@@ -22,6 +24,11 @@ use Throwable;
  * with the check's diagnostics, and the draft stays as saved. Where it binds a DocumentSaveCheck, a save asks it for the
  * person saving: what they may not keep refuses the save `invalid` with the check's diagnostics, and nothing is written.
  * A check that is also a DocumentSaveCanonical puts each document the save writes in the host's form first.
+ *
+ * A site page's document (SitePagesStorage::DOCUMENT_FIELD) in a language where the page shows its «Блоки страницы»
+ * (SitePageBlocksGuard::languages(): the editor does not read them yet) is neither saved nor published: both are
+ * refused `invalid` with the diagnostic `replaces-page-blocks`, nothing is written and the page's blocks stay as they
+ * are; a load names those languages in `not_shown`, as it names a block the site would not show.
  */
 final readonly class DatabaseDocumentPorts
 {
@@ -33,7 +40,30 @@ final readonly class DatabaseDocumentPorts
         private ?LocalizedValues $translations = null,
         private ?DocumentPublishCheck $publishCheck = null,
         private ?DocumentSaveCheck $saveCheck = null,
+        private ?SitePageBlocksGuard $blocks = null,
+        private ?\Illuminate\Contracts\Translation\Translator $translator = null,
     ) {
+    }
+
+    /**
+     * The languages in which this element is a site page's document over «Блоки страницы» the page shows: there no
+     * document is saved or published (SitePageBlocksGuard). Empty for any other element, or when it cannot be read.
+     *
+     * @return list<string>
+     */
+    public function blocksKept(DocumentPortBinding $binding, string $actor): array
+    {
+        if ($this->blocks === null || $binding->fieldKey !== SitePagesStorage::DOCUMENT_FIELD) {
+            return [];
+        }
+        try {
+            $record = $this->workbench->readRecord($binding->scopeRef, $binding->structureId, $binding->recordId, $actor);
+            $schemaId = $this->workbench->readStructure($binding->scopeRef, $binding->structureId, $actor)->schema->schemaId;
+
+            return $this->blocks->languages($schemaId, $binding->recordId, $record->revision, $binding->siteScopeRef, $binding->languages);
+        } catch (Throwable) {
+            return [];
+        }
     }
 
     public function open(DocumentPortBinding $binding, ?string $actor): DocumentPort
@@ -64,10 +94,30 @@ final readonly class DatabaseDocumentPorts
 
         $check = $this->publishCheck;
         $saving = $this->saveCheck;
+        $publishing = $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document);
+        $keeping = $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current);
+        $kept = $this->blocksKept($binding, $actor);
+        if ($kept !== []) {
+            // The page's blocks stay: no document is kept or put out in their place, whatever else the host checks.
+            $refusal = fn (string $language): array => [['code' => SitePageBlocksGuard::PORT_CODE, 'path' => '/values/' . $language,
+                'reason' => SitePageBlocksGuard::REPLACES_BLOCKS, 'message' => $this->word('blocks_kept')]];
+            $publishing = static fn (string $language, array $document): array => in_array($language, $kept, true)
+                ? $refusal($language) : ($check === null ? [] : $check->refusals($binding, $language, $document));
+            $keeping = static fn (string $language, array $document, array $current): array => in_array($language, $kept, true)
+                ? $refusal($language) : ($saving === null ? [] : $saving->refusals($binding, $actor, $language, $document, $current));
+        }
 
         return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
-            $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document),
-            $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current),
+            $publishing, $keeping,
             $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null);
+    }
+
+    /** The words a person is told, in the reader's language; the key itself where no translator answers. */
+    private function word(string $key): string
+    {
+        $full = 'larena-storage::admin.section.document_editor.' . $key;
+        $word = $this->translator?->get($full);
+
+        return is_string($word) && $word !== $full ? $word : $key;
     }
 }
