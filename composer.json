@@ -175,6 +175,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/DocumentPortSaveCheckTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/DocumentPortPageBlocksTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SitePageBlocksTranslationTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/DocumentPortPageBlocksDraftTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageCompositionWriteCheckTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PublishedSiteViewRebuildTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PublishedSiteViewReadTest.php",

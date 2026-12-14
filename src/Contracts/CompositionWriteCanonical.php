@@ -11,8 +11,8 @@ namespace Larena\Storage\Contracts;
  * CompositionWriteCheck may also implement this.
  *
  * VersionedStorage asks it in the transaction of the write, for each language of a `composition` field whose document
- * the write changes, before the check, which then sees the document as it is kept; the record's values are held to
- * their size cap again. It changes the words of a document, never what the writer may keep: the check still decides.
+ * the write changes, before the check, which then sees the document as it is kept; each field it changed is held to
+ * its type again (a document's nodes and bytes, the field's constraints) and the record's values to their size cap. It changes the words of a document, never what the writer may keep: the check still decides.
  * A language the write leaves as it was is not asked.
  */
 interface CompositionWriteCanonical

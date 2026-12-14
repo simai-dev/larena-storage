@@ -178,9 +178,11 @@ foreach (['ru' => ['видимые колонки', 'все поля', 'кром
 // view port and the CSV export left the Root application on 2026-11-10).
 $workbenchRoutes = (string) file_get_contents(__DIR__ . '/../../routes/admin/workbench.php');
 // Two more since 2026-11-23: the page editor's document port and its pictures, under the section's middleware.
-// One more since 2026-12-12: «Перевести» of a page made of «Блоки страницы», a write route of the section.
-assert(substr_count($routeSource, 'Route::post(') === 27 && substr_count($workbenchRoutes, 'Route::post(') === 2);
+// One more since 2026-12-12: «Перевести» of a page made of «Блоки страницы», a write route of the section; and
+// «Убрать черновик документа» (review of 1.7.88), which writes the page: both under the data rules.
+assert(substr_count($routeSource, 'Route::post(') === 28 && substr_count($workbenchRoutes, 'Route::post(') === 2);
 assert(str_contains($routeSource, '->name(\'document.translate\')->middleware($write);'));
+assert(str_contains($routeSource, '->name(\'document.clear-draft\')->middleware($write);'));
 assert(str_contains($routeSource, "->where(\$documentWhere)->name('larena.storage-section.document-port');")
     && str_contains($routeSource, "->where(\$documentWhere)->name('larena.storage-section.document-media');"));
 // The records list's data view port and its CSV export: one owner port for the section and the stand, under the

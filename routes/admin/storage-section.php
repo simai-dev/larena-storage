@@ -85,6 +85,9 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
             // «Перевести»: a page made of «Блоки страницы» into a draft of its document, one page at a time.
             Route::post('/{structure}/{record}/document/{field}/translate', [StorageDocumentEditorController::class, 'translate'])
                 ->where(['structure' => $structure, 'record' => 'record-[a-f0-9]{32}', 'field' => '[a-z][a-z0-9_]{0,63}'])->name('document.translate')->middleware($write);
+            // «Убрать черновик документа»: the editor's document out of the draft of a page made of «Блоки страницы».
+            Route::post('/{structure}/{record}/document/{field}/clear-draft', [StorageDocumentEditorController::class, 'clearDraft'])
+                ->where(['structure' => $structure, 'record' => 'record-[a-f0-9]{32}', 'field' => '[a-z][a-z0-9_]{0,63}'])->name('document.clear-draft')->middleware($write);
             // The storage's settings as lists (owner decision 2026-10-16): its fields as records of a host port.
             Route::post('/{structure}/schema-port', [StorageSectionController::class, 'schemaPort'])->where('structure', $structure)->name('schema-port');
         });

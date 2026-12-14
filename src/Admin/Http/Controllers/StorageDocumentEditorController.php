@@ -56,6 +56,9 @@ final readonly class StorageDocumentEditorController
     /** The session key of what the last «Перевести» told the person. */
     private const FLASH = 'larena_storage_document_translate';
 
+    /** The session key of what the last «Убрать черновик документа» told the person. */
+    private const DRAFT_FLASH = 'larena_storage_document_draft';
+
     public function __construct(
         private StorageDocumentEditor $editor,
         private Config $config,
@@ -90,10 +93,13 @@ final readonly class StorageDocumentEditorController
         if ($this->editor->blocksKept($actor, $bound['binding']) !== []) {
             // A page made of «Блоки страницы»: the editor does not read them yet and would open it empty, and its
             // publication would take the page's place on the site. The page says why instead of an editor.
-            $parts = [...$parts, ...$this->flashed($request)];
+            $parts = [...$parts, ...$this->flashed($request), ...$this->draftFlashed($request)];
             $parts[] = AdminSfElement::alert($this->word('blocks_kept'), 'warning', $this->word('blocks_kept_title'));
             if ($rights['save']) {
                 $parts[] = $this->translatePanel($request, $base, $bound['binding']->languages[0] ?? '', $this->editor->hasDocument($actor, $bound['binding']));
+            }
+            if ($rights['save'] && $this->editor->draftKept($actor, $bound['binding'])) {
+                $parts[] = $this->clearPanel($request, $base);
             }
             StorageSectionController::breadcrumbs($request, ['label' => $bound['structure_label']], $structure, $this->sectionPath(), $heading);
 
@@ -154,6 +160,38 @@ final readonly class StorageDocumentEditorController
             $request->session()->flash(self::FLASH, ($result['answer'] ?? null) === 'translated'
                 ? ['type' => 'success', 'text' => $this->word('translate.translated', ['nodes' => (string) $result['nodes']])]
                 : ['type' => 'danger', 'text' => $this->refusal($result)]);
+        }
+
+        return new RedirectResponse($base, 303);
+    }
+
+    /**
+     * «Убрать черновик документа»: the editor's document out of the draft of a page made of «Блоки страницы»
+     * (StorageDocumentEditor::clearDraft()), asked to confirm first on the page, then back to the page saying what was
+     * done. The blocks and the revision out on the site stay; a reader who may not save the page gets 403.
+     */
+    public function clearDraft(Request $request, string $structure, string $record, string $field): RedirectResponse
+    {
+        $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
+        $bound = $this->editor->bind($actor, $structure, $record, $field);
+        if ($bound === 'access-denied') {
+            throw new AccessDeniedHttpException('storage_document_editor_denied');
+        }
+        if (is_string($bound)) {
+            throw new NotFoundHttpException('storage_document_editor_unknown');
+        }
+        $result = $this->editor->clearDraft($actor, $bound['binding']);
+        if (($result['reason'] ?? null) === 'access-denied') {
+            throw new AccessDeniedHttpException('storage_document_editor_denied');
+        }
+        $base = $this->sectionPath() . '/' . rawurlencode($structure) . '/' . rawurlencode($record) . '/document/' . rawurlencode($field);
+        if ($request->hasSession()) {
+            $reason = is_string($result['reason'] ?? null) ? $result['reason'] : 'storage-unavailable';
+            $key = 'clear_draft.reasons.' . $reason;
+            $refusal = $this->word($key);
+            $request->session()->flash(self::DRAFT_FLASH, ($result['answer'] ?? null) === 'cleared'
+                ? ['type' => 'success', 'text' => $this->word('clear_draft.cleared')]
+                : ['type' => 'danger', 'text' => $refusal === 'larena-storage::admin.section.document_editor.' . $key ? $this->word('clear_draft.reasons.storage-unavailable') : $refusal]);
         }
 
         return new RedirectResponse($base, 303);
@@ -367,6 +405,38 @@ final readonly class StorageDocumentEditorController
             'max' => (string) \Larena\Property\Runtime\CompositionDocument::MAX_NODES, 'details' => implode('; ', $details)]);
 
         return $word === 'larena-storage::admin.section.document_editor.' . $key ? $this->word('translate.reasons.storage-unavailable') : $word;
+    }
+
+    /**
+     * «Убрать черновик документа» of a page made of blocks whose draft keeps a document: what it does, and its button,
+     * which asks first (the Framework question window, data-larena-confirm-*).
+     */
+    private function clearPanel(Request $request, string $base): AdminNode
+    {
+        $token = $request->hasSession() ? (string) $request->session()->token() : '';
+        $form = new AdminElement('form', ['method' => 'post', 'action' => $base . '/clear-draft', 'data-larena-document-clear-draft' => null,
+            'data-larena-confirm-submit' => $this->word('clear_draft.question'), 'data-larena-confirm-accept' => $this->word('clear_draft.button'),
+            'data-larena-confirm-danger' => '1'], [
+            new AdminElement('input', ['type' => 'hidden', 'name' => '_token', 'value' => $token, 'autocomplete' => 'off']),
+            AdminControls::submitNode($this->word('clear_draft.button'), 'danger'),
+        ]);
+
+        return new AdminElement('section', ['class' => 'larena-panel flex flex-col gap-1', 'aria-labelledby' => 'storage-document-clear-draft'], [
+            new AdminElement('h2', ['id' => 'storage-document-clear-draft'], $this->word('clear_draft.title')),
+            new AdminElement('p', [], $this->word('clear_draft.text')),
+            $form,
+        ]);
+    }
+
+    /** @return list<AdminNode> what the last «Убрать черновик документа» told the person */
+    private function draftFlashed(Request $request): array
+    {
+        $said = $request->hasSession() ? $request->session()->get(self::DRAFT_FLASH) : null;
+        if (!is_array($said) || !is_string($said['text'] ?? null) || !in_array($said['type'] ?? null, ['success', 'danger'], true)) {
+            return [];
+        }
+
+        return [new AdminElement('div', ['role' => $said['type'] === 'success' ? 'status' : 'alert'], [AdminSfElement::alert($said['text'], $said['type'])])];
     }
 
     private function actor(Request $request): ?string

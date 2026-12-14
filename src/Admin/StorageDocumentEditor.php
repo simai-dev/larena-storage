@@ -169,6 +169,45 @@ final readonly class StorageDocumentEditor
     }
 
     /**
+     * Whether the page's draft keeps a document with content where the page shows its «Блоки страницы»: such a draft is
+     * not published (SitePageBlocksGuard), and the person who may save the page is offered «Убрать черновик документа».
+     * An empty document there does not hold the page back (SitePageDocument::of()), so it is not offered for one.
+     */
+    public function draftKept(string $actor, DocumentPortBinding $binding): bool
+    {
+        $kept = $this->ports->blocksKept($binding, $actor);
+        if ($kept === []) {
+            return false;
+        }
+        try {
+            $field = $this->workbench->readRecord($binding->scopeRef, $binding->structureId, $binding->recordId, $actor)->values[$binding->fieldKey] ?? null;
+        } catch (Throwable) {
+            return false;
+        }
+        if (is_string($field) && $field !== '') {
+            $field = json_decode($field, true);
+        }
+        foreach ($kept as $language) {
+            $document = is_array($field) ? ($field[$language] ?? null) : null;
+            if (is_array($document) && $document !== [] && !\Larena\Storage\SitePage\SitePageDocument::empty($document)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * «Убрать черновик документа»: DatabaseDocumentPorts::clearDraft() for the person.
+     *
+     * @return array<string, mixed>
+     */
+    public function clearDraft(string $actor, DocumentPortBinding $binding): array
+    {
+        return $this->ports->clearDraft($binding, $actor);
+    }
+
+    /**
      * Whether the record's page shows this reader the record's history: the read that page itself makes (the
      * workbench's recordHistory, `storage.workbench.record.history` in the record's scope), asked for one version. A
      * reader it refuses is refused the record's page too, so the editor offers them no «История».
