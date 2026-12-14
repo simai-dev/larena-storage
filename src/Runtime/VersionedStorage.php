@@ -13,6 +13,7 @@ use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
+use Larena\Storage\Contracts\CompositionWriteCanonical;
 use Larena\Storage\Contracts\CompositionWriteCheck;
 use Larena\Storage\Contracts\StoragePublicProjection;
 use Larena\Storage\Contracts\StorageRecordHistoryPage;
@@ -418,7 +419,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     $this->assertReferencesReachable($schemaVersion, $actor, null, $normalizedValues);
                     $this->rules->writeKeys($this->database, $schemaVersion, $recordId, null, RecordWriteRules::keysOf($schemaVersion, $normalizedValues, false));
                 }
-                $this->assertCompositions($schemaVersion, $actor, [], $normalizedValues);
+                $normalizedValues = $this->keptCompositions($schemaVersion, $actor, [], $normalizedValues);
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
                 $now = $this->timestamp();
@@ -1449,7 +1450,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     );
                 }
                 if ($composed) {
-                    $this->assertCompositions($schemaVersion, $actor, $previous, $normalizedValues);
+                    $normalizedValues = $this->keptCompositions($schemaVersion, $actor, $previous, $normalizedValues);
                 }
                 $valuesJson = $this->canonicalJson($normalizedValues);
                 $contentHash = hash('sha256', $valuesJson);
@@ -2148,16 +2149,20 @@ final readonly class VersionedStorage implements VersionedStorageContract
     /**
      * Every page document the write changes is asked of the host (CompositionWriteCheck), each language on its own; a
      * language the write leaves as it was is not asked, so a write that does not touch the document goes as before.
-     * A refusal refuses the write: the fields with what their writer may not keep (`source_not_allowed`).
+     * A refusal refuses the write: the fields with what their writer may not keep (`source_not_allowed`). A check that
+     * is also a CompositionWriteCanonical puts each such document in the host's form first; the values are then held
+     * to the record's size cap again.
      *
      * @param array<string, mixed> $previous the values before the write (none for a new record)
      * @param array<string, mixed> $next the values as they would be kept
+     * @return array<string, mixed> the values as they are kept
      */
-    private function assertCompositions(StorageSchemaVersion $schema, string $actor, array $previous, array $next): void
+    private function keptCompositions(StorageSchemaVersion $schema, string $actor, array $previous, array $next): array
     {
         if ($this->compositionWrites === null) {
-            return;
+            return $next;
         }
+        $formed = false;
         // The check is resolved at the first document the write changes: a write that changes none builds nothing.
         $check = null;
         $violations = [];
@@ -2173,7 +2178,15 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 }
                 $check ??= $this->compositionCheck() ?? false;
                 if ($check === false) {
-                    return;
+                    return $next;
+                }
+                if ($check instanceof CompositionWriteCanonical) {
+                    $formedDocument = $check->canonical($actor, (string) $language, $document);
+                    if ($formedDocument !== $document) {
+                        $document = $formedDocument;
+                        $next[$key][$language] = $document;
+                        $formed = true;
+                    }
                 }
                 foreach ($check->refusals($actor, (string) $language, $document, $kept) as $entry) {
                     $code = is_string($entry['code'] ?? null) ? $entry['code'] : null;
@@ -2186,5 +2199,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
         if ($violations !== []) {
             throw new StorageValuesRejected($violations);
         }
+        if ($formed && strlen($this->canonicalJson($next)) > DatabaseStorageWorkbench::MAX_VALUES_BYTES) {
+            throw new StorageRejected('storage_workbench_record_values_too_large');
+        }
+
+        return $next;
     }
 }

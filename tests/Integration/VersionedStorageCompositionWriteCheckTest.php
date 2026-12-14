@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Larena\Audit\Runtime\AuditEventPipeline;
 use Larena\Audit\Runtime\DefaultAuditRedactor;
 use Larena\Property\Runtime\PropertyTypeRegistry;
+use Larena\Storage\Contracts\CompositionWriteCanonical;
 use Larena\Storage\Contracts\CompositionWriteCheck;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Runtime\VersionedStorage;
@@ -104,6 +105,42 @@ try {
         ['title' => 'Главное', 'document' => ['ru' => $document('ru', 'secret'), 'en' => $document('en', 'secret')]], 'user:2');
     $expect(json_encode($check->asked) === json_encode([['user:2', 'en', ['ru']]]), 'only the changed language is asked, with what the field held: ' . json_encode($check->asked));
     $expect($kept->version->ref->revision === 4, 'the write the host lets through is kept');
+
+    // A check that is also the host's form (CompositionWriteCanonical): a changed document is kept in the host's words
+    // (here «host» becomes «larena/storage»), on a create and an update alike; the check sees it so.
+    $formed = new class implements CompositionWriteCheck, CompositionWriteCanonical {
+        /** @var list<string> */
+        public array $seen = [];
+
+        public function canonical(string $actor, string $language, array $document): array
+        {
+            return json_decode(str_replace('"host"', '"larena\\/storage"', (string) json_encode($document)), true);
+        }
+
+        public function refusals(string $actor, string $language, array $document, array $kept): array
+        {
+            $this->seen[] = $document['root']['slots']['default'][0]['data']['content'][0]['value'] ?? '';
+
+            return [];
+        }
+    };
+    $forming = new VersionedStorage(
+        $connection,
+        PropertyTypeRegistry::builtIns(),
+        new VersionedStorageFixtureAuthorizer(),
+        new AuditEventPipeline(new DefaultAuditRedactor(), [new VersionedStorageFixtureAuditSink()]),
+        compositionWrites: static fn (): CompositionWriteCheck => $formed,
+    );
+    $stored = static function (string $recordId) use ($connection): mixed {
+        $row = $connection->table('larena_storage_record_versions')->where('record_id', $recordId)->orderByDesc('revision')->first();
+
+        return json_decode((string) $row->values_json, true)['document']['ru']['root']['slots']['default'][0]['data']['content'][0]['value'] ?? null;
+    };
+    $made = $forming->create('page:2', $schema, ['title' => 'Форма', 'document' => ['ru' => $document('ru', 'host')]], 'user:2');
+    $expect($stored($made->ref()->recordId) === 'larena/storage', 'a create keeps the host\'s form: ' . json_encode($stored($made->ref()->recordId)));
+    $changed = $forming->compareAndSwap('page:2', $made->ref(), $schema, ['title' => 'Форма', 'document' => ['ru' => $document('ru', 'host')]], 'user:2');
+    $expect($stored($made->ref()->recordId) === 'larena/storage' && $changed->version->ref->revision === 2, 'an update keeps it too');
+    $expect($formed->seen === ['larena/storage', 'larena/storage'], 'the check sees the document as it is kept: ' . json_encode($formed->seen));
 
     echo "VersionedStorageCompositionWriteCheckTest passed.\n";
 } finally {

@@ -62,7 +62,10 @@ final readonly class StorageDocumentEditorController
     ) {
     }
 
-    /** The page: the editor of the record's page document, or what keeps it from opening. */
+    /**
+     * The page: the editor of the record's page document, or what keeps it from opening — a site page that shows its
+     * «Блоки страницы» is not opened in the editor (StorageDocumentEditor::blocksKept()).
+     */
     public function page(Request $request, string $structure, string $record, string $field): View|Response
     {
         $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
@@ -79,6 +82,20 @@ final readonly class StorageDocumentEditorController
         $heading = $bound['record_title'] . ' — ' . $bound['field_label'];
 
         $parts = [];
+        if ($this->editor->blocksKept($actor, $bound['binding']) !== []) {
+            // A page made of «Блоки страницы»: the editor does not read them yet and would open it empty, and its
+            // publication would take the page's place on the site. The page says why instead of an editor.
+            $parts[] = AdminSfElement::alert($this->word('blocks_kept'), 'warning', $this->word('blocks_kept_title'));
+            StorageSectionController::breadcrumbs($request, ['label' => $bound['structure_label']], $structure, $this->sectionPath(), $heading);
+
+            return $this->views->make('larena-storage::admin.document-editor', [
+                'structureId' => $structure,
+                'heading' => $heading,
+                'structureLabel' => $bound['structure_label'],
+                'recordPath' => $recordPath,
+                'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
+            ]);
+        }
         if (!$rights['save']) {
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
