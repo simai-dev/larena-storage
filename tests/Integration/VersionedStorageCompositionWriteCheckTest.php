@@ -163,6 +163,27 @@ try {
     $seen = array_slice($formed->seen, $seenFrom);
     $expect($seen === ['larena/storage', 'larena/storage'], 'each version is asked as it is kept, one the version before already holds is not: ' . json_encode($seen));
 
+    // The host's form is held to the field's type again: a document that fits as written but not as kept (its bytes
+    // over CompositionDocument::MAX_BYTES once «host» is the longer «larena/storage») is refused, nothing is written.
+    $full = static function (int $pad) use ($document): array {
+        $page = $document('ru', 'host');
+        $page['root']['slots']['default'][] = ['id' => 'p2', 'type' => 'content.paragraph', 'data' => ['content' => [['type' => 'text', 'value' => str_repeat('a', $pad)]]]];
+
+        return $page;
+    };
+    $pad = \Larena\Property\Runtime\CompositionDocument::MAX_BYTES - 4 - \Larena\Property\Runtime\CompositionDocument::bytes($full(0));
+    $edge = $full($pad);
+    $expect(\Larena\Property\Runtime\CompositionDocument::bytes($edge) === \Larena\Property\Runtime\CompositionDocument::MAX_BYTES - 4, 'the document fits as written');
+    $before = $connection->table('larena_storage_record_versions')->count();
+    try {
+        $forming->compareAndSwap('page:2', $changed->ref(), $schema, ['title' => 'Форма', 'document' => ['ru' => $edge]], 'user:2');
+        throw new RuntimeException('a document over the limit as kept was written');
+    } catch (StorageValuesRejected $exception) {
+        $expect($exception->violations === [['field' => 'document', 'rule' => StorageValuesRejected::FIELD_INVALID, 'detail' => 'property_composition_too_large']],
+            'refused as the type refuses a document too large: ' . json_encode($exception->violations));
+    }
+    $expect($connection->table('larena_storage_record_versions')->count() === $before, 'nothing was written');
+
     echo "VersionedStorageCompositionWriteCheckTest passed.\n";
 } finally {
     @unlink($path);
