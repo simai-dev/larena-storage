@@ -15,6 +15,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\SitePage\SitePageBlocksGuard;
 use Larena\Storage\SitePage\SitePageBlocksTranslation;
+use Psr\Log\LoggerInterface;
 use Throwable;
 
 /**
@@ -45,6 +46,7 @@ final readonly class DatabaseDocumentPorts
         private ?DocumentSaveCheck $saveCheck = null,
         private ?SitePageBlocksGuard $blocks = null,
         private ?\Illuminate\Contracts\Translation\Translator $translator = null,
+        private ?LoggerInterface $log = null,
     ) {
     }
 
@@ -146,8 +148,15 @@ final readonly class DatabaseDocumentPorts
         } catch (StorageConflict) {
             return $refused('stale-revision');
         } catch (StorageRejected $rejected) {
-            return $refused($rejected->reasonCode === 'storage_workbench_record_revision_conflict' ? 'stale-revision' : 'invalid',
-                ['diagnostics' => [['code' => 'invalid', 'path' => '/values/' . $language, 'message' => $rejected->reasonCode]]]);
+            if ($rejected->reasonCode === 'storage_workbench_record_revision_conflict') {
+                return $refused('stale-revision');
+            }
+            // The person reads words; the code is Storage's and goes to the log (security review of 1.7.91).
+            $this->log?->warning('storage_page_blocks_translation_refused', ['reason' => $rejected->reasonCode,
+                'structure' => $binding->structureId, 'record' => $binding->recordId, 'language' => $language]);
+
+            return $refused('invalid',
+                ['diagnostics' => [['code' => 'invalid', 'path' => '/values/' . $language, 'message' => $this->word('translate.refused')]]]);
         } catch (Throwable) {
             return $refused('storage-unavailable');
         }

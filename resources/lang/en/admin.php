@@ -105,6 +105,7 @@ return [
             'blocks_kept_title' => 'This page is made of page blocks',
             'blocks_kept' => "The editor cannot open page blocks yet: it would show the page empty, and publishing from it would replace the whole page on the site. So the editor does not open here. Edit the page as before: the page card → «Appearance» → its blocks. If something was already typed in the editor, that draft will not be published: take it out with «Remove the document draft» below. An empty editor draft does not hold publication back.",
             'translate' => [
+                'refused' => 'The page could not be turned into an editor document: the storage did not take the write. The page is as it was. Try again; if it fails again, tell the site administrator.',
                 'title' => 'Move into the page editor',
                 'text' => 'This moves the page\'s «Text» blocks into the editor\'s document in «:language» and keeps it as a draft. Nothing changes on the site until you check the draft in the editor and press «Publish». The blocks stay in the record and in its history.',
                 'button' => 'Move into the page editor',
