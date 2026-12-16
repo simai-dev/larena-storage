@@ -51,6 +51,10 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     /** The deepest a page may start: as the admin lists, a page number reaches the first 10 000 records. */
     public const MAX_OFFSET = 10000;
     public const NOT_READY = 'storage_record_search_not_ready';
+    /** A reference filter's field is none of the schema's record@1 fields (or is not sent with its record). */
+    public const REFERENCE_FIELD_INVALID = 'storage_record_search_reference_field_invalid';
+    /** A reference filter's record is no record id (or is not sent with its field). */
+    public const REFERENCE_RECORD_INVALID = 'storage_record_search_reference_record_invalid';
 
     private const TEXT_TYPES = ['string', 'text'];
 
@@ -192,6 +196,35 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     }
 
     /**
+     * The query's filters with its reference filter, if any: the records whose record@1 field names the record. The
+     * same equality the admin's related lists filter by, compiled on the field's column of the витрина (a record
+     * field's column is indexed: Property declares record auto_indexed). Checked here, after the rights and the
+     * schema: a caller who may not list the schema is refused as without the filter.
+     *
+     * @param array<string, array<string, mixed>> $fields
+     * @return array<array-key, mixed>
+     */
+    private function referenceFilters(StorageRecordSearchQuery $query, array $fields): array
+    {
+        $filters = $query->filters;
+        if ($query->referenceField === null && $query->referenceRecord === null) {
+            return $filters;
+        }
+        $key = $query->referenceField;
+        $field = $key === null ? null : ($fields[$key] ?? null);
+        if ($key === null || !is_array($field) || ($field['type'] ?? null) !== 'record' || (int) ($field['type_version'] ?? 1) !== 1
+            || StorageEncryptionPolicy::isEncrypted($field) || array_key_exists($key, $filters)) {
+            throw new StorageRejected(self::REFERENCE_FIELD_INVALID);
+        }
+        if ($query->referenceRecord === null || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $query->referenceRecord) !== 1) {
+            throw new StorageRejected(self::REFERENCE_RECORD_INVALID);
+        }
+        $filters[$key] = ['operator' => 'eq', 'value' => $query->referenceRecord];
+
+        return $filters;
+    }
+
+    /**
      * @param array<string, array<string, mixed>> $fields
      * @return array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string}}
      */
@@ -211,7 +244,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
         $normalized = $this->normalizer->normalize(
             $fields,
-            $query->filters,
+            $this->referenceFilters($query, $fields),
             null,
             $query->sort,
             $query->includeArchived || $query->onlyArchived,

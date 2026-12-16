@@ -136,6 +136,8 @@ final class RecordApiHandlers
         'storage_record_search_sortable_invalid' => ['query.sort', 'storage_record_list_invalid'],
         'storage_workbench_record_sort_invalid' => ['query.sort', 'storage_record_list_invalid'],
         'storage_workbench_record_search_invalid' => ['query.search', 'storage_record_list_invalid'],
+        DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID => ['query.ref_field', 'storage_record_list_invalid'],
+        DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID => ['query.ref_record', 'storage_record_list_invalid'],
         'storage_record_history_invalid' => ['query.before', 'storage_record_history_invalid'],
     ];
 
@@ -178,7 +180,8 @@ final class RecordApiHandlers
     /**
      * A page of the schema's current records: `state` active (default), archived or all; `search` in `search_fields`
      * (comma-separated; every text field of the schema that is not encrypted when not named); `sort` up to three keys
-     * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100).
+     * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100); `ref_field` with
+     * `ref_record`: only the records whose record@1 field of that key names that record.
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -199,6 +202,12 @@ final class RecordApiHandlers
         }
         if (array_key_exists('search_fields', $query)) {
             $metadata['search_fields'] = explode(',', self::text($query, 'search_fields'));
+        }
+        // Only the records whose record@1 field `ref_field` names `ref_record`: both or neither, checked by Storage.
+        foreach (['ref_field', 'ref_record'] as $key) {
+            if (array_key_exists($key, $query)) {
+                $metadata[$key] = is_string($query[$key]) ? $query[$key] : throw self::invalid();
+            }
         }
         $sort = [];
         foreach (isset($query['sort']) ? explode(',', self::text($query, 'sort')) : [] as $key) {

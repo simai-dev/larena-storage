@@ -201,7 +201,13 @@ characters), `search_fields` (comma-separated string or text fields, at most
 encrypted — a schema with more than 8 such fields asks for them:
 `storage_record_search_fields_required`), `sort` (up to three keys
 `field[:asc|:desc]`, comma-separated; a field of the schema or `_created_at`;
-the record id breaks ties), `page` (from 1) and `limit` (1–100, 20 by default).
+the record id breaks ties), `page` (from 1) and `limit` (1–100, 20 by default),
+`ref_field` with `ref_record` (only the records whose record@1 field
+`ref_field` of this schema names the record `ref_record`, `record-<32 hex>`:
+the legal entities of a client by
+`?schema_id=server_registration.legal_entity&ref_field=client&ref_record=record-…`;
+sent both or neither; with the other parameters as usual, an equality on the
+field's indexed column of the list table).
 
 ```json
 {"data": {"records": [{"schema_id": "server_registration.client", "schema_version": 1,
@@ -220,8 +226,12 @@ read); while that table of a large schema is being built the list answers 409
 `storage_record_search_not_ready` — repeat a little later. A refused query is
 422 with the parameter in `details.violations`: `storage_record_list_invalid`
 at `query.search`, `query.search_fields` (not a string or text field, or one the
-schema has not), `query.sort` (a field the schema has not) or `query.page` (past
-the first 10 000 records); `storage_field_encrypted_search_unsupported` at
+schema has not), `query.sort` (a field the schema has not), `query.page` (past
+the first 10 000 records), `query.ref_field` (no record@1 field of the schema, or
+sent without `ref_record`; code `storage_record_search_reference_field_invalid`)
+or `query.ref_record` (no record id, or sent without `ref_field`; code
+`storage_record_search_reference_record_invalid`). The rights come first: a
+caller the list refuses is refused the same with any filter; `storage_field_encrypted_search_unsupported` at
 `query.search_fields` for an encrypted field.
 
 ## History — GET /api/v1/token/admin/storage/records/{record_id}/history → 200
