@@ -13,6 +13,13 @@ namespace Larena\Storage\DocumentPort;
  * Asked for each language a save writes, after the port's own checks and before the write. A refusal keeps nothing:
  * the save is refused `invalid` with the check's diagnostics, and the draft stays as it was.
  *
+ * Asked again before a publication, for the one who publishes, with the live publication's documents as $current: a
+ * block the site does not show yet goes out only bound to a source this person may choose. A refusal publishes
+ * nothing (`invalid`, the check's diagnostics). A rollback puts back what the site showed before and is not asked.
+ *
+ * The port's checks are the editor's words; every record write, past the port too (the record card, the
+ * administration API), is asked by CompositionWriteCheck in VersionedStorage.
+ *
  * No check bound: a save is not held back, as before.
  */
 interface DocumentSaveCheck

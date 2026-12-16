@@ -875,6 +875,15 @@ final class StorageServiceProvider extends ServiceProvider
             AccessOperationRegistry::class,
             static fn (AccessOperationRegistry $registry): bool => self::registerAccessOperations($registry),
         );
+        // The site's blocks with data («Список записей», «Меню»: blocks.yaml), where Layout is installed: their source is
+        // chosen in the page editor through Layout's source port, the page is drawn by their server classes.
+        if (class_exists(\Larena\Layout\Blocks\BlockRegistry::class)) {
+            $declare = static fn (\Larena\Layout\Blocks\BlockRegistry $registry) => $registry->declare('larena/storage', dirname(__DIR__, 2).'/blocks.yaml');
+            $this->app->afterResolving(\Larena\Layout\Blocks\BlockRegistry::class, $declare);
+            if ($this->app->resolved(\Larena\Layout\Blocks\BlockRegistry::class)) {
+                $declare($this->app->make(\Larena\Layout\Blocks\BlockRegistry::class));
+            }
+        }
         // The admin's Storage section and the storage workbench stand are Storage's own UI (owner decision 2026-10-29),
         // contributed into larena/admin only where the admin is installed: a site without it loads none of it.
         if ($this->composesAdmin()) {
@@ -1109,6 +1118,10 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SitePageAddresses::class),
             $app->bound('cache.store') ? $app->make('cache.store') : null,
         ));
+        // Bound, so that the page editor's port gets it too (DatabaseDocumentPorts): a class left unbound is not given to
+        // an optional argument.
+        $this->app->singleton(\Larena\Storage\SitePage\SitePageBlocksGuard::class, static fn (Application $app): \Larena\Storage\SitePage\SitePageBlocksGuard
+            => new \Larena\Storage\SitePage\SitePageBlocksGuard($app->make(DatabaseReadContracts::class)));
         $this->app->singleton(SitePageRules::class, static fn (Application $app): SitePageRules => new SitePageRules(
             $app->make(SitePageTree::class),
             $app->make(SitePageAddresses::class),
@@ -1137,6 +1150,8 @@ final class StorageServiceProvider extends ServiceProvider
 
                 return $app->make(\Larena\Storage\DocumentPort\DocumentPublishCheck::class)->refusals($binding, $locale, $document) !== [];
             },
+            // A document does not take the place of a page's «Блоки страницы» (SitePageBlocksGuard).
+            $app->make(\Larena\Storage\SitePage\SitePageBlocksGuard::class),
         ));
         $this->app->singleton(SitePageRecordValidator::class, static fn (Application $app): SitePageRecordValidator => new SitePageRecordValidator(
             $app->make(SitePageRules::class),
@@ -1377,6 +1392,11 @@ final class StorageServiceProvider extends ServiceProvider
             self::recordWriteRules($app),
             // Through another server's short token, only the schemas their packages opened.
             $app->make(ShortTokenSchemas::class),
+            // A page document keeps only the blocks' data sources its writer may choose, whoever writes it (the host
+            // binds the check: Root's bridge to Layout's source port); read at the write.
+            static fn (): ?\Larena\Storage\Contracts\CompositionWriteCheck => $app->bound(\Larena\Storage\Contracts\CompositionWriteCheck::class)
+                ? $app->make(\Larena\Storage\Contracts\CompositionWriteCheck::class)
+                : null,
         );
     }
 
