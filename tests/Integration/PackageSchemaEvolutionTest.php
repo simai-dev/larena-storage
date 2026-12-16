@@ -16,9 +16,13 @@ use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\VersionedStorage;
 use Larena\Storage\SchemaEvolution\DatabaseStorageSchemaEvolution;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
+use Larena\Storage\View\SqliteStorageViewDdl;
+use Larena\Storage\View\StorageViewRegistry;
+use Larena\Storage\View\StorageViewSync;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../Support/versioned-storage-fixture.php';
+require_once __DIR__ . '/../Support/storage-view-fixture.php';
 
 /*
  * T-038: a package moves its registered schema to its new definition (StoragePackageSchemas::register() again, the
@@ -30,7 +34,11 @@ require_once __DIR__ . '/../Support/versioned-storage-fixture.php';
  *    and of the write rules at once (`target_same`) is two versions, and the rules hold afterwards.
  * 3. A string that is no record of the target schema, or names one of another owner (`target_same`): refused with every
  *    record and field, and nothing is written — no version, no plan, no record revision. Mended, it moves.
- * 4. A package moves only its own schema; the package's evolution plans and applies for its actor and nobody else.
+ *    The витрина follows the move.
+ * 4. A field the definition leaves out that some record fills: refused with every record (its own reason), nothing
+ *    written; a field no record fills, or one of a schema of no records, is removed.
+ * 5. A package moves only its own schema; the package's evolution plans and applies for its actor and nobody else —
+ *    neither a person nor another package's actor, who may not apply a plan made there either.
  */
 
 $path = versionedStorageFixtureTempPath('larena-storage-package-schema-evolution-');
@@ -45,21 +53,22 @@ $reference = static fn (string $key, string $target, array $same = []): array =>
 
 try {
     $connection = versionedStorageFixtureConnection($path);
-    versionedStorageFixtureMigrate();
-    (require __DIR__ . '/../../database/migrations/2026_07_14_000002_create_larena_storage_schema_migration_tables.php')->up();
+    storageViewInstall($connection);
     (require __DIR__ . '/../../database/migrations/platform/2026_12_11_000001_create_larena_storage_record_keys_table.php')->up();
     $audit = new VersionedStorageFixtureAuditSink();
     $pipeline = new AuditEventPipeline(new DefaultAuditRedactor(), [$audit]);
     $policies = new StorageSchemaEvolutionOwnerPolicyRegistry();
     $policies->seal();
-    $packageEvolution = new DatabaseStorageSchemaEvolution($connection, PropertyTypeRegistry::builtIns(), new PackageSchemaAuthorizer(), $pipeline, $policies);
+    $views = new StorageViewSync($connection, new StorageViewRegistry($connection, 0.0), new SqliteStorageViewDdl($connection));
+    $packageEvolution = new DatabaseStorageSchemaEvolution($connection, PropertyTypeRegistry::builtIns(), new PackageSchemaAuthorizer(), $pipeline, $policies, $views);
     $schemas = new PackageSchemaRegistration(
         new VersionedStorage($connection, PropertyTypeRegistry::builtIns(), new PackageSchemaAuthorizer(), $pipeline),
         PropertyTypeRegistry::builtIns(),
         $packageEvolution,
+        $views,
     );
     // The package's own writes of records go through the application's storage, as the server registration's do.
-    $people = versionedStorageFixtureStorage($connection);
+    $people = new VersionedStorage($connection, PropertyTypeRegistry::builtIns(), new VersionedStorageFixtureAuthorizer(), $pipeline, views: $views);
     $write = static fn (string $owner, StorageSchemaVersionRef $ref, array $values) => $people->create($owner, $ref, $values, 'user:1', null, 'test');
     $counts = static fn (string $schemaId): array => [
         $connection->table('larena_storage_schema_versions')->where('schema_id', $schemaId)->count(),
@@ -97,6 +106,8 @@ try {
     $contactV1 = $schema('server_registration.contact', [$field('client', 'string'), $field('name', 'string'), $field('legal_entity', 'string')]);
     $entities = $schemas->register($package, $entityV1)->ref;
     $contacts = $schemas->register($package, $contactV1)->ref;
+    // The legal entities' витрина, as the search of their records builds it.
+    $views->structureCreated($people->schemaVersion($entities));
     $alpha = $write('client:alpha', $clients, ['name' => 'Альфа'])->ref()->recordId;
     $beta = $write('client:beta', $clients, ['name' => 'Бета'])->ref()->recordId;
     $alphaLlc = $write('legal-entity:alpha', $entities, ['client' => $alpha, 'name' => 'ООО «Альфа»'])->ref()->recordId;
@@ -110,6 +121,9 @@ try {
     $alphaLlcNow = $people->readAdminCurrentVersion('server_registration.legal_entity', 'legal-entity:alpha', 'user:1');
     $expect($alphaLlcNow->ref->revision === 2 && $alphaLlcNow->schema->version === 2 && $alphaLlcNow->values['client'] === $alpha,
         'each record is carried over with its reference as it was: ' . json_encode([$alphaLlcNow->ref->revision, $alphaLlcNow->schema->version]));
+    $entityView = $views->registry()->find('server_registration.legal_entity', true);
+    $expect($entityView !== null && $entityView->state === 'ready' && $entityView->layout->schemaVersion === 2, 'the витрина is at version 2');
+    storageViewParity($connection, $views, 'server_registration.legal_entity', 'the витрина after the move');
 
     $contactV2 = $schema('server_registration.contact', [
         $reference('client', 'server_registration.client'),
@@ -177,7 +191,30 @@ try {
     $expect($schemas->register($package, $ticketV2)->ref->version === 3, 'mended records move');
     $expect($people->readAdminCurrentVersion('server_registration.ticket', 'ticket:ok', 'user:1')->values['legal_entity'] === $alphaLlc, 'and keep their values');
 
-    // 4. Only its own schema; the package's evolution does nothing else.
+    // 4. A field left out that some record fills.
+    $memoV1 = $schema('server_registration.memo', [$field('title', 'string'), $field('note', 'string'), $field('unused', 'string')]);
+    $memos = $schemas->register($package, $memoV1)->ref;
+    $kept = $write('memo:kept', $memos, ['title' => 'С заметкой', 'note' => 'секрет заметки']);
+    $write('memo:plain', $memos, ['title' => 'Без заметки']);
+    $before = [$counts('server_registration.memo'), count($audit->events)];
+    try {
+        $schemas->register($package, $schema('server_registration.memo', [$field('title', 'string')]));
+        throw new RuntimeException('a field holding values was removed');
+    } catch (StoragePackageSchemaValuesRejected $exception) {
+        $expect($exception->reasonCode === StoragePackageSchemaValuesRejected::FIELD_REMOVAL && $exception->total === 1
+            && $exception->violations === [['record_id' => $kept->ref()->recordId, 'field' => 'note', 'rule' => StoragePackageSchemaValuesRejected::FIELD_REMOVED]],
+            'the removal is refused, naming the record and field: ' . json_encode($exception->violations));
+        $expect(!str_contains(json_encode($exception->violations, JSON_UNESCAPED_UNICODE) ?: '', 'секрет'), 'never a value');
+    }
+    $expect([$counts('server_registration.memo'), count($audit->events)] === $before, 'nothing is written');
+    $memoV2 = $schema('server_registration.memo', [$field('title', 'string'), $field('note', 'string')]);
+    $expect($schemas->register($package, $memoV2)->ref->version === 2, 'a field no record fills is removed');
+    $expect($people->readAdminCurrentVersion('server_registration.memo', 'memo:kept', 'user:1')->values['note'] === 'секрет заметки', 'the other values stay');
+    $schemas->register($package, $schema('server_registration.draft', [$field('title', 'string'), $field('body', 'string')]));
+    $expect($schemas->register($package, $schema('server_registration.draft', [$field('title', 'string')]))->ref->version === 2,
+        'a field of a schema of no records is removed');
+
+    // 5. Only its own schema; the package's evolution does nothing else.
     $people->registerSchemaVersion(['schema_id' => 'other.item', 'owner_package' => 'larena/other', 'fields' => [$field('client', 'string')]], null, 'user:1');
     try {
         $schemas->register($package, ['schema_id' => 'other.item', 'owner_package' => $package, 'fields' => [$field('client', 'string'), $field('more', 'string')]]);
@@ -197,6 +234,23 @@ try {
             $expect($exception->reasonCode === 'storage_package_actor_denied', $what . ' is refused: ' . $exception->reasonCode);
         }
     }
+
+    // A plan made there by the package is applied by nobody else: neither a person nor another package's actor.
+    $memoV3 = $schema('server_registration.memo', [$field('title', 'string'), $field('note', 'string'), $field('extra', 'string')]);
+    $plan = $packageEvolution->plan(new StorageSchemaVersionRef('server_registration.memo', 2), $memoV3, $actor, null, null, null, true);
+    foreach ([
+        'a person applying the plan' => [static fn () => $packageEvolution->apply($plan->planRef, $plan->planHash, 'user:1'), 'storage_package_actor_denied'],
+        'another package applying the plan' => [static fn () => $packageEvolution->apply($plan->planRef, $plan->planHash, 'system:package:larena/other'), 'storage_package_schema_owner_mismatch'],
+        'another package planning' => [static fn () => $packageEvolution->plan(new StorageSchemaVersionRef('server_registration.memo', 2), $memoV3, 'system:package:larena/other', null, null, null, true), 'storage_package_schema_owner_mismatch'],
+    ] as $what => [$call, $code]) {
+        try {
+            $call();
+            throw new RuntimeException($what . ' was let in');
+        } catch (StorageRejected $exception) {
+            $expect($exception->reasonCode === $code, $what . ' is refused: ' . $exception->reasonCode);
+        }
+    }
+    $expect($connection->table('larena_storage_schemas')->where('schema_id', 'server_registration.memo')->value('current_version') == 2, 'and the schema stays at version 2');
 
     echo "PackageSchemaEvolutionTest passed.\n";
 } finally {

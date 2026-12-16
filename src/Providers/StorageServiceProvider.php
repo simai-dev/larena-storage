@@ -658,6 +658,7 @@ final class StorageServiceProvider extends ServiceProvider
             self::versionedStorage($app, new PackageSchemaAuthorizer()),
             $app->make(PropertyTypeRegistry::class),
             self::schemaEvolution($app, new PackageSchemaAuthorizer()),
+            $app->make(StorageViewSync::class),
         ));
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(

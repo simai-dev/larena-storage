@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Compatibility\Audit\AuditStorageSecurityEventSink;
+use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\Contracts\StorageRecordVersionRef;
 use Larena\Storage\Contracts\StorageSchemaCompatibilityReport;
 use Larena\Storage\Contracts\StorageSchemaEvolution;
@@ -740,6 +741,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
         ?object $orchestrationCapability,
     ): void {
         $sourceDefinition = $this->loadVerifiedDefinition($source);
+        $this->assertPackageActorOwns($actor, $sourceDefinition['owner_package']);
         $targetDefinition = $this->normalizer->normalize($candidateDefinition);
         $this->ownerPolicies->authorize(
             $sourceDefinition['owner_package'],
@@ -767,6 +769,7 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
     ): void {
         $plan = $this->loadVerifiedPlan($planRef, false);
         $sourceDefinition = $this->loadVerifiedDefinition($plan->source);
+        $this->assertPackageActorOwns($actor, $sourceDefinition['owner_package']);
         $this->ownerPolicies->authorize(
             $sourceDefinition['owner_package'],
             new StorageSchemaEvolutionOwnerContext(
@@ -907,6 +910,17 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             $this->emit('storage.schema_migration.rejected', $actor, $schemaId, $correlationId, $payload);
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
+        }
+    }
+
+    /**
+     * A package's actor (StoragePackageSchemas::ACTOR_PREFIX and its name) plans and applies only the schemas its own
+     * package owns, whatever its authorizer lets it do (T-038).
+     */
+    private function assertPackageActorOwns(string $actor, string $ownerPackage): void
+    {
+        if (str_starts_with($actor, StoragePackageSchemas::ACTOR_PREFIX) && $actor !== StoragePackageSchemas::ACTOR_PREFIX . $ownerPackage) {
+            throw new StorageRejected('storage_package_schema_owner_mismatch');
         }
     }
 

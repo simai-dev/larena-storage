@@ -19,6 +19,7 @@ use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SchemaEvolution\DeclaredFieldValueTransform;
 use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+use Larena\Storage\View\StorageViewSync;
 use stdClass;
 
 /**
@@ -42,6 +43,9 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
         PropertyTypeRegistry $propertyTypes,
         // Without it a changed definition is refused (storage_package_schema_changed), as before the evolution path.
         private ?StorageSchemaEvolution $evolution = null,
+        // The витрина of a schema gets the columns of the next version before its move, outside the apply transaction,
+        // as the workbench prepares a structure change (StorageViewSync::prepareChange()).
+        private ?StorageViewSync $views = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->transform = new DeclaredFieldValueTransform();
@@ -148,6 +152,7 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
             $plan = $evolution->plan($source, $step, $actor, null, null, null, true);
             $this->assertPlannedChecked($plan->records, $checked);
             $checked = null;
+            $this->views?->prepareChange($schemaId, $step['fields']);
             $source = $evolution->apply($plan->planRef, $plan->planHash, $actor)->target;
         }
         if ($rulesChange) {
@@ -155,6 +160,7 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
             if ($checked !== null) {
                 $this->assertPlannedChecked($plan->records, $checked);
             }
+            $this->views?->prepareChange($schemaId, $target['fields']);
             $source = $evolution->apply($plan->planRef, $plan->planHash, $actor)->target;
         }
 
@@ -163,7 +169,8 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
 
     /**
      * Whether every current record's values carry over to the definition, as the evolution's declared transform would
-     * write them: a retyped value converts by its fixed rules, the values are valid under the target's fields, a value
+     * write them: no field the definition leaves out holds a value (else StoragePackageSchemaValuesRejected
+     * storage_package_schema_field_removal_rejected, before any other refusal); a retyped value converts by its fixed rules, the values are valid under the target's fields, a value
      * that becomes a reference to a package's schema (`target_schema_id`) is the id of a record of that schema (archived
      * or not: the reference was there before) and, with `target_same`, that record holds the same values in those
      * fields; and the target's unique and «one main» rules hold. Refused with every record and field that stops it
@@ -202,6 +209,12 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
             }
         }
 
+        // The fields the definition leaves out: a value one of them holds would be erased (DeclaredFieldValueTransform
+        // drops it), which a package with no person never does.
+        $targetKeys = array_map(static fn (array $field): string => (string) $field['key'], $target['fields']);
+        $removed = array_values(array_diff(array_keys($sourceFields), $targetKeys));
+        $removals = [];
+        $removalTotal = 0;
         $violations = [];
         $total = 0;
         $heads = [];
@@ -224,7 +237,16 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
                 $recordId = (string) $row->record_id;
                 $after = $recordId;
                 $heads[$recordId] = (string) $row->current_hash;
-                $broken = $this->brokenFields($sourceFields, $targetSchema, $references, $this->normalizer->decodeValues((string) $row->values_json), $normalized);
+                $values = $this->normalizer->decodeValues((string) $row->values_json);
+                foreach ($removed as $key) {
+                    if (array_key_exists($key, $values) && !SchemaDefinitionNormalizer::isEmptyValue($values[$key])) {
+                        $removalTotal++;
+                        if (count($removals) < StoragePackageSchemaValuesRejected::REPORT_LIMIT) {
+                            $removals[] = ['record_id' => $recordId, 'field' => $key, 'rule' => StoragePackageSchemaValuesRejected::FIELD_REMOVED];
+                        }
+                    }
+                }
+                $broken = $this->brokenFields($sourceFields, $targetSchema, $references, $values, $normalized);
                 foreach ($broken as $field => $rule) {
                     $total++;
                     if (count($violations) < StoragePackageSchemaValuesRejected::REPORT_LIMIT) {
@@ -236,6 +258,9 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
                 }
             }
         } while (count($rows) === 500);
+        if ($removals !== []) {
+            throw new StoragePackageSchemaValuesRejected($removals, $removalTotal, StoragePackageSchemaValuesRejected::FIELD_REMOVAL);
+        }
         if ($violations !== []) {
             throw new StoragePackageSchemaValuesRejected($violations, $total);
         }
