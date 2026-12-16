@@ -13,6 +13,10 @@ use Throwable;
  * The reader's rights from Access, by the operations the workbench and the publication lifecycle check: reading the
  * record (storage.workbench.record.read in its scope), saving it (storage.workbench.record.update) and publishing it
  * (storage.publication.publish, only for an element with a site). Every language may be written.
+ *
+ * Saving and publishing are the decisions the write itself takes: a person limited to spaces in that operation (a
+ * space's author who also holds the site's «Читатель», say) saves and publishes the pages of the spaces where a role of
+ * theirs holds it (SpaceRecordArea, as the workbench's update checks it); on any other page the editor opens read only.
  */
 final readonly class AccessDocumentPortRights implements DocumentPortRights
 {
@@ -33,8 +37,10 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
         }
 
         return [
-            'save' => $this->inScope($actor, 'storage.workbench.record.update', $binding->scopeRef),
-            'publish' => $binding->siteScopeRef !== null && $this->allowed($actor, 'storage.publication.publish') && $this->inArea($actor, $binding->recordId),
+            'save' => $this->inScope($actor, 'storage.workbench.record.update', $binding->scopeRef)
+                && $this->inArea($actor, $binding->recordId, 'storage.workbench.record.update'),
+            'publish' => $binding->siteScopeRef !== null && $this->allowed($actor, 'storage.publication.publish')
+                && $this->inArea($actor, $binding->recordId, 'storage.publication.publish'),
         ];
     }
 
@@ -61,11 +67,11 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
         return $this->allowed($actor, $operation);
     }
 
-    /** Whether a person limited to spaces may publish this record: one of the spaces where they hold publishing. */
-    private function inArea(string $actor, string $recordId): bool
+    /** Whether a person limited to spaces may run $operation on this record: one of the spaces where they hold it. */
+    private function inArea(string $actor, string $recordId, string $operation): bool
     {
         try {
-            $this->area?->assertRecordOpen($actor, $recordId, 'storage.publication.publish');
+            $this->area?->assertRecordOpen($actor, $recordId, $operation);
         } catch (Throwable) {
             return false;
         }
