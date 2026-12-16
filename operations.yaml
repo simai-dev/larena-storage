@@ -2052,6 +2052,7 @@ operations:
     reversible: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2129,6 +2130,7 @@ operations:
     reversible: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2199,6 +2201,7 @@ operations:
     reversible: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2378,6 +2381,7 @@ operations:
     transactional: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2459,6 +2463,7 @@ operations:
     transactional: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2546,6 +2551,7 @@ operations:
     access_scope: 'storage.record.read'
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2615,6 +2621,7 @@ operations:
     access_scope: 'storage.record.list'
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2728,6 +2735,7 @@ operations:
     access_scope: 'storage.record.history.read'
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2809,6 +2817,7 @@ operations:
     transactional: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
@@ -2892,6 +2901,7 @@ operations:
     transactional: true
     transports:
       - 'local'
+      - 'rest'
     input:
       type: 'object'
       additionalProperties: false
