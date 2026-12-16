@@ -16,6 +16,8 @@ final readonly class StorageRecordSearchQuery
      * @param array<array-key, mixed> $sortable the fields (and `_created_at`) the caller lets a person sort by
      * @param array<array-key, mixed>|null $recordIds only these records, when given
      * @param bool $onlyArchived only the archived records (the archive of a list), whatever $includeArchived says
+     * @param string|null $referenceField with $referenceRecord: only the records whose record@1 field of that key names
+     *        that record (`record-<32 hex>`), an equality on the field's column of the витрина; both or neither
      */
     public function __construct(
         public string $schemaId,
@@ -29,6 +31,8 @@ final readonly class StorageRecordSearchQuery
         public bool $includeArchived = false,
         public ?array $recordIds = null,
         public bool $onlyArchived = false,
+        public ?string $referenceField = null,
+        public ?string $referenceRecord = null,
     ) {
     }
 }

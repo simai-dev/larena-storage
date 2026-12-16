@@ -19,6 +19,9 @@ namespace Larena\Storage\Contracts;
  *   above it on MySQL (`totalExact` says which).
  * - `recordIds` narrows to the given records (at most 500): the second step of a search by the fields of related
  *   records (find the legal entities by INN, then their clients).
+ * - `referenceField` and `referenceRecord` narrow to the records whose record@1 field names that record (the records
+ *   of a client, by its legal entities' or contacts' field): an equality filter like the admin's related lists, on the
+ *   field's indexed column of the витрина.
  * - Archived records are left out; `includeArchived` takes them in, `onlyArchived` reads them alone (the archive).
  *
  * Needs `storage.record.list` and `storage.record.read` (a page carries the records' values as stored, every

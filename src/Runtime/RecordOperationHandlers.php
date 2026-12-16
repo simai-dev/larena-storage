@@ -319,7 +319,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
     /**
      * One page of the schema's current records: active (the default), archived or all, a part of the text in the
      * named text fields (or in every string and text field of the schema that is not encrypted, at most eight), sorted
-     * by up to three keys of the schema's fields or `_created_at`, by page number.
+     * by up to three keys of the schema's fields or `_created_at`, by page number; `ref_field` with `ref_record`: only
+     * the records whose record@1 field of that key names that record.
      *
      * @return array<string, mixed>
      */
@@ -358,6 +359,16 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             }
         }
 
+        // Only the records whose record@1 field names a record: both or neither, checked by the search after its rights.
+        $referenceField = $context->metadata['ref_field'] ?? null;
+        $referenceRecord = $context->metadata['ref_record'] ?? null;
+        if ($referenceField !== null && !is_string($referenceField)) {
+            throw new StorageRejected(DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID);
+        }
+        if ($referenceRecord !== null && !is_string($referenceRecord)) {
+            throw new StorageRejected(DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID);
+        }
+
         // A person limited to spaces lists the records of their area only.
         $recordIds = null;
         $narrowed = 'storage.workbench.record.list';
@@ -382,6 +393,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             includeArchived: $state !== 'active',
             recordIds: $recordIds,
             onlyArchived: $state === 'archived',
+            referenceField: $referenceField,
+            referenceRecord: $referenceRecord,
         ), $context->actorId);
 
         return [
