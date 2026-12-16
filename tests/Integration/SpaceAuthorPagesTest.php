@@ -18,6 +18,8 @@ use Larena\Core\Scope\DatabaseScopeRegistry;
 use Larena\Core\Scope\ScopeRef;
 use Larena\Core\Starter\ScopeBaselineInstaller;
 use Larena\Storage\Contracts\RelationDescriptor;
+use Larena\Storage\DocumentPort\AccessDocumentPortRights;
+use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\Enums\RelationDeletePolicy;
 use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -49,6 +51,7 @@ use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
+require_once __DIR__ . '/../Support/storage-view-fixture.php';
 
 // A space's author works with the pages of the space (stage «Э1», block 2e; Specs e1-reconciliation §1 «author writes
 // and publishes its pages»): they make a page under a page of their space in one step (the page and its edge in one
@@ -327,6 +330,18 @@ try {
     $operations = $asked->take();
     storageViewExpect($operations === [$readerAuthor . ' storage.record.read', $readerAuthor . ' storage.workbench.record.create',
         $readerAuthor . ' storage.workbench.record.update'], 'a site\'s reader who authors a space is asked wrong: ' . json_encode($operations));
+    // The page editor's rights (AccessDocumentPortRights) are the decisions its writes take (T-017 finding): that reader
+    // saves and publishes a page of A, and a page of B opens read only — no save, no publish — though Access lets them
+    // read it and holds the write somewhere.
+    $everything = new StorageViewFixtureAccess($readerAuthor, SPACE_AUTHOR_SCOPE);
+    $editorRights = new AccessDocumentPortRights($everything, $everything, new SpaceRecordArea(static fn (string $actor, ?string $operation = null): AdminArea
+        => $operation !== null && in_array($operation, $writes, true) ? AdminArea::nodes($actor, [$root($spaceOf['A'], 'space_author')]) : AdminArea::whole($actor), $tree, $scopes));
+    $bound = static fn (string $record): DocumentPortBinding => new DocumentPortBinding(SPACE_AUTHOR_SCOPE, $pages, $record, 'document', 'site:main',
+        ['level' => 'page', 'ref' => 'record:' . $pages . '/' . $record . '/document', 'title' => 'E1'], ['en']);
+    storageViewExpect($editorRights->rights($bound($noteA), $readerAuthor) === ['save' => true, 'publish' => true],
+        'the editor of a page of A is not saved by its author: ' . json_encode($editorRights->rights($bound($noteA), $readerAuthor)));
+    storageViewExpect($editorRights->rights($bound($noteB), $readerAuthor) === ['save' => false, 'publish' => false],
+        'the editor of a page of B offers its reader a save: ' . json_encode($editorRights->rights($bound($noteB), $readerAuthor)));
     // ===== The workbench itself for the author of N, the record rights denied as a node grant denies them: their own
     // pages open, change and are made through the narrowed rights; a page outside N (B's, the path above N) is refused
     // by id to open and to change, a page under one is refused, and a move under a page outside N is refused. =====
