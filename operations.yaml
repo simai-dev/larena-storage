@@ -2663,6 +2663,13 @@ operations:
           type: 'integer'
           minimum: 1
           maximum: 100
+        # Only the records whose record@1 field ref_field names the record ref_record: both or neither.
+        ref_field:
+          type: 'string'
+          maxLength: 64
+        ref_record:
+          type: 'string'
+          maxLength: 64
       required:
         - 'schema_id'
     output:

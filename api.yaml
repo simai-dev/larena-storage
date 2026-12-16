@@ -19,7 +19,8 @@
 # offered here.
 #
 # The screen of a schema's records (T-039, the Larena server's «Clients») is four
-# more: a page of the records — active, archived or all, searched, sorted
+# more: a page of the records — active, archived or all, searched, sorted, or
+# only those whose record@1 field names a record (`ref_field`, `ref_record`)
 # (`storage.record.list` and `storage.record.read`); the history of a record with
 # the reason of each version (`storage.record.history.read` alone); archive and
 # restore at the revision read, for a reason that is required
@@ -563,6 +564,10 @@ operations:
           # The page by number, from 1: a page reaches the first 10 000 records.
           page: {type: string, pattern: '^[1-9][0-9]{0,4}$', maxLength: 5}
           limit: &page_limit {type: string, pattern: '^[1-9][0-9]?$|^100$', maxLength: 3}
+          # Only the records whose record@1 field ref_field (a field of this schema) names the record ref_record
+          # (record-<32 hex>): sent both or neither.
+          ref_field: {type: string, minLength: 1, maxLength: 64}
+          ref_record: {type: string, minLength: 1, maxLength: 64}
         required: [schema_id]
       body: *empty_request_object
     response:
@@ -600,7 +605,7 @@ operations:
       version: v1
     docs:
       summary: List the records of a schema
-      description: Returns one page of the current records of a schema - active (the default), archived or all - each as a read returns it (an encrypted field as its sign), searched by a part of the text in the search fields, sorted by up to three keys, by page number with the total. Needs storage.record.list and storage.record.read. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations (query.search, query.search_fields, query.sort, query.page); 409 storage_record_search_not_ready while the schema's list table of a large schema is being built (try again).
+      description: Returns one page of the current records of a schema - active (the default), archived or all - each as a read returns it (an encrypted field as its sign), searched by a part of the text in the search fields, sorted by up to three keys, by page number with the total; with ref_field and ref_record only the records whose record@1 field ref_field names the record ref_record. Needs storage.record.list and storage.record.read. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations (query.search, query.search_fields, query.sort, query.page, query.ref_field when it is no record@1 field of the schema or is sent without ref_record, query.ref_record when it is no record id or is sent without ref_field); 409 storage_record_search_not_ready while the schema's list table of a large schema is being built (try again).
       tags: [Storage, Records]
 
   - key: storage.record.history
