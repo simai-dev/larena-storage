@@ -506,6 +506,8 @@
     "tests/Support/versioned-storage-fixture.php",
     "tests/Integration/VersionedStorageChangeReasonTest.php",
     "tests/Integration/StoragePackageSchemasTest.php",
+    "tests/Integration/PackageSchemaEvolutionTest.php",
+    "src/Exceptions/StoragePackageSchemaValuesRejected.php",
     "tests/Integration/VersionedStorageImportRecordTest.php",
     "tests/Integration/VersionedStorageReasonRequiredTest.php",
     "src/Contracts/StoragePackageSchemas.php",
