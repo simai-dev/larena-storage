@@ -32,13 +32,16 @@
         }
     },
     "require-dev": {
+        "illuminate/translation": "^13.0",
         "larena/admin": "dev-main",
         "larena/audit": "dev-main",
+        "larena/layout": "dev-main",
         "larena/rest": "dev-main",
         "phpstan/phpstan": "^2.0"
     },
     "suggest": {
         "larena/admin": "The admin's Storage section (/admin/storage: storages, their records and settings, CSV import and export, SitePack, encryption) and the storage workbench stand. Storage contributes them only where the admin is installed; without it Storage runs headless.",
+        "larena/layout": "Storage's page blocks (records, menu) and their block declarations (blocks.yaml): Storage declares them only where larena/layout is installed (the provider checks BlockRegistry by name).",
         "larena/rest": "The public site reads over REST: an application that composes both registers Compatibility\\Rest\\SiteReadApiHandlers."
     },
     "repositories": [
