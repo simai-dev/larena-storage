@@ -349,6 +349,7 @@
     "tests/Admin/StorageSectionAdminPagesTest.php",
     "tests/Admin/StorageSectionGatewayTest.php",
     "tests/Admin/StorageSectionRouteTest.php",
+    "tests/Admin/StorageSectionMiddlewareFallbackTest.php",
     "tests/Admin/StorageSitePackExportTest.php",
     "tests/Admin/StorageSitePackImportTest.php",
     "tests/Admin/StorageSortHintTest.php",

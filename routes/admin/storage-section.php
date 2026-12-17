@@ -95,7 +95,7 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
     // A storage's records as CSV, as the list shows them; the list's own port checks rights and scope.
     Route::get(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/{structure}/export.csv',
         StorageWorkbenchExportController::class)
-        ->middleware((array) config('larena-admin.storage_section.middleware', []))
+        ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
         ->where('structure', 'workbench\.[a-z][a-z0-9_.:-]{0,109}')
         ->name('larena.storage-section.export');
     // The page editor's document port (simai.document-port) and its pictures and files (safe file service). Outside the

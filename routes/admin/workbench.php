@@ -15,9 +15,10 @@ if ((bool) config('larena-admin.storage_workbench.enabled', false)) {
             Route::get('/', [StorageWorkbenchController::class, 'show'])->name('index');
             Route::post('/', [StorageWorkbenchController::class, 'dispatch'])->name('dispatch');
         });
-    // The stand's records list talks to the same data view port as the Storage section's.
+    // The stand's records list talks to the same data view port as the Storage section's, under the stand's own set:
+    // without the config key the same full fallback as the stand's group, never none.
     Route::post(trim((string) config('larena-admin.storage_workbench.uri', 'admin/storage-workbench'), '/').'/port',
         StorageWorkbenchDataviewPortController::class)
-        ->middleware((array) config('larena-admin.storage_workbench.middleware', []))
+        ->middleware((array) config('larena-admin.storage_workbench.middleware', ['web', 'access:admin.frontend.read']))
         ->name('larena.storage-workbench.port');
 }
