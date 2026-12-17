@@ -29,6 +29,9 @@ use Throwable;
  */
 final readonly class StorageSchemaRecords
 {
+    /** The operations that write a record: none is offered or done on the schema of a `readonly` screen (T-040). */
+    private const WRITES = ['storage.record.create', 'storage.record.update', 'storage.record.delete', 'storage.record.restore'];
+
     public function __construct(
         private StorageSchemaScreens $screens,
         private VersionedStorage $storage,
@@ -49,6 +52,40 @@ final readonly class StorageSchemaRecords
     public function schemaIds(): array
     {
         return $this->screens->schemaIds();
+    }
+
+    /** The schema's screen only reads (`readonly`, T-040): its records are written by nobody here. */
+    public function readonly(string $schemaId): bool
+    {
+        return $this->screens->readonly($schemaId);
+    }
+
+    /**
+     * The order a related list of a card gives this schema's records while the person sorts nothing (T-040): the `sort`
+     * of the first declared related list of this schema whose pointing field the list is filtered by. Null when none.
+     * StorageRejected storage_schema_screen_related_sort_invalid when its field is not one of the schema's.
+     *
+     * @param list<string> $filtered the fields the list is filtered by
+     * @return array{field:string,direction:string}|null
+     */
+    public function relatedOrder(string $schemaId, array $filtered): ?array
+    {
+        foreach ($this->screens->schemaIds() as $parent) {
+            foreach ($this->screens->screen($parent)['related'] ?? [] as $related) {
+                if ($related['schema_id'] !== $schemaId || !is_string($related['sort'] ?? null) || !in_array($related['field'], $filtered, true)) {
+                    continue;
+                }
+                [$field, $direction] = explode(':', $related['sort'], 2);
+                $known = array_map(static fn (array $definition): string => (string) $definition['key'], $this->schema($schemaId)->fields);
+                if ($field !== '_created_at' && !in_array($field, $known, true)) {
+                    throw new StorageRejected('storage_schema_screen_related_sort_invalid');
+                }
+
+                return ['field' => $field, 'direction' => $direction];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -91,6 +128,10 @@ final readonly class StorageSchemaRecords
      */
     public function may(string $actor, string $operation, ?string $schemaId = null): bool
     {
+        // A `readonly` screen's schema is never written here, whatever the person's rights (T-040).
+        if ($schemaId !== null && in_array($operation, self::WRITES, true) && $this->readonly($schemaId)) {
+            return false;
+        }
         try {
             $this->authorizer->assertAllowed($actor, $operation);
             if ($schemaId !== null) {
@@ -233,6 +274,7 @@ final readonly class StorageSchemaRecords
      */
     public function create(string $schemaId, array $values, string $actor): StorageWriteResult
     {
+        $this->assertWritable($schemaId);
         $prefix = $this->screen($schemaId)['owner_prefix'];
         if (!is_string($prefix)) {
             throw new StorageRejected('storage_schema_screen_create_unavailable');
@@ -249,6 +291,7 @@ final readonly class StorageSchemaRecords
      */
     public function update(StorageRecordVersion $version, array $values, string $actor, ?string $reason = null): StorageWriteResult
     {
+        $this->assertWritable($version->ref->schemaId);
         $schema = $this->schema($version->ref->schemaId);
         $known = array_flip(array_map(static fn (array $field): string => (string) $field['key'], $schema->fields));
 
@@ -259,6 +302,8 @@ final readonly class StorageSchemaRecords
     /** Moves the record to the archive at its read revision. Needs storage.record.delete. */
     public function archive(StorageRecordVersion $version, string $actor, ?string $reason = null): StorageWriteResult
     {
+        $this->assertWritable($version->ref->schemaId);
+
         return $this->storage->transition($version->ownerRef, $version->ref, $this->schema($version->ref->schemaId)->ref,
             $version->values, 'delete', $actor, null, $reason);
     }
@@ -289,6 +334,7 @@ final readonly class StorageSchemaRecords
     public function makePrimary(StorageRecordVersion $to, string $actor, ?string $reason = null): array
     {
         $schemaId = $to->ref->schemaId;
+        $this->assertWritable($schemaId);
         $primary = $this->primary($schemaId);
         if ($primary === null) {
             throw new StorageRejected('storage_schema_screen_primary_unavailable');
@@ -315,6 +361,14 @@ final readonly class StorageSchemaRecords
         }
 
         return $this->storage->switchPrimary($this->schema($schemaId)->ref, $flag, $from, $to->ref, $actor, $group, null, $reason);
+    }
+
+    /** StorageRejected storage_schema_readonly for the schema of a `readonly` screen (T-040). */
+    private function assertWritable(string $schemaId): void
+    {
+        if ($this->readonly($schemaId)) {
+            throw new StorageRejected(StorageSchemaScreens::READONLY);
+        }
     }
 
     /** A lang key in the person's words; anything else as it is. */

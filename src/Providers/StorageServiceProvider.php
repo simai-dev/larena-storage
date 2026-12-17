@@ -501,6 +501,9 @@ final class StorageServiceProvider extends ServiceProvider
             // The list of a schema's records reads the search the admin's lists of a package schema read.
             static fn (): StorageRecordSearchContract => $app->make(StorageRecordSearchContract::class),
             $app->make(ShortTokenSchemas::class),
+            // A schema whose admin screen only reads (T-040): the screens exist only where larena/admin is composed.
+            static fn (string $schemaId): bool => $app->bound(\Larena\Storage\Admin\StorageSchemaScreens::class)
+                && $app->make(\Larena\Storage\Admin\StorageSchemaScreens::class)->readonly($schemaId),
         ));
 
         // Storage serves its own handler references when an operation runs

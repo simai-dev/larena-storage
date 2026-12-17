@@ -33,6 +33,10 @@ use Throwable;
  * The card offers the record's history (record.history of the base port, larena-admin#10) through historySchema();
  * the page that shows the card adds panelContext() to the panel's context.
  *
+ * A schema whose screen only reads (`readonly`, T-040): the card is neither editable nor deletable, nothing is created,
+ * and a save, an archive, a create or «Сделать основным» is refused (`storage_schema_readonly`) whatever the person's
+ * rights. A screen's `layout` is the card's package arrangement (defaultLayout()).
+ *
  * Rights are Storage's: storage.record.read to read, .update to edit, .create to create, .delete to archive,
  * storage.record.history.read for the history.
  */
@@ -40,6 +44,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
 {
     /** Where a related list of the card asks for its records: the Storage section's data view port. */
     public const LIST_PORT = '/admin/storage/port';
+
+    /** The declared schema the card reads now: its screen's `layout` is the card's default arrangement. */
+    private ?string $reading = null;
 
     public function __construct(
         private StorageSchemaRecords $records,
@@ -93,6 +100,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             || !is_string($recordId) || preg_match($this->recordPattern(), $recordId) !== 1 || !is_int($revision)) {
             return ['answer' => 'refused', 'reason' => 'record_invalid'];
         }
+        if ($this->records->declared($collection) && $this->records->readonly($collection)) {
+            return ['answer' => 'refused', 'reason' => StorageSchemaScreens::READONLY];
+        }
         $version = $this->version($actor, $collection, $recordId);
         if ($version === null) {
             return ['answer' => 'refused', 'reason' => 'record_unknown'];
@@ -129,6 +139,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         if (!$this->records->declared($collection)) {
             return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
         }
+        $this->reading = $collection;
         try {
             $structure = $this->records->structure($scope, $collection, $actor);
             $version = $this->records->read($collection, $recordId, $actor);
@@ -157,6 +168,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         if (!$this->records->declared($collection)) {
             return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
         }
+        $this->reading = $collection;
         try {
             $structure = $this->records->structure($scope, $collection, $actor);
         } catch (Throwable) {
@@ -172,6 +184,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $values @return array<string,mixed> */
     protected function createObject(string $actor, string $scope, string $collection, array $values): array
     {
+        if ($this->records->readonly($collection)) {
+            return ['status' => 'rejected', 'reason_code' => StorageSchemaScreens::READONLY];
+        }
         $created = null;
         $receipt = $this->receipt(function () use ($collection, $values, $actor, &$created): void {
             $created = $this->records->create($collection, $values, $actor);
@@ -183,6 +198,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $values @return array<string,mixed> */
     protected function writeObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision, array $values): array
     {
+        if ($this->records->readonly($collection)) {
+            return ['status' => 'rejected', 'reason_code' => StorageSchemaScreens::READONLY];
+        }
         $version = $this->version($actor, $collection, $recordId);
         if ($version === null) {
             return ['status' => 'rejected', 'reason_code' => 'record_unknown'];
@@ -197,6 +215,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     /** Deleting moves the record to the archive, as transition('delete') does. */
     protected function deleteObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision): array
     {
+        if ($this->records->readonly($collection)) {
+            return ['status' => 'rejected', 'reason_code' => StorageSchemaScreens::READONLY];
+        }
         $version = $this->version($actor, $collection, $recordId);
         if ($version === null) {
             return ['status' => 'rejected', 'reason_code' => 'record_unknown'];
@@ -242,11 +263,43 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
                 continue;
             }
             $label = is_string($related['label'] ?? null) ? $related['label'] : (string) $this->records->screen($related['schema_id'])['label'];
-            $groups[] = ['key' => 'related-'.substr(hash('sha256', $related['schema_id']."\0".$related['field']), 0, 12),
+            $groups[] = ['key' => self::relatedGroupKey($related['schema_id'], $related['field']),
                 'label' => $this->records->words($label), 'structure_id' => $related['schema_id'], 'field' => $related['field'], 'port' => $this->listPort];
         }
 
         return $groups;
+    }
+
+    /** The key of a related list's group in the card (and in a `layout`): `related-` and 12 hex of the schema and field. */
+    public static function relatedGroupKey(string $schemaId, string $field): string
+    {
+        return 'related-'.substr(hash('sha256', $schemaId."\0".$field), 0, 12);
+    }
+
+    /**
+     * The card's package arrangement: the admin's default one, with the screen's `layout` laid over it entry by entry
+     * (T-040). Fields the layout does not place keep the default place; section and group labels may be lang keys.
+     *
+     * @param list<array<string,mixed>> $fields
+     * @return array<string,mixed>
+     */
+    protected function defaultLayout(array $fields): array
+    {
+        $default = parent::defaultLayout($fields);
+        $declared = $this->reading !== null && $this->records->declared($this->reading) ? $this->records->screen($this->reading)['layout'] ?? null : null;
+        if (!is_array($declared)) {
+            return $default;
+        }
+        foreach (['sections', 'groups', 'fields'] as $part) {
+            foreach ($declared[$part] as $key => $entry) {
+                if (is_string($entry['label'] ?? null)) {
+                    $entry['label'] = $this->records->words($entry['label']);
+                }
+                $default[$part][$key] = array_replace(is_array($default[$part][$key] ?? null) ? $default[$part][$key] : [], $entry);
+            }
+        }
+
+        return $default;
     }
 
     /** Where a record of a declared schema opens: the page the schema declares, with the record's card open. */
