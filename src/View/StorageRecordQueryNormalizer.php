@@ -58,6 +58,10 @@ final readonly class StorageRecordQueryNormalizer
         'phone' => ['eq', 'in'],
         'url' => ['eq', 'in'],
         'email' => ['eq', 'in'],
+        // An ИНН is stored as its digits (Property ru.inn@1 drops spaces, points and hyphens); a filter value is
+        // normalized and checked the same way, so «77 07-083 893» finds 7707083893, and a value that is no ИНН
+        // (not 10 or 12 digits, a wrong control digit) is refused like any value its type refuses.
+        'ru.inn' => ['eq', 'in'],
     ];
     public const FILTER_OPERATORS = ['eq', 'in', 'contains', 'starts_with', 'gt', 'gte', 'lt', 'lte', 'between'];
     /**
