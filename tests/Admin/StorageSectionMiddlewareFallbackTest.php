@@ -12,13 +12,14 @@ use Illuminate\Support\Facades\Route;
 
 // A site's config that leaves out the section's middleware key: every route of the section outside its group falls
 // back to the same full set as the card port (auth and CSRF of the web group, the admin read right), never to none.
-// The CSV export among them: without a set it would stand on its controller's checks alone.
+// The CSV export among them: without a set it would stand on its controller's checks alone. The same for the workbench
+// stand's list port without `larena-admin.storage_workbench.middleware`: the stand group's full set, never none.
 $container = new Container();
 Container::setInstance($container);
 $container->instance('config', new class {
     /** @var array<string, mixed> */
     private array $items = ['larena-admin.storage_section.enabled' => true, 'larena-admin.storage_section.uri' => 'admin/storage',
-        'larena-admin.storage_section.name_prefix' => 'larena.admin.storage.'];
+        'larena-admin.storage_section.name_prefix' => 'larena.admin.storage.', 'larena-admin.storage_workbench.enabled' => true];
 
     public function get(string $key, mixed $default = null): mixed
     {
@@ -37,6 +38,7 @@ if (!function_exists('config')) {
     }
 }
 require __DIR__ . '/../../routes/admin/storage-section.php';
+require __DIR__ . '/../../routes/admin/workbench.php';
 $routes = $router->getRoutes();
 $routes->refreshNameLookups();
 
@@ -45,8 +47,9 @@ assert($full === ['web', 'access:admin.frontend.read'], json_encode($full));
 $export = $routes->getByName('larena.storage-section.export');
 assert($export !== null && $export->uri() === 'admin/storage/{structure}/export.csv');
 assert($export->gatherMiddleware() === $full, 'the CSV export keeps the full set: ' . json_encode($export->gatherMiddleware()));
-foreach (['larena.storage-section.document-port', 'larena.storage-section.document-media'] as $name) {
-    assert($routes->getByName($name)->gatherMiddleware() === $full, $name);
+foreach (['larena.storage-section.port', 'larena.storage-section.document-port', 'larena.storage-section.document-media',
+    'larena.admin.workbench.index', 'larena.storage-workbench.port'] as $name) {
+    assert($routes->getByName($name)?->gatherMiddleware() === $full, $name . ': ' . json_encode($routes->getByName($name)?->gatherMiddleware()));
 }
 
 echo "StorageSectionMiddlewareFallbackTest passed.\n";
