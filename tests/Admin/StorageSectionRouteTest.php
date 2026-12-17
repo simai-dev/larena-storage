@@ -190,8 +190,8 @@ assert(str_contains($routeSource, "->where(\$documentWhere)->name('larena.storag
 // Since T-040 both ports stand outside the section's flag (a package's declared schemas are listed without the section;
 // the controllers refuse anything else then, StorageSchemaScreensReadonlyTest).
 assert(str_contains($routeSource, "StorageWorkbenchDataviewPortController::class)\n    ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))\n    ->name('larena.storage-section.port');"));
-assert(str_contains($routeSource, "StorageWorkbenchExportController::class)\n        ->middleware((array) config('larena-admin.storage_section.middleware', []))\n        ->where('structure', 'workbench\\.[a-z][a-z0-9_.:-]{0,109}')\n        ->name('larena.storage-section.export');"));
-assert(str_contains($workbenchRoutes, "StorageWorkbenchDataviewPortController::class)\n        ->middleware((array) config('larena-admin.storage_workbench.middleware', []))\n        ->name('larena.storage-workbench.port');"));
+assert(str_contains($routeSource, "StorageWorkbenchExportController::class)\n        ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))\n        ->where('structure', 'workbench\\.[a-z][a-z0-9_.:-]{0,109}')\n        ->name('larena.storage-section.export');"));
+assert(str_contains($workbenchRoutes, "StorageWorkbenchDataviewPortController::class)\n        ->middleware((array) config('larena-admin.storage_workbench.middleware', ['web', 'access:admin.frontend.read']))\n        ->name('larena.storage-workbench.port');"));
 foreach (['StorageWorkbenchDataviewPortController', 'StorageWorkbenchExportController'] as $portController) {
     $portSource = (string) file_get_contents(__DIR__ . '/../../src/Admin/Http/Controllers/' . $portController . '.php');
     assert(str_contains($portSource, "\$this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor')"), $portController);
