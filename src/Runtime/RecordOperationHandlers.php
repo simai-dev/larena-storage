@@ -110,6 +110,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         private ?Closure $search = null,
         // Through another server's short token only the schemas their packages opened are reached (T-039).
         private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
+        /** @var (Closure(string): bool)|null whether a schema's admin screen only reads (T-040); without it none does */
+        private ?Closure $readonlySchemas = null,
     ) {
     }
 
@@ -213,6 +215,12 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         }
         if ($descriptor->name === self::HISTORY) {
             return $this->history($context);
+        }
+        // A schema whose admin screen only reads (StorageSchemaScreens `readonly`, T-040): no create, update, archive or
+        // restore of its records through the registry operations or the record API, whatever the caller's rights. The
+        // package writes them itself, through VersionedStorage.
+        if (is_string($schemaId) && $this->readonlySchemas !== null && ($this->readonlySchemas)($schemaId) === true) {
+            throw new StorageRejected('storage_schema_readonly');
         }
         $write = in_array($descriptor->name, [self::ARCHIVE, self::UNARCHIVE], true)
             ? fn (): array => $this->transition($descriptor, $context)

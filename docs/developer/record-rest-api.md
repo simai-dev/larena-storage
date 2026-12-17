@@ -424,6 +424,12 @@ value stays the sign with `present: false`.
 - 403: `access_denied` (no role; also a record outside the area of a person
   limited to spaces, and a `reveal` without the right), `token_scope_denied` (the operation is not in the token's
   list; the shape of Auth).
+- 403 `storage_schema_readonly` — a create, an update (PUT, PATCH), an archive or
+  a restore of a record of a schema whose admin screen only reads
+  (`StorageSchemaScreens` `readonly`, T-040), whatever the caller's rights; reads
+  and lists answer as before. The package writes such records itself.
+  `readonly` is a property of the admin screen: without larena/admin no screen is
+  declared, and REST writes are limited by the Access rights alone.
 - 404: `storage_schema_unknown`, `storage_record_unknown` (a record of another
   schema among them).
 - 409 of the list, history, archive and restore: `storage_record_search_not_ready`,

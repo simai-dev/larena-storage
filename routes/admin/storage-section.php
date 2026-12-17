@@ -19,7 +19,8 @@ use Larena\Storage\Admin\Http\Controllers\StorageWorkbenchExportController;
 use Larena\Storage\Licensing\StorageDataWrites;
 
 // Storage's own section of the admin (/admin/storage): loaded by Storage's provider only where larena/admin is installed
-// (Larena\Storage\Admin\StorageSectionBindings::adminInstalled()), under the section's flag.
+// (Larena\Storage\Admin\StorageSectionBindings::adminInstalled()), under the section's flag. The list and card ports below
+// answer without it too, for the schemas packages declare only (T-040).
 if ((bool) config('larena-admin.storage_section.enabled', false)) {
     Route::prefix((string) config('larena-admin.storage_section.uri', 'admin/storage'))
         ->name((string) config('larena-admin.storage_section.name_prefix', 'larena.admin.storage.'))
@@ -91,12 +92,6 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
             // The storage's settings as lists (owner decision 2026-10-16): its fields as records of a host port.
             Route::post('/{structure}/schema-port', [StorageSectionController::class, 'schemaPort'])->where('structure', $structure)->name('schema-port');
         });
-    // The records list's data view port (simai.dataview-port), the same owner port as the workbench stand's. Outside the
-    // group, under the section's middleware alone: it answers JSON, not a Framework form.
-    Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/port',
-        StorageWorkbenchDataviewPortController::class)
-        ->middleware((array) config('larena-admin.storage_section.middleware', []))
-        ->name('larena.storage-section.port');
     // A storage's records as CSV, as the list shows them; the list's own port checks rights and scope.
     Route::get(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/{structure}/export.csv',
         StorageWorkbenchExportController::class)
@@ -114,14 +109,22 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
     Route::post($document.'/media', [StorageDocumentEditorController::class, 'media'])
         ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
         ->where($documentWhere)->name('larena.storage-section.document-media');
-    // A record of the section in the Framework property view (simai.property-view-port 1.0.0). Outside the group:
-    // a file travels as multipart beside its payload and must reach the port unchanged.
-    Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/property-port',
-        StoragePropertyViewPortController::class)
-        ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
-        ->name('larena.storage-section.property-port');
     // The address of the removed Larena CMS demo (owner decision 2026-10-29): a permanent redirect into the section,
     // /admin/cms?structure_id=X to that storage.
     Route::get('admin/cms', FormerCmsAddressController::class)->middleware(['web'])
         ->name((string) config('larena-admin.storage_section.name_prefix', 'larena.admin.storage.').'former-cms');
 }
+
+// The records list's data view port (simai.dataview-port), the same owner port as the workbench stand's, and a record
+// in the Framework property view (simai.property-view-port 1.0.0). Outside the group, under the section's middleware
+// alone: they answer JSON, not a Framework form, and a file travels as multipart beside its payload. With the section
+// off they stay for the schemas packages declare (StorageSchemaScreens, T-040: a package's own pages list and open
+// them); each controller then answers `storage_section_disabled` for anything else (a workbench storage, its fields).
+Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/port',
+    StorageWorkbenchDataviewPortController::class)
+    ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
+    ->name('larena.storage-section.port');
+Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/property-port',
+    StoragePropertyViewPortController::class)
+    ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
+    ->name('larena.storage-section.property-port');

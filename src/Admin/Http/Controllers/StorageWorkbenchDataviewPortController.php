@@ -45,6 +45,10 @@ final readonly class StorageWorkbenchDataviewPortController
             || !is_array($payload) || ($payload !== [] && array_is_list($payload))) {
             return $this->response(['answer' => 'refused', 'reason' => 'port_request_invalid'], 422);
         }
+        // With the Storage section off only the schemas packages declare are listed here (T-040).
+        if (!(bool) $this->config->get('larena-admin.storage_section.enabled', false) && !$this->declaredSchema($structureId)) {
+            return $this->response(['answer' => 'unavailable', 'reason' => 'storage_section_disabled'], 503);
+        }
         try {
             // A schema a package declares has the same list over its own records (StorageSchemaScreens).
             $answer = str_starts_with($structureId, 'workbench.')
@@ -69,6 +73,15 @@ final readonly class StorageWorkbenchDataviewPortController
         $app = $this->app ?? Container::getInstance();
 
         return $app->bound(StorageSchemaScreens::class) ? $app->make(StorageSchemaDataviewPort::class) : null;
+    }
+
+    /** A schema a package declares (StorageSchemaScreens), never a workbench storage. */
+    private function declaredSchema(string $structureId): bool
+    {
+        $app = $this->app ?? Container::getInstance();
+
+        return !str_starts_with($structureId, 'workbench.') && $app->bound(StorageSchemaScreens::class)
+            && $app->make(StorageSchemaScreens::class)->declared($structureId);
     }
 
     /** @param array<string,mixed> $answer */

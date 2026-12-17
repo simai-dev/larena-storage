@@ -536,6 +536,7 @@
     "src/Admin/StorageSchemaDataviewPort.php",
     "src/Admin/StorageSchemaPropertyViewPort.php",
     "tests/Admin/StorageSchemaScreensTest.php",
+    "tests/Admin/StorageSchemaScreensReadonlyTest.php",
     "src/Contracts/StorageWorkbenchChangeReason.php",
     "src/Admin/Search/StorageSchemaRecordsSearchSource.php",
     "tests/Admin/StorageChangeReasonTest.php",
