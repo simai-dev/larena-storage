@@ -51,5 +51,13 @@ return [
         // The private directory of import uploads and import/export job files; empty means
         // storage/app/private/larena-admin/storage-jobs.
         'jobs_path' => '',
+        // The page editor's pictures (POST …/document/{field}/media, StorageDocumentEditor::upload()): at most this many
+        // uploads a minute per person (past it: 429 storage_document_media_rate_limited), and at most this many bytes of
+        // files kept for one space, the trash too (past it: 413 storage_document_media_quota_exceeded). 0 turns a limit
+        // off. The size of one file is larena-filesystem.max_bytes (LARENA_FILESYSTEM_MAX_BYTES, 20 MB by default).
+        'document_media' => [
+            'uploads_per_minute' => 30,
+            'space_quota_bytes' => 500 * 1024 * 1024,
+        ],
     ],
 ];
