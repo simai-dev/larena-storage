@@ -47,13 +47,14 @@ final class SpaceRecordArea
 
     /**
      * The records of a storage the person works on: null when the person is not limited, else the open record ids
-     * (none when the area opens no page of it). A storage that holds no site pages is refused (DENIED).
+     * (none when the area opens no page of it). A storage that holds no site pages is refused (DENIED). With an
+     * operation: the spaces where a role of the person holds it (EffectiveAccessReader::adminArea($subject, $operation)).
      *
      * @return list<string>|null
      */
-    public function openRecords(string $actor, string $schemaId): ?array
+    public function openRecords(string $actor, string $schemaId, ?string $operation = null): ?array
     {
-        $area = $this->limited($actor);
+        $area = $this->limited($actor, $operation);
         if ($area === null) {
             return null;
         }
@@ -72,6 +73,42 @@ final class SpaceRecordArea
                 $open[] = $recordId;
             }
         }
+        sort($open, SORT_STRING);
+
+        return $open;
+    }
+
+    /**
+     * Every record the person works on under an operation, over the storages of the spaces of their area (the
+     * storage of each space's root page): null when the person is not limited, else the open record ids, none when the
+     * area opens no page. What the history of a person limited to spaces is narrowed to (T-041, the journal by area):
+     * the pages of their spaces and of the spaces nested in them, wherever the person holds the operation.
+     *
+     * @return list<string>|null
+     */
+    public function openRecordsOfArea(string $actor, string $operation): ?array
+    {
+        $area = $this->limited($actor, $operation);
+        if ($area === null) {
+            return null;
+        }
+        $schemas = [];
+        foreach ($area->scopes() as $scope) {
+            if (!str_starts_with($scope, SitePageSpaces::KIND . ':')) {
+                continue;
+            }
+            $schemaId = $this->tree->schemaOfRecord(substr($scope, strlen(SitePageSpaces::KIND) + 1));
+            if ($schemaId !== null && $this->tree->sitesOf($schemaId) !== []) {
+                $schemas[$schemaId] = true;
+            }
+        }
+        $open = [];
+        foreach (array_keys($schemas) as $schemaId) {
+            foreach ($this->openRecords($actor, (string) $schemaId, $operation) ?? [] as $recordId) {
+                $open[$recordId] = true;
+            }
+        }
+        $open = array_map('strval', array_keys($open));
         sort($open, SORT_STRING);
 
         return $open;

@@ -16,6 +16,7 @@ use Larena\Core\Scope\ScopeRef;
 use Larena\Core\Starter\ScopeBaselineInstaller;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\StorageSectionGateway;
+use Larena\Storage\Compatibility\Audit\SpaceAuditHistoryArea;
 use Larena\Filesystem\ValueObjects\PersistentLogicalFileInspection;
 use Larena\Filesystem\Contracts\PersistentLogicalFileInspector;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
@@ -265,6 +266,36 @@ try {
     $listed(SPACE_AREA_ADMIN);
     $listed(SPACE_AREA_ADMIN);
     storageViewExpect($asked->count() === 0, 'the area was read again within a second');
+
+    // ===== The journal by area (T-041): the history shows the author the changes of the pages of A and of a space
+    // nested in A — never of B or of the site's own pages; the administrator is not limited. =====
+    $openA = $page('e1-a-open', 'E1A Open space inside A', 2, $rootA);
+    $openNote = $page('e1-a-open-note', 'E1A Note of the nested space', 1, $openA);
+    $scopes->create(ScopeRef::parse(SitePageSpaces::scopeRefOf($openA)), 'E1-A-open', 'actor:installer', $site);
+    $journal = new SpaceAuditHistoryArea($area);
+    $subjects = $journal->subjects(SPACE_AREA_AUTHOR);
+    storageViewExpect($subjects === $sorted(array_map(static fn (string $id): string => 'storage-record:' . $id, [$rootA, $noteA, $openA, $openNote])),
+        'the author\'s journal objects: ' . implode(', ', $subjects ?? ['null']));
+    foreach ([$rootB, $secretB, $sitePage, $note->recordId] as $outside) {
+        storageViewExpect(!in_array('storage-record:' . $outside, $subjects ?? [], true), 'the author\'s journal holds a page outside A: ' . $outside);
+    }
+    storageViewExpect($journal->subjects(SPACE_AREA_ADMIN) === null, 'the administrator\'s journal was limited');
+    storageViewExpect($journal->subjects('user:admin_identity:99') === null, 'a person with no area was limited in the journal');
+    storageViewExpect($area->openRecordsOfArea(SPACE_AREA_ADMIN, SpaceAuditHistoryArea::READ) === null, 'the administrator\'s area was limited');
+
+    // ===== Rollback from the history (record.revert): a page of A goes back, a page of B cannot, even by its address. =====
+    $b = $workbench->readRecord(SPACE_AREA_SCOPE, $pages, $secretB, SPACE_AREA_ADMIN);
+    $bValues = array_filter($b->values, static fn (string|int $key): bool => !str_starts_with((string) $key, 'larena_'), ARRAY_FILTER_USE_KEY);
+    $bChanged = $workbench->updateRecord(SPACE_AREA_SCOPE, $pages, $secretB, $b->revision, ['title' => 'E1B Secret, second'] + $bValues, SPACE_AREA_ADMIN);
+    $reverted = $gateway->dispatch(SPACE_AREA_AUTHOR, SPACE_AREA_SCOPE, 'record.revert', ['structure_id' => $pages, 'record_id' => $secretB,
+        'from_revision' => $b->revision, 'expected_revision' => $bChanged->revision]);
+    storageViewExpect(($reverted['status'] ?? null) !== 'ok', 'the author rolled back the page of B');
+    storageViewExpect($workbench->readRecord(SPACE_AREA_SCOPE, $pages, $secretB, SPACE_AREA_ADMIN)->revision === $bChanged->revision, 'the page of B was rolled back');
+    $a = $workbench->readRecord(SPACE_AREA_SCOPE, $pages, $noteA, SPACE_AREA_AUTHOR);
+    $back = $gateway->dispatch(SPACE_AREA_AUTHOR, SPACE_AREA_SCOPE, 'record.revert', ['structure_id' => $pages, 'record_id' => $noteA,
+        'from_revision' => 1, 'expected_revision' => $a->revision]);
+    storageViewExpect(($back['status'] ?? null) === 'ok', 'the author cannot roll back a page of A: ' . json_encode($back['reason_code'] ?? null));
+    storageViewExpect($workbench->readRecord(SPACE_AREA_SCOPE, $pages, $noteA, SPACE_AREA_AUTHOR)->values['title'] === 'E1A Note of author A', 'the page of A did not go back');
 
     // Someone access gives no area (no role, no grant) is not limited here: the operation's check decides.
     storageViewExpect($area->openRecords('user:admin_identity:99', StarterSite::SCHEMA_ID) === null, 'a person with no area was limited');

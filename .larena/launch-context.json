@@ -87,6 +87,7 @@
     "tests/Unit/PublishedProjectionTest.php",
     "src/Audit/PublicationAuditEventDescriptor.php",
     "src/Compatibility/Audit/AuditStorageSecurityEventSink.php",
+    "src/Compatibility/Audit/SpaceAuditHistoryArea.php",
     "src/Contracts/StorageSecurityEvent.php",
     "tests/Unit/PublicationAuditTest.php",
     "tests/Integration/PublicationMySqlRestartTest.php",
