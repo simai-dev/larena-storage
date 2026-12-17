@@ -36,6 +36,7 @@ use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
+use Larena\Access\Contracts\NodeGrantReader;
 use Larena\Access\Runtime\EffectiveAccessReader;
 use Larena\Access\ValueObjects\AdminArea;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
@@ -279,6 +280,14 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (string $actor, ?string $operation = null): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor, $operation),
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
+            static function (string $actor, ?string $operation) use ($app): bool {
+                if (!$app->bound(NodeGrantReader::class)) {
+                    return false;
+                }
+                $grants = $app->make(NodeGrantReader::class);
+
+                return $operation === null ? $grants->roleCodesForSubject($actor) !== [] : $grants->allowsThroughNodeGrants($actor, $operation);
+            },
         ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {

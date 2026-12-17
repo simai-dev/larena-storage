@@ -35,13 +35,23 @@ final class SpaceRecordArea
     /** @var array<string, AdminArea> */
     private array $areas = [];
 
+    /** @var array<string, bool> */
+    private array $granted = [];
+
     private int $areasAt = 0;
 
-    /** @param Closure(string, ?string): AdminArea $areaOf access's EffectiveAccessReader::adminArea(subject, operation) */
+    /**
+     * @param Closure(string, ?string): AdminArea $areaOf access's EffectiveAccessReader::adminArea(subject, operation)
+     * @param (Closure(string, ?string): bool)|null $throughGrants whether a node grant of the person counts (with an
+     *        operation: holds it; without: any role from a space) — then an empty area is not «not limited» but limited
+     *        with nothing open: a grant whose plane cannot be read leaves no root, yet its right still passes (security
+     *        review of T-041, B-2)
+     */
     public function __construct(
         private readonly Closure $areaOf,
         private readonly SitePageTree $tree,
         private readonly ScopeRegistry $scopes,
+        private readonly ?Closure $throughGrants = null,
     ) {
     }
 
@@ -220,11 +230,22 @@ final class SpaceRecordArea
     {
         if (hrtime(true) - $this->areasAt > self::KEEP_NS) {
             $this->areas = [];
+            $this->granted = [];
             $this->areasAt = hrtime(true);
         }
-        $area = $this->areas[$actor.'|'.($operation ?? '')] ??= ($this->areaOf)($actor, $operation);
+        $key = $actor.'|'.($operation ?? '');
+        $area = $this->areas[$key] ??= ($this->areaOf)($actor, $operation);
+        if ($area->whole) {
+            return null;
+        }
+        if ($area->isEmpty()) {
+            // Fails closed: an empty area of someone whose right comes through a node grant opens nothing.
+            $this->granted[$key] ??= $this->throughGrants !== null && ($this->throughGrants)($actor, $operation) === true;
 
-        return $area->whole || $area->isEmpty() ? null : $area;
+            return $this->granted[$key] ? $area : null;
+        }
+
+        return $area;
     }
 
     private function assertSitePages(string $schemaId): void

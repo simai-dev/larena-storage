@@ -282,6 +282,25 @@ try {
     storageViewExpect($journal->subjects(SPACE_AREA_ADMIN) === null, 'the administrator\'s journal was limited');
     storageViewExpect($journal->subjects('user:admin_identity:99') === null, 'a person with no area was limited in the journal');
     storageViewExpect($area->openRecordsOfArea(SPACE_AREA_ADMIN, SpaceAuditHistoryArea::READ) === null, 'the administrator\'s area was limited');
+    // Fails closed (security review of T-041, B-2): a person whose node grant holds the right while their area came back
+    // empty (a plane that cannot be read leaves no root) works on nothing and reads no journal, rather than everything.
+    $broken = 'user:admin_identity:98';
+    $closed = new SpaceRecordArea(static fn (string $actor): AdminArea => $areas[$actor] ?? AdminArea::nodes($actor, []), $tree, $scopes,
+        static fn (string $actor, ?string $operation): bool => $actor === $broken);
+    storageViewExpect($closed->openRecordsOfArea($broken, SpaceAuditHistoryArea::READ) === [], 'an empty area under a grant opened the journal');
+    storageViewExpect((new SpaceAuditHistoryArea($closed))->subjects($broken) === [], 'an empty area under a grant named journal objects');
+    storageViewExpect($closed->openRecords($broken, StarterSite::SCHEMA_ID, 'storage.record.update') === [], 'an empty area under a grant opened pages');
+    storageViewExpect(!$closed->opensStorage($broken, 'other-storage'), 'an empty area under a grant opened another storage');
+    $refused = false;
+    try {
+        $closed->assertRecordOpen($broken, $noteA, 'storage.record.update');
+    } catch (\Larena\Storage\Exceptions\StorageRejected) {
+        $refused = true;
+    }
+    storageViewExpect($refused, 'an empty area under a grant opened a page of A');
+    // No grant at all: not limited here, the operation's own check decides, as before; the administrator stays whole.
+    storageViewExpect($closed->openRecordsOfArea('user:admin_identity:99', SpaceAuditHistoryArea::READ) === null, 'a person with no grant was limited');
+    storageViewExpect($closed->openRecordsOfArea(SPACE_AREA_ADMIN, SpaceAuditHistoryArea::READ) === null, 'the administrator was limited');
 
     // ===== Rollback from the history (record.revert): a page of A goes back, a page of B cannot, even by its address. =====
     $b = $workbench->readRecord(SPACE_AREA_SCOPE, $pages, $secretB, SPACE_AREA_ADMIN);
