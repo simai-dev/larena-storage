@@ -424,6 +424,20 @@ try {
         storageViewExpect($route->uri() === $uri && $route->methods() === ['POST'] && $route->gatherMiddleware() === ['web', 'access:admin.frontend.read'],
             $name . ' under the section\'s middleware: ' . json_encode([$route->uri(), $route->methods(), $route->gatherMiddleware()]));
     }
+    // A site's config without the section's middleware key: both ports fall back to the same full set (auth and CSRF of
+    // the web group, the admin read right), never to none.
+    unset($config->items['larena-admin']['storage_section']['middleware']);
+    $router = new Router(new Dispatcher($container), $container);
+    $container->instance('router', $router);
+    Facade::clearResolvedInstances();
+    Route::swap($router);
+    require __DIR__ . '/../../routes/admin/storage-section.php';
+    $routes = $router->getRoutes();
+    $routes->refreshNameLookups();
+    $portMiddleware = $routes->getByName('larena.storage-section.port')->gatherMiddleware();
+    storageViewExpect($portMiddleware === ['web', 'access:admin.frontend.read']
+        && $portMiddleware === $routes->getByName('larena.storage-section.property-port')->gatherMiddleware(),
+        'without the middleware key the list port keeps the card port\'s full set: ' . json_encode($portMiddleware));
 
     echo "StorageSchemaScreensReadonlyTest passed.\n";
 } finally {

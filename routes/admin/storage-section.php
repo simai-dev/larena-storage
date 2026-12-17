@@ -122,7 +122,7 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
 // them); each controller then answers `storage_section_disabled` for anything else (a workbench storage, its fields).
 Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/port',
     StorageWorkbenchDataviewPortController::class)
-    ->middleware((array) config('larena-admin.storage_section.middleware', []))
+    ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
     ->name('larena.storage-section.port');
 Route::post(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/property-port',
     StoragePropertyViewPortController::class)
