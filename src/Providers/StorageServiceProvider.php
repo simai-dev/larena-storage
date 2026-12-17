@@ -1448,6 +1448,38 @@ final class StorageServiceProvider extends ServiceProvider
     }
 
     /**
+     * Where a person holds the right to upload files (`file_manager.file.upload`), for the page editor's pictures
+     * (StorageDocumentEditor, security review of T-041): the whole site when a role assigned to the person holds it
+     * (EffectiveAccessReader::adminArea() with the operation); otherwise the spaces whose node grants reach the person
+     * through a role that holds it (EffectiveAccessReader::spacesArea(), narrowed as adminArea() narrows a narrowed
+     * operation, by NodeGrantReader::sourcesForSubject()). Null where access is not installed: the right to upload then
+     * adds no picture of a space. Only a narrowing: the editor still asks the right itself (ActorOperationAuthorizer).
+     *
+     * @return (Closure(string): AdminArea)|null
+     */
+    public static function uploadArea(Application $app): ?Closure
+    {
+        if (!$app->bound(EffectiveAccessReader::class)) {
+            return null;
+        }
+
+        return static function (string $actor) use ($app): AdminArea {
+            $reader = $app->make(EffectiveAccessReader::class);
+            $area = $reader->adminArea($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD);
+            if ($area->whole || !$app->bound(\Larena\Access\Contracts\NodeGrantReader::class)) {
+                return $area;
+            }
+            $holding = [];
+            foreach ($app->make(\Larena\Access\Contracts\NodeGrantReader::class)->sourcesForSubject($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD) as $source) {
+                $holding[$source->roleCode] = true;
+            }
+
+            return AdminArea::nodes($actor, array_values(array_filter($reader->spacesArea($actor)->roots,
+                static fn ($root): bool => isset($holding[$root->roleCode]))));
+        };
+    }
+
+    /**
      * The audit of the three writes that pass the archive — a schema migration, a fields' re-encryption and an import's
      * rollback (ArchivedSpaceMaintenance): the archived spaces are read at the write, as in spaceWrites().
      */
