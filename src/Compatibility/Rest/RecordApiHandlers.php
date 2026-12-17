@@ -102,6 +102,8 @@ final class RecordApiHandlers
         'storage_record_version_unknown' => [404, 'storage_record_unknown'],
         SpaceRecordArea::OUTSIDE => [404, 'storage_record_unknown'],
         SpaceRecordArea::DENIED => [403, 'access_denied'],
+        // The schema's admin screen only reads (StorageSchemaScreens `readonly`, T-040): no write of its records here.
+        'storage_schema_readonly' => [403, null],
         'storage_record_schema_not_current' => [409, null],
         // The record lies in an archived space: it is written again once the space is restored.
         SitePageSpaces::ARCHIVED => [409, null],

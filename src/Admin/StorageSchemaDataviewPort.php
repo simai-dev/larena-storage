@@ -36,6 +36,10 @@ use Throwable;
  * - record.open / record.mutate: open, edit (storage.record.update), archive (storage.record.delete) and, where the
  *   schema declares a main record, `make_primary` («Сделать основным», VersionedStorage::switchPrimary).
  *
+ * A schema whose screen only reads (`readonly`, T-040) offers none of the writes: its rows only open, and an archive,
+ * an edit or «Сделать основным» is refused (`schema_readonly`) whatever the person's rights. A related list of a card
+ * keeps the order its declaration gives (`related[].sort`) while the person sorts nothing.
+ *
  * Rights are Storage's own operations: storage.record.list and .read to list.
  */
 final readonly class StorageSchemaDataviewPort
@@ -81,6 +85,10 @@ final readonly class StorageSchemaDataviewPort
             $this->records->structure($scope, $schemaId, $actor);
         } catch (Throwable) {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
+        }
+        // A `readonly` screen's records are only read here (T-040): its writes are refused before anything is looked up.
+        if (in_array($intent, ['bulk.apply_selected', 'record.mutate'], true) && $this->records->readonly($schemaId)) {
+            return ['answer' => 'refused', 'reason' => 'schema_readonly'];
         }
 
         return match ($intent) {
@@ -155,12 +163,22 @@ final readonly class StorageSchemaDataviewPort
             }
             $order[] = ['field' => $entry['key'], 'direction' => $entry['direction']];
         }
-        // The newest first unless the person sorts.
-        $order = $order === [] ? [['field' => '_created_at', 'direction' => 'desc']] : $order;
+        // Unless the person sorts: the order a card's related list declares for its records (filtered by its pointing
+        // field), else the newest first.
+        if ($order === []) {
+            try {
+                $related = $this->records->relatedOrder($schemaId, array_map('strval', array_keys($chosen)));
+            } catch (StorageRejected $refused) {
+                return ['answer' => 'refused', 'reason' => $refused->reasonCode] + $echoSequence;
+            }
+            $order = [$related ?? ['field' => '_created_at', 'direction' => 'desc']];
+        }
         $sortable = array_values(array_unique([...$sortable, '_created_at']));
+        // The declared order's field is sorted by even where the person may not choose it.
+        $ordered = array_values(array_unique([...$sortable, ...array_column($order, 'field')]));
         $textFields = $this->records->searchFields($schemaId, $fields);
         $read = fn (array $filters, int $page): \Larena\Storage\Contracts\StorageRecordSearchPage => $this->records->search(new StorageRecordSearchQuery(
-            $schemaId, $search === '' ? null : $search, $search === '' ? [] : $textFields, $filters, $order, $sortable, $page, $perPage, $archived), $actor);
+            $schemaId, $search === '' ? null : $search, $search === '' ? [] : $textFields, $filters, $order, $ordered, $page, $perPage, $archived), $actor);
         try {
             try {
                 $found = $read($filters, $page);
