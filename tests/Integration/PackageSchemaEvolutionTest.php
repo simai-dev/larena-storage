@@ -214,6 +214,41 @@ try {
     $expect($schemas->register($package, $schema('server_registration.draft', [$field('title', 'string')]))->ref->version === 2,
         'a field of a schema of no records is removed');
 
+    // A value of spaces alone is a value too: a version written before «an empty value is no value» may keep one, alone
+    // or inside a list or a value per locale. Only no value at all (`""`, null, none) lets the field go.
+    $store = static function (\Larena\Storage\Contracts\StorageWriteResult $record, array $values) use ($connection): void {
+        $json = (new \Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer(PropertyTypeRegistry::builtIns()))->canonicalJson($values);
+        $hash = hash('sha256', $json);
+        $connection->table('larena_storage_record_versions')->where('schema_id', $record->ref()->schemaId)->where('record_id', $record->ref()->recordId)
+            ->where('revision', $record->ref()->revision)->update(['values_json' => $json, 'content_hash' => $hash]);
+        $connection->table('larena_storage_records')->where('schema_id', $record->ref()->schemaId)->where('record_id', $record->ref()->recordId)->update(['current_hash' => $hash]);
+    };
+    $blanks = $schemas->register($package, $schema('server_registration.blank', [$field('title', 'string'), $field('note', 'string')]))->ref;
+    $stored = [];
+    foreach (['spaces' => '   ', 'list' => ['  '], 'locale' => ['ru' => " \u{00A0} "], 'empty' => ''] as $kind => $note) {
+        $record = $write('blank:' . $kind, $blanks, ['title' => $kind]);
+        $store($record, ['title' => $kind, 'note' => $note]);
+        $stored[$kind] = $record;
+    }
+    $before = [$counts('server_registration.blank'), count($audit->events)];
+    try {
+        $schemas->register($package, $schema('server_registration.blank', [$field('title', 'string')]));
+        throw new RuntimeException('a field holding spaces was removed');
+    } catch (StoragePackageSchemaValuesRejected $exception) {
+        $named = array_column($exception->violations, 'record_id');
+        sort($named);
+        $wanted = [$stored['spaces']->ref()->recordId, $stored['list']->ref()->recordId, $stored['locale']->ref()->recordId];
+        sort($wanted);
+        $expect($exception->reasonCode === StoragePackageSchemaValuesRejected::FIELD_REMOVAL && $exception->total === 3 && $named === $wanted,
+            'spaces, alone or inside a list or a value per locale, are values: ' . json_encode($exception->violations));
+    }
+    $expect([$counts('server_registration.blank'), count($audit->events)] === $before, 'nothing is written');
+    foreach (['spaces', 'list', 'locale'] as $kind) {
+        $store($stored[$kind], ['title' => $kind, 'note' => '']);
+    }
+    $expect($schemas->register($package, $schema('server_registration.blank', [$field('title', 'string')]))->ref->version === 2,
+        'a field holding only "" lets go');
+
     // 5. Only its own schema; the package's evolution does nothing else.
     $people->registerSchemaVersion(['schema_id' => 'other.item', 'owner_package' => 'larena/other', 'fields' => [$field('client', 'string')]], null, 'user:1');
     try {

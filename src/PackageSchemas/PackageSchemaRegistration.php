@@ -239,7 +239,7 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
                 $heads[$recordId] = (string) $row->current_hash;
                 $values = $this->normalizer->decodeValues((string) $row->values_json);
                 foreach ($removed as $key) {
-                    if (array_key_exists($key, $values) && !SchemaDefinitionNormalizer::isEmptyValue($values[$key])) {
+                    if (array_key_exists($key, $values) && self::holdsValue($values[$key])) {
                         $removalTotal++;
                         if (count($removals) < StoragePackageSchemaValuesRejected::REPORT_LIMIT) {
                             $removals[] = ['record_id' => $recordId, 'field' => $key, 'rule' => StoragePackageSchemaValuesRejected::FIELD_REMOVED];
@@ -332,6 +332,16 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
         }
 
         return $broken;
+    }
+
+    /**
+     * Whether a stored value of a field the definition leaves out is one a package may not erase: anything but no value
+     * at all (`null`, `""`, `[]`). A string of spaces alone — kept by a version written before «an empty value is no
+     * value» — and a composite value (a list, a value per locale) holding one are values: what they hold is not judged.
+     */
+    private static function holdsValue(mixed $value): bool
+    {
+        return $value !== null && $value !== '' && $value !== [];
     }
 
     /**
