@@ -151,6 +151,8 @@ final class StorageSectionBindings
             $app->bound(\Larena\Core\Contracts\ScopeRefResolver::class) ? $app->make(\Larena\Core\Contracts\ScopeRefResolver::class) : null,
             $app->bound(\Larena\Core\Contracts\ScopeResourceBindings::class) ? $app->make(\Larena\Core\Contracts\ScopeResourceBindings::class) : null,
             \Larena\Storage\Providers\StorageServiceProvider::recordWriteRules($app),
+            // The spaces a page lies in, read at each upload: a picture of a page of a space is kept for that space.
+            \Larena\Storage\Providers\StorageServiceProvider::pageSpaces($app),
         ));
         // «Опубликовать» in the section, for a storage bound to a publishable role.
         $app->scopedIf(StorageSectionPublication::class, static fn (Application $app): StorageSectionPublication => new StorageSectionPublication(

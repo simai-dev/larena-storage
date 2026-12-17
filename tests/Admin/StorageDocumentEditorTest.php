@@ -628,4 +628,61 @@ documentEditorExpect($taken['answer'] === 'applied' && is_string($taken['file'][
 // refuses is offered no «История» (the page gives the editor no record's page for them).
 documentEditorExpect($editorService->historyShown($editor, $bound['binding']) && $editorService->historyShown($reader, $bound['binding'])
     && !$editorService->historyShown($stranger, $bound['binding']), 'the history is offered to whom the record\'s page shows it');
-echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space, the editor's page buttons.\n";
+// 9. A picture of a page of a space (T-041, the author of В1): kept for the page's innermost space, protected, never
+// public; a person who may save the page and upload files (the right a space's author holds) adds it there, and only
+// there — on a page in no space the same person still needs filesystem.file.attach. The editor's address answers a
+// file of a space the page lies in, and not-found for a file of another space.
+$uploader = new class ($editor) implements ActorOperationAuthorizer {
+    public function __construct(private string $editor) {}
+
+    public function assertAllowed(string $actor, string $operation): void
+    {
+        if ($actor !== $this->editor || $operation !== StorageDocumentEditor::UPLOAD) {
+            throw new RuntimeException('denied');
+        }
+    }
+};
+$inSpace = 'space:' . $record->recordId;
+$spacesAsked = [];
+$spaced = static function (array $path) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, &$spacesAsked): StorageDocumentEditorController {
+    return new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
+        null, null, ['ru', 'en'], $files, $uploader, $scopes, $resources, null,
+        static function (string $schema, string $recordId) use ($path, &$spacesAsked): array {
+            $spacesAsked[] = [$schema, $recordId];
+
+            return $path;
+        }), new DocumentEditorConfig(), $words, $pages);
+};
+$send = static function (StorageDocumentEditorController $to, ?string $actor, UploadedFile|array $what) use ($record): array {
+    $request = $what instanceof UploadedFile
+        ? Request::create('https://larena.test/admin/x/media', 'POST', [], [], ['file' => $what])
+        : Request::create('https://larena.test/admin/x/media', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], (string) json_encode($what));
+    if ($actor !== null) {
+        $request->attributes->set('larena_access_actor', $actor);
+    }
+
+    return json_decode((string) $to->media($request, 'workbench.pages', $record->recordId, 'body')->getContent(), true);
+};
+$before = $connection->table('larena_files')->count();
+$outside = $send($spaced([]), $editor, $file('hero.png', (string) $png));
+documentEditorExpect($outside['answer'] === 'refused' && $outside['reason'] === 'access-denied' && $connection->table('larena_files')->count() === $before,
+    'the right to upload files added a picture to a page in no space', $outside);
+documentEditorExpect($spacesAsked === [[$pagesSchema, $record->recordId]], 'the editor did not ask the page\'s spaces', $spacesAsked);
+$editorOfSpace = $spaced([$inSpace, 'space:record-' . str_repeat('a', 32)]);
+$inside = $send($editorOfSpace, $editor, $file('hero.png', (string) $png));
+documentEditorExpect($inside['answer'] === 'applied' && preg_match('/\Amedia:[0-9a-f-]{36}\z/', $inside['data']['ref']) === 1
+    && str_starts_with($inside['data']['url'], 'https://larena.test/media/'), 'a picture of a page of a space is not kept', $inside);
+$kept = (array) $connection->table('larena_files')->where('logical_ref', substr($inside['data']['ref'], 6))->first(['visibility', 'access_scope_ref']);
+documentEditorExpect($kept === ['visibility' => 'protected', 'access_scope_ref' => $inSpace]
+    && $resources->bound['filesystem.logical_file:' . substr($inside['data']['ref'], 6)] === 'site:main', 'the picture is not kept for the page\'s innermost space', $kept);
+documentEditorExpect($send($editorOfSpace, $reader, $file('hero.png', (string) $png))['reason'] === 'access-denied', 'a reader of a space uploads nothing');
+// The address: the space's own picture, the site's public one; a picture kept for another space is not-found.
+documentEditorExpect($send($editorOfSpace, $reader, ['ref' => $inside['data']['ref']]) === ['answer' => 'applied', 'data' => ['ref' => $inside['data']['ref'], 'url' => $inside['data']['url']]],
+    'the address of the space\'s picture is not given');
+documentEditorExpect($send($editorOfSpace, $reader, ['ref' => $picture['data']['ref']])['answer'] === 'applied', 'the address of a public picture is not given');
+$theirs = $upload($editor, $file('theirs.png', (string) $png));
+$files->protectFor(substr($theirs['data']['ref'], 6), 'space:record-' . str_repeat('b', 32));
+documentEditorExpect($send($editorOfSpace, $reader, ['ref' => $theirs['data']['ref']])['reason'] === 'not-found', 'a picture of another space is given');
+documentEditorExpect($send($spaced([]), $reader, ['ref' => $inside['data']['ref']])['reason'] === 'not-found', 'a picture of a space is given on a page outside it');
+
+echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space, the editor's page buttons, pictures of a space.\n";

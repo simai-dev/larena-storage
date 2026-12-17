@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Providers;
 
+use Closure;
 use Illuminate\Console\Scheduling\Schedule;
 use Larena\Storage\Console\Commands\DocumentPortReceiptSweepCommand;
 use Larena\Storage\Console\Commands\PublicationSweepCommand;
@@ -1426,6 +1427,21 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
         ));
+    }
+
+    /**
+     * The spaces a page lies in, the innermost first (SitePageSpaces::readPathOf(): the archived ones on the way up too),
+     * by schema id and record id; read afresh at each call, so a space made or archived a moment ago is counted. What
+     * the page editor keeps a picture of the page for (StorageDocumentEditor).
+     *
+     * @return Closure(string, string): list<string>
+     */
+    public static function pageSpaces(Application $app): Closure
+    {
+        return static fn (string $schemaId, string $recordId): array => (new SitePageSpaces(
+            $app->make(SitePageTree::class),
+            $app->make(DatabaseScopeRegistry::class),
+        ))->readPathOf($schemaId, $recordId);
     }
 
     /**
