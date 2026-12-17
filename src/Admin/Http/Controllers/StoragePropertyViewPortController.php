@@ -52,6 +52,10 @@ final readonly class StoragePropertyViewPortController
             $collection = is_string($payload['collection'] ?? null) ? $payload['collection'] : '';
             // A record of a schema a package declares (StorageSchemaScreens) has the same panel over its own records.
             $schemas = $this->schemaPort($collection);
+            // With the Storage section off only the records of the schemas packages declare open here (T-040).
+            if ($schemas === null && !(bool) $this->config->get('larena-admin.storage_section.enabled', false)) {
+                return $this->response(['answer' => 'unavailable', 'reason' => 'storage_section_disabled'], 503);
+            }
             if ($schemas === null && in_array($intent, self::SCHEMA_INTENTS, true)) {
                 return $this->response(['answer' => 'refused', 'reason' => 'port_request_invalid'], 422);
             }
