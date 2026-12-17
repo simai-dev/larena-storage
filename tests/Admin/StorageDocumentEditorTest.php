@@ -32,6 +32,7 @@ use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\Http\Controllers\StorageDocumentEditorController;
 use Larena\Admin\Record\AdminRecordLayoutStore;
 use Larena\Setting\Runtime\ViewSettings;
+use Larena\Storage\Admin\DocumentMediaLimits;
 use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\Admin\StoragePropertyViewFileStore;
 use Larena\Storage\Admin\StoragePropertyViewPort;
@@ -685,4 +686,58 @@ $files->protectFor(substr($theirs['data']['ref'], 6), 'space:record-' . str_repe
 documentEditorExpect($send($editorOfSpace, $reader, ['ref' => $theirs['data']['ref']])['reason'] === 'not-found', 'a picture of another space is given');
 documentEditorExpect($send($spaced([]), $reader, ['ref' => $inside['data']['ref']])['reason'] === 'not-found', 'a picture of a space is given on a page outside it');
 
-echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space, the editor's page buttons, pictures of a space.\n";
+// 10. How much the picture route takes (security review of T-041: an author could fill the disk). Past the person's
+// uploads a minute the picture is answered unavailable with the wait, HTTP 429 storage_document_media_rate_limited; past
+// the bytes a space may keep it is refused too-large, HTTP 413 storage_document_media_quota_exceeded; nothing is kept.
+$limited = static function (DocumentMediaLimits $limits) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, $inSpace): StorageDocumentEditorController {
+    return new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
+        null, null, ['ru', 'en'], $files, $uploader, $scopes, $resources, null,
+        static fn (string $schema, string $recordId): array => [$inSpace], $limits), new DocumentEditorConfig(), $words, $pages);
+};
+$post = static function (StorageDocumentEditorController $to, string $actor, UploadedFile $what) use ($record): array {
+    $request = Request::create('https://larena.test/admin/x/media', 'POST', [], [], ['file' => $what]);
+    $request->attributes->set('larena_access_actor', $actor);
+    $response = $to->media($request, 'workbench.pages', $record->recordId, 'body');
+
+    return [$response->getStatusCode(), json_decode((string) $response->getContent(), true), $response->headers->get('Retry-After')];
+};
+$spaceBytes = static fn (string $space): int => (int) $connection->table('larena_files')->where('access_scope_ref', $space)->sum('size_bytes');
+$limiter = new \Illuminate\Cache\RateLimiter(new \Illuminate\Cache\Repository(new \Illuminate\Cache\ArrayStore()));
+$twoAMinute = $limited(new DocumentMediaLimits($limiter, $spaceBytes, 2, 0));
+$before = $connection->table('larena_files')->count();
+[$firstStatus, $first] = $post($twoAMinute, $editor, $file('one.png', (string) $png));
+[$secondStatus, $second] = $post($twoAMinute, $editor, $file('two.png', (string) $png));
+documentEditorExpect($firstStatus === 200 && $first['answer'] === 'applied' && $secondStatus === 200 && $second['answer'] === 'applied'
+    && $connection->table('larena_files')->count() === $before + 2, 'an upload within the limits was not taken', [$first, $second]);
+[$thirdStatus, $third, $retry] = $post($twoAMinute, $editor, $file('three.png', (string) $png));
+documentEditorExpect($thirdStatus === 429 && $third['answer'] === 'unavailable' && $third['reason'] === 'storage-unavailable'
+    && is_int($third['retry_after'] ?? null) && $third['retry_after'] >= 1 && $retry === (string) $third['retry_after']
+    && ($third['data']['diagnostics'][0]['code'] ?? null) === DocumentMediaLimits::RATE_LIMITED
+    && $connection->table('larena_files')->count() === $before + 2, 'an upload past the uploads a minute was taken', [$thirdStatus, $third]);
+// Another person is counted apart: the editor's uploads do not stop theirs.
+$shared = new DocumentMediaLimits($limiter, $spaceBytes, 2, 0);
+documentEditorExpect($shared->throttled($editor) !== null && $shared->throttled('user:another-person') === null,
+    'one person\'s uploads limited another');
+// The quota: the space keeps what it holds and one picture more, not two.
+$held = $spaceBytes($inSpace);
+$pngBytes = strlen((string) $png);
+$quota = $limited(new DocumentMediaLimits(null, $spaceBytes, 0, $held + $pngBytes));
+[$fitsStatus, $fits] = $post($quota, $editor, $file('fits.png', (string) $png));
+documentEditorExpect($fitsStatus === 200 && $fits['answer'] === 'applied' && $spaceBytes($inSpace) === $held + $pngBytes,
+    'a picture within the space\'s quota was not taken', $fits);
+$before = $connection->table('larena_files')->count();
+[$overStatus, $over] = $post($quota, $editor, $file('over.png', (string) $png));
+documentEditorExpect($overStatus === 413 && $over['answer'] === 'refused' && $over['reason'] === 'too-large'
+    && ($over['data']['diagnostics'][0]['code'] ?? null) === DocumentMediaLimits::QUOTA_EXCEEDED
+    && $connection->table('larena_files')->count() === $before, 'a picture past the space\'s quota was taken', [$overStatus, $over]);
+// A file in the trash still lies on the disk: deleting does not make room.
+$files->delete(substr($fits['data']['ref'], 6));
+documentEditorExpect($post($quota, $editor, $file('again.png', (string) $png))[0] === 413, 'a file in the trash made room in the space\'s quota');
+// From the configuration: the defaults, and a limit of 0 off.
+$defaults = DocumentMediaLimits::fromConfig(null, null, null);
+documentEditorExpect($defaults->throttled($editor) === null && !$defaults->overQuota($inSpace, PHP_INT_MAX), 'limits without a limiter or the space\'s bytes stopped an upload');
+documentEditorExpect((require __DIR__ . '/../../config/larena-admin-storage.php')['storage_section']['document_media']
+    === ['uploads_per_minute' => DocumentMediaLimits::UPLOADS_PER_MINUTE, 'space_quota_bytes' => DocumentMediaLimits::SPACE_QUOTA_BYTES],
+    'the configuration\'s limits of the picture route are not the defaults');
+
+echo "StorageDocumentEditorTest passed: load, save, conflict, read-only, session-expired, pictures through the safe file service, the page, no file for an archived space, the editor's page buttons, pictures of a space, the picture route's limits.\n";
