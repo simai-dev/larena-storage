@@ -239,7 +239,15 @@ final readonly class StorageDocumentEditorController
             return $this->answer($this->editor->url($actor, $structure, $record, $field, $request->input('ref')));
         }
 
-        return $this->answer($this->editor->upload($actor, $structure, $record, $field, $request->file('file')));
+        $answer = $this->editor->upload($actor, $structure, $record, $field, $request->file('file'));
+        // A limit of the picture route is said by its HTTP status too: 429 past the uploads a minute, 413 past the quota.
+        $code = $answer['data']['diagnostics'][0]['code'] ?? null;
+
+        return $this->answer($answer, match ($code) {
+            \Larena\Storage\Admin\DocumentMediaLimits::RATE_LIMITED => 429,
+            \Larena\Storage\Admin\DocumentMediaLimits::QUOTA_EXCEEDED => 413,
+            default => 200,
+        });
     }
 
     /**
@@ -447,14 +455,14 @@ final readonly class StorageDocumentEditorController
     }
 
     /** @param array<string, mixed> $answer */
-    private function answer(array $answer): Response
+    private function answer(array $answer, int $status = 200): Response
     {
         $headers = ['Content-Type' => 'application/json', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
         if (($answer['answer'] ?? null) === 'unavailable' && is_int($answer['retry_after'] ?? null)) {
             $headers['Retry-After'] = (string) $answer['retry_after'];
         }
 
-        return new Response(DocumentPortJson::answer($answer), 200, $headers);
+        return new Response(DocumentPortJson::answer($answer), $status, $headers);
     }
 
     /** @param array<string, string> $replace */

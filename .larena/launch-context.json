@@ -465,6 +465,7 @@
     "tests/Integration/DocumentPortHistoryPagingTest.php",
     "tests/Integration/DocumentPortReceiptSweepTest.php",
     "src/Admin/StorageDocumentEditor.php",
+    "src/Admin/DocumentMediaLimits.php",
     "src/Admin/Http/Controllers/StorageDocumentEditorController.php",
     "resources/views/admin/document-editor.blade.php",
     "tests/Admin/StorageDocumentEditorTest.php",
