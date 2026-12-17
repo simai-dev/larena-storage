@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Closure;
 use Illuminate\Http\UploadedFile;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Core\Contracts\ScopeRefResolver;
@@ -27,8 +28,16 @@ use Throwable;
  * one the storage is published to (then the port announces `publish`), and the languages are that site's, the main one
  * first; a storage without a site has the section's languages.
  *
- * Pictures and files go through the safe file service (its kinds and sizes), as public files of the record's site:
- * a page shows them to its visitors. The document keeps only `media:<id>`; its address is asked for by that name.
+ * Pictures and files go through the safe file service (its kinds and sizes), as files of the record's site: a page
+ * shows them to its visitors. A page that lies in a space (SitePageSpaces::readPathOf(), stage «Э2») keeps them for
+ * the space, protected (larena/filesystem: given only to the space's readers, 404 to everyone else); any other page
+ * keeps them public. The document keeps only `media:<id>`; its address is asked for by that name.
+ *
+ * Who may add one (T-041, the author of В1 adds a picture): a person who may save the page and attach files
+ * (`filesystem.file.attach`), anywhere; in a page of a space also a person who may save it and holds the right to
+ * upload files (`file_manager.file.upload`) — the right a space's author holds by the space's role and a node grant
+ * opens on the editor's picture route only (access NodeGrantAdmission::ROUTE_OPERATIONS). The page is bound in the
+ * person's own area first (bind()), so such a file lands only in a space the person writes in.
  * Every answer is one of the port's four, with the port's reasons.
  */
 final readonly class StorageDocumentEditor
@@ -36,6 +45,12 @@ final readonly class StorageDocumentEditor
     public const MEDIA_PREFIX = 'media:';
 
     public const FILE = 'filesystem.logical_file';
+
+    /** Attaching a file anywhere. */
+    public const ATTACH = 'filesystem.file.attach';
+
+    /** Uploading a file: enough for a picture of a page that lies in a space, kept for that space. */
+    public const UPLOAD = 'file_manager.file.upload';
 
     /** The safe file service's refusals, by name: they extend Laravel's validation error, which a package install may lack. */
     private const UNSAFE_UPLOAD = 'Larena\\Filesystem\\Exceptions\\UnsafeUploadRefused';
@@ -58,6 +73,9 @@ final readonly class StorageDocumentEditor
         // Whether the record takes a write (RecordWriteRules: an archived space): asked before a file is taken for the
         // record's document, so no file is kept that the document cannot name.
         private ?\Larena\Storage\Runtime\RecordWriteRules $rules = null,
+        // The spaces a record's page lies in, the innermost first (schema id, record id => SitePageSpaces::readPathOf()):
+        // a file of such a page is kept for its innermost space. Without it every file is the site's public one.
+        private ?Closure $spaces = null,
     ) {
     }
 
@@ -224,9 +242,10 @@ final readonly class StorageDocumentEditor
     }
 
     /**
-     * A picture or file the reader adds to the page: kept by the safe file service as a public file of the record's
-     * site, answered as `media:<id>` and its address. The reader must be able to save the page and to attach files;
-     * a kind the service refuses is `invalid` with the service's diagnostic.
+     * A picture or file the reader adds to the page: kept by the safe file service as a file of the record's site,
+     * protected for the page's innermost space where it lies in one and public otherwise, answered as `media:<id>` and
+     * its address. The reader must be able to save the page and to attach files, or, in a page of a space, to upload
+     * them; a kind the service refuses is `invalid` with the service's diagnostic.
      *
      * @return array<string, mixed> the answer
      */
@@ -240,7 +259,16 @@ final readonly class StorageDocumentEditor
             return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
         }
         $rights = $this->rights((string) $actor, $bound['binding']);
-        if ($rights === null || !$rights['save'] || !$this->allowed((string) $actor, 'filesystem.file.attach')) {
+        if ($rights === null || !$rights['save']) {
+            return self::refused('access-denied');
+        }
+        try {
+            $schema = $this->workbench->readStructure($bound['binding']->scopeRef, $structure, (string) $actor)->schema->schemaId;
+            $space = $this->spacesOf($schema, $recordId)[0] ?? null;
+        } catch (Throwable) {
+            return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
+        }
+        if (!$this->allowed((string) $actor, self::ATTACH) && ($space === null || !$this->allowed((string) $actor, self::UPLOAD))) {
             return self::refused('access-denied');
         }
         if (!$file instanceof UploadedFile) {
@@ -248,7 +276,7 @@ final readonly class StorageDocumentEditor
         }
         if ($this->rules !== null) {
             try {
-                $why = $this->rules->whyNotWritable($this->workbench->readStructure($bound['binding']->scopeRef, $structure, (string) $actor)->schema->schemaId, $recordId);
+                $why = $this->rules->whyNotWritable($schema, $recordId);
             } catch (Throwable) {
                 return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
             }
@@ -262,10 +290,24 @@ final readonly class StorageDocumentEditor
             return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
         }
         $label = mb_substr(trim(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME)), 0, 120) ?: 'file';
+        $actorId = self::actorId((string) $actor);
+        $stored = null;
         try {
-            $stored = $this->files->store($file, $label, 'public', null, self::actorId((string) $actor));
+            // A file of a space is never public, not even for a moment: it is kept private, then for the space.
+            $stored = $this->files->store($file, $label, $space === null ? 'public' : 'private', null, $actorId);
+            if ($space !== null) {
+                $stored = $this->files->protectFor((string) $stored->logical_ref, $space, $actorId);
+            }
             $this->resources->bind(self::FILE, (string) $stored->logical_ref, $site->ref);
         } catch (Throwable $failure) {
+            if ($stored !== null && $space !== null) {
+                // Kept but not for its space or not of the site: to the trash, never left for the editor to name.
+                try {
+                    $this->files->delete((string) $stored->logical_ref, $actorId);
+                } catch (Throwable) {
+                    // The failure that brought us here is the one to answer.
+                }
+            }
             // The service's own refusals: a kind it never keeps (a page, a script, a program), or a file it does not take
             // (a kind outside larena-filesystem.allowed_types, content of another kind than its name, too large).
             return match (true) {
@@ -282,8 +324,9 @@ final readonly class StorageDocumentEditor
     }
 
     /**
-     * The address a page's `media:<id>` is drawn at, for a reader of the page: a public file of the record's site;
-     * any other name is `not-found`.
+     * The address a page's `media:<id>` is drawn at, for a reader of the page: a file of the record's site, public or
+     * kept for one of the spaces the page lies in; any other name is `not-found` — a file of another site, of another
+     * space, or one that is private.
      *
      * @return array<string, mixed> the answer
      */
@@ -306,7 +349,11 @@ final readonly class StorageDocumentEditor
         try {
             $site = $this->scopes->resolve($bound['binding']->siteScopeRef ?? $bound['binding']->scopeRef);
             $file = $this->files->require($id);
-            if ($site === null || $file->visibility !== 'public' || !$this->resources->belongsTo(self::FILE, $id, $site->ref)) {
+            if ($site === null || !$this->resources->belongsTo(self::FILE, $id, $site->ref)) {
+                return self::refused('not-found');
+            }
+            if ($file->visibility !== 'public' && !($file->visibility === 'protected' && is_string($file->access_scope_ref)
+                && in_array($file->access_scope_ref, $this->spacesOf($this->workbench->readStructure($bound['binding']->scopeRef, $structure, (string) $actor)->schema->schemaId, $recordId), true))) {
                 return self::refused('not-found');
             }
 
@@ -320,6 +367,20 @@ final readonly class StorageDocumentEditor
             return self::refusal($failure, self::VALIDATION) ? self::refused('not-found')
                 : ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
         }
+    }
+
+    /**
+     * The spaces a record's page lies in, the innermost first; none without the spaces.
+     *
+     * @return list<string>
+     */
+    private function spacesOf(string $schemaId, string $recordId): array
+    {
+        if ($this->spaces === null) {
+            return [];
+        }
+
+        return array_values(array_filter((array) ($this->spaces)($schemaId, $recordId), static fn (mixed $space): bool => is_string($space) && $space !== ''));
     }
 
     /** The public address of a kept file, or null where the site serves no public files. */
