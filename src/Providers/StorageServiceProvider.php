@@ -651,10 +651,14 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
         // A package registers its own schemas with no person (from its migration or provider), through a versioned
-        // storage of its own that lets only a package actor create a schema; no route or operation offers it.
+        // storage of its own that lets only a package actor create a schema; no route or operation offers it. A changed
+        // definition moves its schema through a schema evolution of its own, where the package actor only plans and
+        // applies (T-038).
         $this->app->singleton(StoragePackageSchemas::class, static fn (Application $app): StoragePackageSchemas => new PackageSchemaRegistration(
             self::versionedStorage($app, new PackageSchemaAuthorizer()),
             $app->make(PropertyTypeRegistry::class),
+            self::schemaEvolution($app, new PackageSchemaAuthorizer()),
+            $app->make(StorageViewSync::class),
         ));
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(
@@ -670,20 +674,10 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(ShortTokenSchemas::class),
         ));
 
-        $this->app->singleton(DatabaseStorageSchemaEvolution::class, static function (Application $app): DatabaseStorageSchemaEvolution {
-            /** @var DatabaseManager $database */
-            $database = $app->make(DatabaseManager::class);
-
-            return new DatabaseStorageSchemaEvolution(
-                $database->connection(),
-                $app->make(PropertyTypeRegistry::class),
-                $app->make(ActorOperationAuthorizer::class),
-                $app->make(StorageSecurityEventSink::class),
-                $app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class),
-                $app->make(StorageViewSync::class),
-                self::archivedSpaceMaintenance($app),
-            );
-        });
+        $this->app->singleton(DatabaseStorageSchemaEvolution::class, static fn (Application $app): DatabaseStorageSchemaEvolution => self::schemaEvolution(
+            $app,
+            $app->make(ActorOperationAuthorizer::class),
+        ));
         $this->app->alias(DatabaseStorageSchemaEvolution::class, StorageSchemaEvolutionContract::class);
 
         $this->app->singleton(DatabaseStorageWorkbench::class, static function (Application $app): DatabaseStorageWorkbench {
@@ -1365,6 +1359,26 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(StorageViewRebuildQueue::class)->enqueue($schemaId);
             }
         };
+    }
+
+    /**
+     * The schema evolution under an authorizer: the application's, or a package's own (PackageSchemaAuthorizer), which
+     * lets a package actor only plan and apply the move of its schema.
+     */
+    private static function schemaEvolution(Application $app, ActorOperationAuthorizer $authorizer): DatabaseStorageSchemaEvolution
+    {
+        /** @var DatabaseManager $database */
+        $database = $app->make(DatabaseManager::class);
+
+        return new DatabaseStorageSchemaEvolution(
+            $database->connection(),
+            $app->make(PropertyTypeRegistry::class),
+            $authorizer,
+            $app->make(StorageSecurityEventSink::class),
+            $app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class),
+            $app->make(StorageViewSync::class),
+            self::archivedSpaceMaintenance($app),
+        );
     }
 
     private static function versionedStorage(Application $app, ActorOperationAuthorizer $authorizer): VersionedStorage
