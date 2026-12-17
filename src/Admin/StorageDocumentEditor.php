@@ -7,6 +7,7 @@ namespace Larena\Storage\Admin;
 use Closure;
 use Illuminate\Http\UploadedFile;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\ValueObjects\AdminArea;
 use Larena\Core\Contracts\ScopeRefResolver;
 use Larena\Core\Contracts\ScopeResourceBindings;
 use Larena\Core\Contracts\SiteLanguages;
@@ -36,9 +37,10 @@ use Throwable;
  * Who may add one (T-041, the author of В1 adds a picture): a person who may save the page and attach files
  * (`filesystem.file.attach`), anywhere; in a page of a space also a person who may save it and holds the right to
  * upload files (`file_manager.file.upload`) — the right a space's author holds by the space's role and a node grant
- * opens on the editor's picture route only (access NodeGrantAdmission::ROUTE_OPERATIONS). The page is bound in the
- * person's own area first (bind()), so such a file lands only in a space the person writes in. How much is taken is
- * limited by DocumentMediaLimits: uploads a minute per person, bytes kept per space.
+ * opens on the editor's picture route only (access NodeGrantAdmission::ROUTE_OPERATIONS), and only where it is held:
+ * the area of that right covers the page's space (uploadsIn(); the author of space A uploads nothing to a page of
+ * space B they may save). The page is bound in the person's own area first (bind()). How much is taken is limited by
+ * DocumentMediaLimits: uploads a minute per person, bytes kept per space.
  * Every answer is one of the port's four, with the port's reasons.
  */
 final readonly class StorageDocumentEditor
@@ -77,6 +79,10 @@ final readonly class StorageDocumentEditor
         // The spaces a record's page lies in, the innermost first (schema id, record id => SitePageSpaces::readPathOf()):
         // a file of such a page is kept for its innermost space. Without it every file is the site's public one.
         private ?Closure $spaces = null,
+        // Where the person holds the right to upload files (actor => access AdminArea, StorageServiceProvider::uploadArea()):
+        // a picture of a page of a space is taken on that right only when the area covers the page's space. Without it
+        // the right to upload adds no picture anywhere; filesystem.file.attach still does.
+        private ?Closure $uploadArea = null,
         // How much the picture route takes: uploads a minute per person and the bytes kept for a space. Without it, no limit
         // but the safe file service's size of one file.
         private ?DocumentMediaLimits $limits = null,
@@ -268,11 +274,13 @@ final readonly class StorageDocumentEditor
         }
         try {
             $schema = $this->workbench->readStructure($bound['binding']->scopeRef, $structure, (string) $actor)->schema->schemaId;
-            $space = $this->spacesOf($schema, $recordId)[0] ?? null;
+            $spaces = $this->spacesOf($schema, $recordId);
+            $space = $spaces[0] ?? null;
         } catch (Throwable) {
             return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
         }
-        if (!$this->allowed((string) $actor, self::ATTACH) && ($space === null || !$this->allowed((string) $actor, self::UPLOAD))) {
+        if (!$this->allowed((string) $actor, self::ATTACH)
+            && ($space === null || !$this->allowed((string) $actor, self::UPLOAD) || !$this->uploadsIn((string) $actor, $spaces))) {
             return self::refused('access-denied');
         }
         if (!$file instanceof UploadedFile) {
@@ -437,6 +445,37 @@ final readonly class StorageDocumentEditor
         }
 
         return $recordId;
+    }
+
+    /**
+     * Whether the person holds the right to upload files in the page's space (security review of T-041): the area of
+     * that right (access EffectiveAccessReader, the roles that hold it) covers the page's innermost space or a space it
+     * is nested in — a grant on a space's node is a grant on its subtree, so the author of a space adds pictures to the
+     * pages of a space inside theirs, as they save them (SpaceRecordArea::assertOpen()). The right held in another
+     * space, the author of space A in a page of space B, adds nothing. Without the area: nowhere.
+     *
+     * @param list<string> $spaces the page's spaces, the innermost first
+     */
+    private function uploadsIn(string $actor, array $spaces): bool
+    {
+        if ($this->uploadArea === null || $spaces === []) {
+            return false;
+        }
+        try {
+            $area = ($this->uploadArea)($actor);
+        } catch (Throwable) {
+            return false;
+        }
+        if (!$area instanceof AdminArea) {
+            return false;
+        }
+        foreach ($spaces as $space) {
+            if ($area->containsScope($space)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function allowed(string $actor, string $operation): bool

@@ -153,6 +153,8 @@ final class StorageSectionBindings
             \Larena\Storage\Providers\StorageServiceProvider::recordWriteRules($app),
             // The spaces a page lies in, read at each upload: a picture of a page of a space is kept for that space.
             \Larena\Storage\Providers\StorageServiceProvider::pageSpaces($app),
+            // Where the person holds the right to upload files: a picture of a space only on the right held there.
+            \Larena\Storage\Providers\StorageServiceProvider::uploadArea($app),
             // How much the picture route takes: uploads a minute per person, bytes kept per space.
             self::documentMediaLimits($app),
         ));

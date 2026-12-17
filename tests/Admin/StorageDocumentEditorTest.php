@@ -18,6 +18,8 @@ use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Facade;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\ValueObjects\AdminArea;
+use Larena\Access\ValueObjects\AdminAreaRoot;
 use Larena\Admin\Runtime\AdminSfElement;
 use Larena\Core\Contracts\ScopeRefResolver;
 use Larena\Core\Contracts\ScopeResourceBindings;
@@ -645,14 +647,17 @@ $uploader = new class ($editor) implements ActorOperationAuthorizer {
 };
 $inSpace = 'space:' . $record->recordId;
 $spacesAsked = [];
-$spaced = static function (array $path) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, &$spacesAsked): StorageDocumentEditorController {
+// Where the editor holds the right to upload: the spaces of the node grants whose role holds it (access's area).
+$uploadsIn = static fn (string ...$spaces): Closure => static fn (string $actor): AdminArea => AdminArea::nodes($actor, $actor !== $editor ? []
+    : array_map(static fn (string $space): AdminAreaRoot => new AdminAreaRoot($space, 'plane-' . $space, 'node-' . $space, '/', 'space_author', $space, '/'), $spaces));
+$spaced = static function (array $path, ?Closure $area = null) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, $uploadsIn, $inSpace, &$spacesAsked): StorageDocumentEditorController {
     return new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
         null, null, ['ru', 'en'], $files, $uploader, $scopes, $resources, null,
         static function (string $schema, string $recordId) use ($path, &$spacesAsked): array {
             $spacesAsked[] = [$schema, $recordId];
 
             return $path;
-        }), new DocumentEditorConfig(), $words, $pages);
+        }, $area ?? $uploadsIn($inSpace)), new DocumentEditorConfig(), $words, $pages);
 };
 $send = static function (StorageDocumentEditorController $to, ?string $actor, UploadedFile|array $what) use ($record): array {
     $request = $what instanceof UploadedFile
@@ -677,6 +682,59 @@ $kept = (array) $connection->table('larena_files')->where('logical_ref', substr(
 documentEditorExpect($kept === ['visibility' => 'protected', 'access_scope_ref' => $inSpace]
     && $resources->bound['filesystem.logical_file:' . substr($inside['data']['ref'], 6)] === 'site:main', 'the picture is not kept for the page\'s innermost space', $kept);
 documentEditorExpect($send($editorOfSpace, $reader, $file('hero.png', (string) $png))['reason'] === 'access-denied', 'a reader of a space uploads nothing');
+// The right to upload counts in the page's space only (security review of T-041): the author of space A, who may save
+// this page of space B but holds the right to upload in A alone, adds nothing to it; nor does anyone without the area.
+$before = $connection->table('larena_files')->count();
+$elsewhere = $send($spaced([$inSpace], $uploadsIn('space:record-' . str_repeat('c', 32))), $editor, $file('hero.png', (string) $png));
+documentEditorExpect($elsewhere['answer'] === 'refused' && $elsewhere['reason'] === 'access-denied' && $connection->table('larena_files')->count() === $before,
+    'the right to upload held in another space added a picture to a page of this space', $elsewhere);
+$noArea = $send($spaced([$inSpace], static fn (string $actor): mixed => throw new RuntimeException('access is down')), $editor, $file('hero.png', (string) $png));
+documentEditorExpect($noArea['reason'] === 'access-denied' && $connection->table('larena_files')->count() === $before,
+    'a picture was taken without the area of the right to upload', $noArea);
+// The area of the right as the provider reads it from access's node grants (uploadRoots()): the roots that hold the
+// right are kept before the area folds them. A reader on the space's node and an author with the right on a node below
+// it, or the two roles on one node: the author's node stays, and the author adds the picture.
+$grantsOf = static fn (array $roots, array $holders): \Larena\Access\Contracts\NodeGrantReader => new class ($roots, $holders) implements \Larena\Access\Contracts\NodeGrantReader {
+    /** @param list<AdminAreaRoot> $roots @param list<string> $holders */
+    public function __construct(private array $roots, private array $holders) {}
+
+    public function grantsForNode(string $nodeId, bool $includeArchived = false): array { return []; }
+
+    public function roleCodesForSubject(string $subjectRef): array { return array_values(array_unique(array_map(static fn (AdminAreaRoot $root): string => $root->roleCode, $this->roots))); }
+
+    public function allowsThroughNodeGrants(string $subjectRef, string $operation): bool { return $operation === StorageDocumentEditor::UPLOAD; }
+
+    public function sourcesForSubject(string $subjectRef, ?string $operation = null): array
+    {
+        return array_values(array_map(static fn (AdminAreaRoot $root): \Larena\Access\ValueObjects\NodeGrantSource => new \Larena\Access\ValueObjects\NodeGrantSource(
+            \Larena\Access\ValueObjects\NodeGrantSource::KIND_PLANE_NODE_GRANT, $root->planeId, $root->nodeId, $root->membershipPath, $root->roleCode, true, 'allow'),
+            array_filter($this->roots, fn (AdminAreaRoot $root): bool => $operation === null || in_array($root->roleCode, $this->holders, true))));
+    }
+
+    public function subjectsThroughNodeGrants(string $operation, ?string $target = null, int $limit = 200): array { return []; }
+
+    public function holdersThroughNodeGrants(string $operation, ?string $target = null, int $limit = 200): array { return ['subjects' => [], 'complete' => true]; }
+
+    public function adminAreaRootsFor(string $subjectRef): array { return $this->roots; }
+};
+$grantRoot = static fn (string $path, string $role): AdminAreaRoot => new AdminAreaRoot($inSpace, 'plane-space', 'node' . str_replace('/', '-', $path), $path, $role, $inSpace, $path);
+foreach ([
+    'a reader on the space\'s node and an author below it' => [$grantRoot('/docs', 'reader'), $grantRoot('/docs/open', 'space_author')],
+    'a reader and an author on one node' => [$grantRoot('/docs', 'reader'), $grantRoot('/docs', 'space_author')],
+] as $grants => $roots) {
+    $area = static fn (string $actor): AdminArea => \Larena\Storage\Providers\StorageServiceProvider::uploadRoots($actor, $grantsOf($roots, ['space_author']));
+    $granted = $send($spaced([$inSpace], $area), $editor, $file('hero.png', (string) $png));
+    documentEditorExpect($granted['answer'] === 'applied', 'the author with the right to upload added no picture: ' . $grants, $granted);
+}
+documentEditorExpect(\Larena\Storage\Providers\StorageServiceProvider::uploadRoots($editor, $grantsOf([$grantRoot('/docs', 'reader')], ['space_author']))->isEmpty(),
+    'a reader\'s node counted as the right to upload');
+// A grant on a space is a grant on its subtree: the author of the outer space adds a picture to a page of a space inside
+// theirs, kept for the inner one.
+$outer = 'space:record-' . str_repeat('d', 32);
+$nested = $send($spaced([$inSpace, $outer], $uploadsIn($outer)), $editor, $file('hero.png', (string) $png));
+documentEditorExpect($nested['answer'] === 'applied'
+    && $connection->table('larena_files')->where('logical_ref', substr((string) ($nested['data']['ref'] ?? ''), 6))->value('access_scope_ref') === $inSpace,
+    'the author of the outer space added no picture to a page of a space nested in theirs', $nested);
 // The address: the space's own picture, the site's public one; a picture kept for another space is not-found.
 documentEditorExpect($send($editorOfSpace, $reader, ['ref' => $inside['data']['ref']]) === ['answer' => 'applied', 'data' => ['ref' => $inside['data']['ref'], 'url' => $inside['data']['url']]],
     'the address of the space\'s picture is not given');
@@ -689,10 +747,10 @@ documentEditorExpect($send($spaced([]), $reader, ['ref' => $inside['data']['ref'
 // 10. How much the picture route takes (security review of T-041: an author could fill the disk). Past the person's
 // uploads a minute the picture is answered unavailable with the wait, HTTP 429 storage_document_media_rate_limited; past
 // the bytes a space may keep it is refused too-large, HTTP 413 storage_document_media_quota_exceeded; nothing is kept.
-$limited = static function (DocumentMediaLimits $limits) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, $inSpace): StorageDocumentEditorController {
+$limited = static function (DocumentMediaLimits $limits) use ($gateway, $workbench, $connection, $publication, $rights, $files, $uploader, $scopes, $resources, $words, $pages, $inSpace, $uploadsIn): StorageDocumentEditorController {
     return new StorageDocumentEditorController(new StorageDocumentEditor($gateway, $workbench, new DatabaseDocumentPorts($connection, $workbench, $publication, $rights), $rights,
         null, null, ['ru', 'en'], $files, $uploader, $scopes, $resources, null,
-        static fn (string $schema, string $recordId): array => [$inSpace], $limits), new DocumentEditorConfig(), $words, $pages);
+        static fn (string $schema, string $recordId): array => [$inSpace], $uploadsIn($inSpace), $limits), new DocumentEditorConfig(), $words, $pages);
 };
 $post = static function (StorageDocumentEditorController $to, string $actor, UploadedFile $what) use ($record): array {
     $request = Request::create('https://larena.test/admin/x/media', 'POST', [], [], ['file' => $what]);
