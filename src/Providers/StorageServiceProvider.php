@@ -1451,9 +1451,8 @@ final class StorageServiceProvider extends ServiceProvider
      * Where a person holds the right to upload files (`file_manager.file.upload`), for the page editor's pictures
      * (StorageDocumentEditor, security review of T-041): the whole site when a role assigned to the person holds it
      * (EffectiveAccessReader::adminArea() with the operation); otherwise the spaces whose node grants reach the person
-     * through a role that holds it (EffectiveAccessReader::spacesArea(), narrowed as adminArea() narrows a narrowed
-     * operation, by NodeGrantReader::sourcesForSubject()). Null where access is not installed: the right to upload then
-     * adds no picture of a space. Only a narrowing: the editor still asks the right itself (ActorOperationAuthorizer).
+     * through a role that holds it (uploadRoots()). Null where access is not installed: the right to upload then adds no
+     * picture of a space. Only a narrowing: the editor still asks the right itself (ActorOperationAuthorizer).
      *
      * @return (Closure(string): AdminArea)|null
      */
@@ -1464,19 +1463,30 @@ final class StorageServiceProvider extends ServiceProvider
         }
 
         return static function (string $actor) use ($app): AdminArea {
-            $reader = $app->make(EffectiveAccessReader::class);
-            $area = $reader->adminArea($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD);
+            $area = $app->make(EffectiveAccessReader::class)->adminArea($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD);
             if ($area->whole || !$app->bound(\Larena\Access\Contracts\NodeGrantReader::class)) {
                 return $area;
             }
-            $holding = [];
-            foreach ($app->make(\Larena\Access\Contracts\NodeGrantReader::class)->sourcesForSubject($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD) as $source) {
-                $holding[$source->roleCode] = true;
-            }
 
-            return AdminArea::nodes($actor, array_values(array_filter($reader->spacesArea($actor)->roots,
-                static fn ($root): bool => isset($holding[$root->roleCode]))));
+            return self::uploadRoots($actor, $app->make(\Larena\Access\Contracts\NodeGrantReader::class));
         };
+    }
+
+    /**
+     * The spaces where the person holds the right to upload through node grants, as access narrows an operation in
+     * EffectiveAccessReader::adminArea(): every grant's root with its role (NodeGrantReader::adminAreaRootsFor()), those
+     * whose role holds the right, and only then folded (AdminArea::nodes()). Folding first would keep a reader's root
+     * above an author's node, or one of two roles on a node, and drop the author's right with the reader's role.
+     */
+    public static function uploadRoots(string $actor, \Larena\Access\Contracts\NodeGrantReader $grants): AdminArea
+    {
+        $holding = [];
+        foreach ($grants->sourcesForSubject($actor, \Larena\Storage\Admin\StorageDocumentEditor::UPLOAD) as $source) {
+            $holding[$source->roleCode] = true;
+        }
+
+        return AdminArea::nodes($actor, array_values(array_filter($grants->adminAreaRootsFor($actor),
+            static fn ($root): bool => isset($holding[$root->roleCode]))));
     }
 
     /**

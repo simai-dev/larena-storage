@@ -690,6 +690,43 @@ documentEditorExpect($elsewhere['answer'] === 'refused' && $elsewhere['reason'] 
 $noArea = $send($spaced([$inSpace], static fn (string $actor): mixed => throw new RuntimeException('access is down')), $editor, $file('hero.png', (string) $png));
 documentEditorExpect($noArea['reason'] === 'access-denied' && $connection->table('larena_files')->count() === $before,
     'a picture was taken without the area of the right to upload', $noArea);
+// The area of the right as the provider reads it from access's node grants (uploadRoots()): the roots that hold the
+// right are kept before the area folds them. A reader on the space's node and an author with the right on a node below
+// it, or the two roles on one node: the author's node stays, and the author adds the picture.
+$grantsOf = static fn (array $roots, array $holders): \Larena\Access\Contracts\NodeGrantReader => new class ($roots, $holders) implements \Larena\Access\Contracts\NodeGrantReader {
+    /** @param list<AdminAreaRoot> $roots @param list<string> $holders */
+    public function __construct(private array $roots, private array $holders) {}
+
+    public function grantsForNode(string $nodeId, bool $includeArchived = false): array { return []; }
+
+    public function roleCodesForSubject(string $subjectRef): array { return array_values(array_unique(array_map(static fn (AdminAreaRoot $root): string => $root->roleCode, $this->roots))); }
+
+    public function allowsThroughNodeGrants(string $subjectRef, string $operation): bool { return $operation === StorageDocumentEditor::UPLOAD; }
+
+    public function sourcesForSubject(string $subjectRef, ?string $operation = null): array
+    {
+        return array_values(array_map(static fn (AdminAreaRoot $root): \Larena\Access\ValueObjects\NodeGrantSource => new \Larena\Access\ValueObjects\NodeGrantSource(
+            \Larena\Access\ValueObjects\NodeGrantSource::KIND_PLANE_NODE_GRANT, $root->planeId, $root->nodeId, $root->membershipPath, $root->roleCode, true, 'allow'),
+            array_filter($this->roots, fn (AdminAreaRoot $root): bool => $operation === null || in_array($root->roleCode, $this->holders, true))));
+    }
+
+    public function subjectsThroughNodeGrants(string $operation, ?string $target = null, int $limit = 200): array { return []; }
+
+    public function holdersThroughNodeGrants(string $operation, ?string $target = null, int $limit = 200): array { return ['subjects' => [], 'complete' => true]; }
+
+    public function adminAreaRootsFor(string $subjectRef): array { return $this->roots; }
+};
+$grantRoot = static fn (string $path, string $role): AdminAreaRoot => new AdminAreaRoot($inSpace, 'plane-space', 'node' . str_replace('/', '-', $path), $path, $role, $inSpace, $path);
+foreach ([
+    'a reader on the space\'s node and an author below it' => [$grantRoot('/docs', 'reader'), $grantRoot('/docs/open', 'space_author')],
+    'a reader and an author on one node' => [$grantRoot('/docs', 'reader'), $grantRoot('/docs', 'space_author')],
+] as $grants => $roots) {
+    $area = static fn (string $actor): AdminArea => \Larena\Storage\Providers\StorageServiceProvider::uploadRoots($actor, $grantsOf($roots, ['space_author']));
+    $granted = $send($spaced([$inSpace], $area), $editor, $file('hero.png', (string) $png));
+    documentEditorExpect($granted['answer'] === 'applied', 'the author with the right to upload added no picture: ' . $grants, $granted);
+}
+documentEditorExpect(\Larena\Storage\Providers\StorageServiceProvider::uploadRoots($editor, $grantsOf([$grantRoot('/docs', 'reader')], ['space_author']))->isEmpty(),
+    'a reader\'s node counted as the right to upload');
 // A grant on a space is a grant on its subtree: the author of the outer space adds a picture to a page of a space inside
 // theirs, kept for the inner one.
 $outer = 'space:record-' . str_repeat('d', 32);
