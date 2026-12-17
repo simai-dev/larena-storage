@@ -155,6 +155,8 @@ final class StorageSectionBindings
             \Larena\Storage\Providers\StorageServiceProvider::pageSpaces($app),
             // Where the person holds the right to upload files: a picture of a space only on the right held there.
             \Larena\Storage\Providers\StorageServiceProvider::uploadArea($app),
+            // How much the picture route takes: uploads a minute per person, bytes kept per space.
+            self::documentMediaLimits($app),
         ));
         // «Опубликовать» in the section, for a storage bound to a publishable role.
         $app->scopedIf(StorageSectionPublication::class, static fn (Application $app): StorageSectionPublication => new StorageSectionPublication(
@@ -302,6 +304,21 @@ final class StorageSectionBindings
         }
 
         return $app->make(StorageSectionGateway::class);
+    }
+
+    /**
+     * The limits of the page editor's picture route (DocumentMediaLimits) from larena-admin.storage_section.document_media:
+     * the person's uploads a minute counted by Laravel's RateLimiter (the application's cache), the bytes of a space read
+     * from the safe file service's table (larena_files.access_scope_ref, the trash too).
+     */
+    public static function documentMediaLimits(Application $app): DocumentMediaLimits
+    {
+        return DocumentMediaLimits::fromConfig(
+            $app->make(ConfigRepository::class)->get('larena-admin.storage_section.document_media'),
+            class_exists(\Illuminate\Cache\RateLimiter::class) && $app->bound('cache') ? $app->make(\Illuminate\Cache\RateLimiter::class) : null,
+            static fn (string $space): int => (int) $app->make(\Illuminate\Database\DatabaseManager::class)->connection()
+                ->table('larena_files')->where('access_scope_ref', $space)->sum('size_bytes'),
+        );
     }
 
     /** Where the section's job files are kept: a private directory of the application's storage, never a public disk. */

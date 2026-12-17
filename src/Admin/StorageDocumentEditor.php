@@ -39,7 +39,8 @@ use Throwable;
  * upload files (`file_manager.file.upload`) — the right a space's author holds by the space's role and a node grant
  * opens on the editor's picture route only (access NodeGrantAdmission::ROUTE_OPERATIONS), and only where it is held:
  * the area of that right covers the page's space (uploadsIn(); the author of space A uploads nothing to a page of
- * space B they may save). The page is bound in the person's own area first (bind()).
+ * space B they may save). The page is bound in the person's own area first (bind()). How much is taken is limited by
+ * DocumentMediaLimits: uploads a minute per person, bytes kept per space.
  * Every answer is one of the port's four, with the port's reasons.
  */
 final readonly class StorageDocumentEditor
@@ -82,6 +83,9 @@ final readonly class StorageDocumentEditor
         // a picture of a page of a space is taken on that right only when the area covers the page's space. Without it
         // the right to upload adds no picture anywhere; filesystem.file.attach still does.
         private ?Closure $uploadArea = null,
+        // How much the picture route takes: uploads a minute per person and the bytes kept for a space. Without it, no limit
+        // but the safe file service's size of one file.
+        private ?DocumentMediaLimits $limits = null,
     ) {
     }
 
@@ -282,6 +286,12 @@ final readonly class StorageDocumentEditor
         if (!$file instanceof UploadedFile) {
             return self::refused('invalid', 'file-missing');
         }
+        // Past the person's uploads a minute: nothing is read or kept; the editor may try again after the wait.
+        $wait = $this->limits?->throttled((string) $actor);
+        if ($wait !== null) {
+            return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => $wait,
+                'data' => ['diagnostics' => [['code' => DocumentMediaLimits::RATE_LIMITED, 'severity' => 'error', 'path' => '/file']]]];
+        }
         if ($this->rules !== null) {
             try {
                 $why = $this->rules->whyNotWritable($schema, $recordId);
@@ -292,6 +302,15 @@ final readonly class StorageDocumentEditor
                 // The document's own save would be refused the same way: the file is not taken at all.
                 return self::refused(DocumentPort::reason($why), $why);
             }
+        }
+        try {
+            $over = $this->limits?->overQuota($space, (int) $file->getSize()) ?? false;
+        } catch (Throwable) {
+            return ['answer' => 'unavailable', 'reason' => 'storage-unavailable', 'retry_after' => DocumentPort::RETRY_AFTER];
+        }
+        if ($over) {
+            // The space's files and this one would pass the space's quota: the file is not taken.
+            return self::refused('too-large', DocumentMediaLimits::QUOTA_EXCEEDED);
         }
         $site = $this->scopes->resolve($bound['binding']->siteScopeRef ?? $bound['binding']->scopeRef);
         if ($site === null) {
