@@ -36,6 +36,7 @@ use Larena\Storage\SitePage\SitePageSpaces;
 use Larena\Storage\SitePage\SitePageTree;
 use Larena\Storage\SitePage\SpacePublishedReadVisibility;
 use Larena\Access\Runtime\SpaceReadDecision;
+use Larena\Access\Contracts\NodeGrantReader;
 use Larena\Access\Runtime\EffectiveAccessReader;
 use Larena\Access\ValueObjects\AdminArea;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
@@ -279,6 +280,14 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (string $actor, ?string $operation = null): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor, $operation),
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
+            static function (string $actor, ?string $operation) use ($app): bool {
+                if (!$app->bound(NodeGrantReader::class)) {
+                    return false;
+                }
+                $grants = $app->make(NodeGrantReader::class);
+
+                return $operation === null ? $grants->roleCodesForSubject($actor) !== [] : $grants->allowsThroughNodeGrants($actor, $operation);
+            },
         ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {
@@ -920,6 +929,14 @@ final class StorageServiceProvider extends ServiceProvider
 
         if ($this->app->bound(AccessOperationRegistry::class)) {
             self::registerAccessOperations($this->app->make(AccessOperationRegistry::class));
+        }
+        // The history of a person limited to spaces (T-041, the journal by area): the events of the pages of their
+        // spaces only. Declared where larena/audit reads an area and access gives one; read by name, as Storage does
+        // not require Audit.
+        $auditArea = 'Larena\\Audit\\Contracts\\AuditHistoryArea';
+        if (interface_exists($auditArea) && $this->app->bound(EffectiveAccessReader::class)
+            && $this->app->bound('config')) {
+            $this->app->make('config')->push('larena-audit.history_areas', \Larena\Storage\Compatibility\Audit\SpaceAuditHistoryArea::class);
         }
         if ($this->app->bound(JobTypeRegistry::class)) {
             self::registerQueueJobs($this->app->make(JobTypeRegistry::class), $this->app);

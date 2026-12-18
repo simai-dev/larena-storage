@@ -35,25 +35,36 @@ final class SpaceRecordArea
     /** @var array<string, AdminArea> */
     private array $areas = [];
 
+    /** @var array<string, bool> */
+    private array $granted = [];
+
     private int $areasAt = 0;
 
-    /** @param Closure(string, ?string): AdminArea $areaOf access's EffectiveAccessReader::adminArea(subject, operation) */
+    /**
+     * @param Closure(string, ?string): AdminArea $areaOf access's EffectiveAccessReader::adminArea(subject, operation)
+     * @param (Closure(string, ?string): bool)|null $throughGrants whether a node grant of the person counts (with an
+     *        operation: holds it; without: any role from a space) — then an empty area is not «not limited» but limited
+     *        with nothing open: a grant whose plane cannot be read leaves no root, yet its right still passes (security
+     *        review of T-041, B-2)
+     */
     public function __construct(
         private readonly Closure $areaOf,
         private readonly SitePageTree $tree,
         private readonly ScopeRegistry $scopes,
+        private readonly ?Closure $throughGrants = null,
     ) {
     }
 
     /**
      * The records of a storage the person works on: null when the person is not limited, else the open record ids
-     * (none when the area opens no page of it). A storage that holds no site pages is refused (DENIED).
+     * (none when the area opens no page of it). A storage that holds no site pages is refused (DENIED). With an
+     * operation: the spaces where a role of the person holds it (EffectiveAccessReader::adminArea($subject, $operation)).
      *
      * @return list<string>|null
      */
-    public function openRecords(string $actor, string $schemaId): ?array
+    public function openRecords(string $actor, string $schemaId, ?string $operation = null): ?array
     {
-        $area = $this->limited($actor);
+        $area = $this->limited($actor, $operation);
         if ($area === null) {
             return null;
         }
@@ -72,6 +83,42 @@ final class SpaceRecordArea
                 $open[] = $recordId;
             }
         }
+        sort($open, SORT_STRING);
+
+        return $open;
+    }
+
+    /**
+     * Every record the person works on under an operation, over the storages of the spaces of their area (the
+     * storage of each space's root page): null when the person is not limited, else the open record ids, none when the
+     * area opens no page. What the history of a person limited to spaces is narrowed to (T-041, the journal by area):
+     * the pages of their spaces and of the spaces nested in them, wherever the person holds the operation.
+     *
+     * @return list<string>|null
+     */
+    public function openRecordsOfArea(string $actor, string $operation): ?array
+    {
+        $area = $this->limited($actor, $operation);
+        if ($area === null) {
+            return null;
+        }
+        $schemas = [];
+        foreach ($area->scopes() as $scope) {
+            if (!str_starts_with($scope, SitePageSpaces::KIND . ':')) {
+                continue;
+            }
+            $schemaId = $this->tree->schemaOfRecord(substr($scope, strlen(SitePageSpaces::KIND) + 1));
+            if ($schemaId !== null && $this->tree->sitesOf($schemaId) !== []) {
+                $schemas[$schemaId] = true;
+            }
+        }
+        $open = [];
+        foreach (array_keys($schemas) as $schemaId) {
+            foreach ($this->openRecords($actor, (string) $schemaId, $operation) ?? [] as $recordId) {
+                $open[$recordId] = true;
+            }
+        }
+        $open = array_map('strval', array_keys($open));
         sort($open, SORT_STRING);
 
         return $open;
@@ -183,11 +230,22 @@ final class SpaceRecordArea
     {
         if (hrtime(true) - $this->areasAt > self::KEEP_NS) {
             $this->areas = [];
+            $this->granted = [];
             $this->areasAt = hrtime(true);
         }
-        $area = $this->areas[$actor.'|'.($operation ?? '')] ??= ($this->areaOf)($actor, $operation);
+        $key = $actor.'|'.($operation ?? '');
+        $area = $this->areas[$key] ??= ($this->areaOf)($actor, $operation);
+        if ($area->whole) {
+            return null;
+        }
+        if ($area->isEmpty()) {
+            // Fails closed: an empty area of someone whose right comes through a node grant opens nothing.
+            $this->granted[$key] ??= $this->throughGrants !== null && ($this->throughGrants)($actor, $operation) === true;
 
-        return $area->whole || $area->isEmpty() ? null : $area;
+            return $this->granted[$key] ? $area : null;
+        }
+
+        return $area;
     }
 
     private function assertSitePages(string $schemaId): void
