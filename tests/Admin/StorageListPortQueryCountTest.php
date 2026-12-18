@@ -45,10 +45,14 @@ use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\DataviewListPreferences;
 use Larena\Storage\Admin\StorageRecordReferences;
 use Larena\Storage\Admin\StorageReferenceLabelResolver;
+use Larena\Storage\Admin\StorageSchemaDataviewPort;
+use Larena\Storage\Admin\StorageSchemaRecords;
+use Larena\Storage\Admin\StorageSchemaScreens;
 use Larena\Storage\Admin\StorageSectionGateway;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Larena\Storage\Contracts\StorageSchemaEvolutionOwnerContext;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
 use Larena\Storage\Runtime\StorageMetrics;
@@ -590,6 +594,99 @@ try {
     $gateway->permissions($actor);
     $rights = $access->counted()['operations'];
     storageViewExpect($rights !== [] && max($rights) === 1 && count($rights) < 22, 'each right is asked once: ' . json_encode($rights));
+    // References between a package's schemas (`target_schema_id`, as the update server's catalog points a bundle's item
+    // at a module and a bundle): a cell shows the target record's title by the rule of a storage's references, over
+    // the fields the target schema's screen shows (its `title`, else its first string field); its records are read as
+    // that schema's own list reads them (storage.record.list and .read), together: one query for each target schema
+    // whatever the number of rows. A person who may not read records, a record that is not there, a schema no screen
+    // declares: no label, and never the raw identifier. A storage's references keep theirs (above).
+    $plain = static fn (string $key, string $type = 'string', array $constraints = []): array => ['key' => $key, 'type' => $type,
+        'type_version' => 1, 'required' => false, 'visibility' => 'admin', 'constraints' => $constraints];
+    $owner = ['owner_package' => 'larena/catalog'];
+    $moduleSchema = $versioned->registerSchemaVersion(['schema_id' => 'catalog.module', 'fields' => [$plain('code'), $plain('title')]] + $owner, null, $actor)->ref;
+    $bundleSchema = $versioned->registerSchemaVersion(['schema_id' => 'catalog.bundle', 'fields' => [$plain('code'), $plain('label')]] + $owner, null, $actor)->ref;
+    $hiddenSchema = $versioned->registerSchemaVersion(['schema_id' => 'catalog.hidden', 'fields' => [$plain('title')]] + $owner, null, $actor)->ref;
+    $itemSchema = $versioned->registerSchemaVersion(['schema_id' => 'catalog.bundle_item', 'fields' => [$plain('note'),
+        $plain('bundle', 'record', ['target_schema_id' => 'catalog.bundle']), $plain('module', 'record', ['target_schema_id' => 'catalog.module']),
+        $plain('hidden', 'record', ['target_schema_id' => 'catalog.hidden'])]] + $owner, null, $actor)->ref;
+    $screens = new StorageSchemaScreens();
+    $screens->register(['schema_id' => 'catalog.module', 'label' => 'Модули', 'fields' => ['code' => 'Код', 'title' => 'Название']]);
+    // No `title` among the shown fields: the first string field the screen shows (`label`), not the schema's first (`code`).
+    $screens->register(['schema_id' => 'catalog.bundle', 'label' => 'Комплекты', 'fields' => ['label' => 'Название', 'code' => 'Код']]);
+    $screens->register(['schema_id' => 'catalog.bundle_item', 'label' => 'Состав', 'fields' => ['note' => 'Заметка', 'bundle' => 'Комплект',
+        'module' => 'Модуль', 'hidden' => 'Скрытое']]);
+    $moduleTitles = [];
+    foreach (['storage' => 'Хранилище', 'access' => 'Доступ', 'admin' => 'Админка'] as $code => $title) {
+        $moduleTitles[$versioned->create('module:' . $code, $moduleSchema, ['code' => $code, 'title' => $title], $actor)->ref()->recordId] = $title;
+    }
+    $bundleLabels = [];
+    foreach (['base' => 'Базовый', 'pro' => 'Расширенный'] as $code => $label) {
+        $bundleLabels[$versioned->create('bundle:' . $code, $bundleSchema, ['code' => $code, 'label' => $label], $actor)->ref()->recordId] = $label;
+    }
+    $hiddenRecord = $versioned->create('hidden:1', $hiddenSchema, ['title' => 'Не объявлено'], $actor)->ref()->recordId;
+    $archivedModule = $versioned->create('module:old', $moduleSchema, ['code' => 'old', 'title' => 'Старый модуль'], $actor)->ref();
+    for ($n = 0; $n < 30; $n++) {
+        $versioned->create('item:' . $n, $itemSchema, ['note' => 'Позиция ' . $n, 'bundle' => array_keys($bundleLabels)[$n % 2],
+            'module' => $n === 0 ? $archivedModule->recordId : array_keys($moduleTitles)[$n % 3], 'hidden' => $hiddenRecord], $actor);
+    }
+    // A module the catalog has since archived: the item that names it still does.
+    $archivedVersion = $versioned->readAdminCurrentVersion('catalog.module', 'module:old', $actor);
+    $versioned->transition('module:old', $archivedVersion->ref, $moduleSchema, $archivedVersion->values, 'delete', $actor);
+    $search = new DatabaseStorageRecordSearch($connection, $properties, $access, $versioned, $views);
+    $schemaRecords = new StorageSchemaRecords($screens, $versioned, $search, $access, $translator);
+    $schemaLabels = static fn (): StorageReferenceLabelResolver => new StorageReferenceLabelResolver($scopes, $access,
+        new AdministratorLabelReader(new PersistentAdminIdentityStore($connection), $access), $inspector, new StorageRecordReferences($workbench, $schemaRecords));
+    $schemaLists = new DataviewListPreferences($access, $workbench, new PersistentSettingRuntime($values, $connection), $values, ViewConfigStore::on($connection), $schemaRecords);
+    $askSchema = static fn (string $who, int $perPage): array => (new StorageSchemaDataviewPort($schemaRecords, $schemaLists, $schemaLabels(), $translator, $exceptions))
+        ->raise($who, $scope, 'catalog.bundle_item', 'query.change', ['sequence' => 1, 'query' => ['page' => 1, 'per_page' => $perPage]]);
+    // The first list of a schema builds its list table, and so do the first reads of its targets; that is not what an answer costs.
+    $askSchema($actor, 30);
+    $schemaCost = [];
+    foreach ([1, 30] as $perPage) {
+        $access->reset();
+        $answer = $askSchema($actor, $perPage);
+        $schemaCost[$perPage] = $access->counted();
+        storageViewExpect($answer['answer'] === 'applied' && count($answer['data']['records']) === $perPage, 'the list of the bundle items: '
+            . json_encode($answer, JSON_UNESCAPED_UNICODE));
+        foreach ($answer['data']['records'] as $record) {
+            storageViewExpect(in_array($cell($record, 'bundle'), $bundleLabels, true), 'a bundle by the first string field its screen shows: ' . json_encode($record, JSON_UNESCAPED_UNICODE));
+            storageViewExpect(in_array($cell($record, 'module'), [...array_values($moduleTitles), 'Старый модуль'], true), 'a module by its title: ' . json_encode($record, JSON_UNESCAPED_UNICODE));
+            storageViewExpect($cell($record, 'hidden') === null, 'a record of a schema no screen declares has no label: ' . $record['id']);
+        }
+    }
+    fwrite(STDERR, 'storage_schema_reference_label_asks ' . json_encode(array_map(static fn (array $run): array => array_diff_key($run, ['operations' => true]), $schemaCost)) . "\n");
+    storageViewExpect($schemaCost[30]['queries'] <= $schemaCost[1]['queries'] + 2,
+        'the records thirty rows point at are read together, as one row\'s: ' . $schemaCost[1]['queries'] . ' → ' . $schemaCost[30]['queries']);
+    storageViewExpect(($schemaCost[30]['operations']['storage.record.read'] ?? 0) <= ($schemaCost[1]['operations']['storage.record.read'] ?? 0),
+        'the right to read records is asked no more for thirty rows: ' . json_encode([$schemaCost[1]['operations'], $schemaCost[30]['operations']]));
+
+    // The single cell gives the same labels; a record an archive holds is still named; one that is not there is not.
+    $schemaContext = PropertyRenderContext::admin('ru', false, $actor, $scope);
+    $moduleField = PropertyFieldDefinition::make('module', 'record', 'lang:module', ['target_schema_id' => 'catalog.module'], false);
+    $bundleField = PropertyFieldDefinition::make('bundle', 'record', 'lang:bundle', ['target_schema_id' => 'catalog.bundle'], false);
+    foreach ($moduleTitles as $recordId => $title) {
+        storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, $recordId, $schemaContext) === $title, 'a module by its title, cell by cell: ' . $title);
+    }
+    storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, $archivedModule->recordId, $schemaContext) === 'Старый модуль', 'an archived module keeps its title');
+    storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, 'record-' . str_repeat('0', 32), $schemaContext) === null, 'a record that is not there has no label');
+    storageViewExpect($schemaLabels()->resolveLabel($bundleField, 1, array_key_first($moduleTitles), $schemaContext) === null, 'another schema\'s record has no label');
+
+    // Without the right to read records: no label, cell by cell and for a whole answer, and no refusal of the list.
+    $rowsOfItems = array_map(static fn (int $n): array => $versioned->readAdminCurrentVersion('catalog.bundle_item', 'item:' . $n, $actor)->values, range(1, 6));
+    $itemFields = $schemaRecords->structure($scope, 'catalog.bundle_item', $actor)->fields;
+    $access->denied[$noPeople] = ['auth.user.read', 'storage.record.read'];
+    $noReadContext = PropertyRenderContext::admin('ru', false, $noPeople, $scope);
+    $noReadPage = $schemaLabels()->page($itemFields, $rowsOfItems, $noReadContext);
+    foreach ($rowsOfItems as $values) {
+        storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, $values['module'], $noReadContext) === null
+            && $noReadPage->resolveLabel($moduleField, 1, $values['module'], $noReadContext) === null
+            && $noReadPage->resolveLabel($bundleField, 1, $values['bundle'], $noReadContext) === null, 'no label without the right to read records');
+    }
+    // ... nor without the right to list the target schema.
+    $access->denied[$noPeople] = ['auth.user.read', 'storage.record.list'];
+    storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, array_key_first($moduleTitles), $noReadContext) === null, 'no label without the right to list records');
+    $access->denied[$noPeople] = ['auth.user.read'];
+    storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, array_key_first($moduleTitles), $noReadContext) === reset($moduleTitles), 'with the rights back, the label');
 } finally {
     $capsule->getDatabaseManager()->disconnect();
     @unlink($path);

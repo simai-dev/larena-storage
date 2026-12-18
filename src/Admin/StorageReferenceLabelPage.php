@@ -25,7 +25,8 @@ use Throwable;
  * - a person: read once for each different person (the right is asked by Access with each read);
  * - a file: the right to read files once, then each different file once;
  * - a record: the records the rows point at are read together by target structure ({@see StorageRecordReferences::labels()}):
- *   the target's scope and rights once for each target structure, its records in one query.
+ *   the target's scope and rights once for each target structure, its records in one query; and by target schema of a
+ *   package ({@see StorageRecordReferences::schemaLabels()}): the schema's rights once, its records in one query.
  */
 final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
 {
@@ -58,9 +59,14 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
     {
         $targets = [];
         foreach ($fields as $field) {
-            $target = is_array($field['constraints'] ?? null) ? ($field['constraints']['target_structure_id'] ?? null) : null;
-            if (($field['type'] ?? null) === 'record' && is_string($field['key'] ?? null) && is_string($target)) {
-                $targets[$field['key']] = $target;
+            if (($field['type'] ?? null) !== 'record' || !is_string($field['key'] ?? null) || !is_array($field['constraints'] ?? null)) {
+                continue;
+            }
+            // A storage of the section, or a package's schema: kept apart, each read as its own lists read it.
+            if (is_string($field['constraints']['target_structure_id'] ?? null)) {
+                $targets[$field['key']] = "structure\n".$field['constraints']['target_structure_id'];
+            } elseif (is_string($field['constraints']['target_schema_id'] ?? null)) {
+                $targets[$field['key']] = "schema\n".$field['constraints']['target_schema_id'];
             }
         }
         if ($targets === []) {
@@ -83,7 +89,11 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
             $records->known($this->actorRef, $this->scopeRef, $this->listed);
         }
         foreach ($wanted as $target => $references) {
-            $records->labels($this->actorRef, $this->scopeRef, (string) $target, array_map('strval', array_keys($references)));
+            [$kind, $id] = explode("\n", (string) $target, 2);
+            $ids = array_map('strval', array_keys($references));
+            $kind === 'schema'
+                ? $records->schemaLabels($this->actorRef, $this->scopeRef, $id, $ids)
+                : $records->labels($this->actorRef, $this->scopeRef, $id, $ids);
         }
     }
 
@@ -100,9 +110,13 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
         return match ($field->typeKey) {
             'user' => $this->person($reference),
             'file' => $this->file($reference),
-            'record' => is_string($field->constraints['target_structure_id'] ?? null)
-                ? $this->single->recordReferences()->label($this->actorRef, $this->scopeRef, $field->constraints['target_structure_id'], $reference)
-                : null,
+            'record' => match (true) {
+                is_string($field->constraints['target_structure_id'] ?? null)
+                    => $this->single->recordReferences()->label($this->actorRef, $this->scopeRef, $field->constraints['target_structure_id'], $reference),
+                is_string($field->constraints['target_schema_id'] ?? null)
+                    => $this->single->recordReferences()->schemaLabel($this->actorRef, $this->scopeRef, $field->constraints['target_schema_id'], $reference),
+                default => null,
+            },
             // relation@1 is a legacy Content reference: its raw identifier never becomes a label.
             default => null,
         };
