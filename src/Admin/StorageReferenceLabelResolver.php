@@ -34,9 +34,14 @@ final readonly class StorageReferenceLabelResolver implements PropertyReferenceL
         return match ($field->typeKey) {
             'user' => $this->administrators->label($reference, $context->actorRef),
             'file' => $this->fileLabel($reference, $context),
-            'record' => is_string($field->constraints['target_structure_id'] ?? null)
-                ? $this->records->label($context->actorRef, $context->scopeRef, $field->constraints['target_structure_id'], $reference)
-                : null,
+            'record' => match (true) {
+                is_string($field->constraints['target_structure_id'] ?? null)
+                    => $this->records->label($context->actorRef, $context->scopeRef, $field->constraints['target_structure_id'], $reference),
+                // A reference to a package's schema: labelled as that schema's own list reads its records.
+                is_string($field->constraints['target_schema_id'] ?? null)
+                    => $this->records->schemaLabel($context->actorRef, $context->scopeRef, $field->constraints['target_schema_id'], $reference),
+                default => null,
+            },
             // relation@1 is a legacy Content reference. With Content absent from
             // this composition, its raw identifier must never become a label.
             default => null,
