@@ -2670,6 +2670,13 @@ operations:
         ref_record:
           type: 'string'
           maxLength: 64
+        # Only the records whose field filter_field equals filter_value (normalized by the field's type): both or neither.
+        filter_field:
+          type: 'string'
+          maxLength: 64
+        filter_value:
+          type: 'string'
+          maxLength: 1000
       required:
         - 'schema_id'
     output:

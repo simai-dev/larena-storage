@@ -207,7 +207,47 @@ the record id breaks ties), `page` (from 1) and `limit` (1–100, 20 by default)
 the legal entities of a client by
 `?schema_id=server_registration.legal_entity&ref_field=client&ref_record=record-…`;
 sent both or neither; with the other parameters as usual, an equality on the
-field's indexed column of the list table).
+field's indexed column of the list table), `filter_field` with `filter_value`
+(see below).
+
+### Filter by a field — `filter_field` and `filter_value`
+
+Only the records whose field `filter_field` of this schema equals
+`filter_value`: the clients with an ИНН by
+`?schema_id=server_registration.client&filter_field=inn&filter_value=7707083893`.
+One field, equality only, sent both or neither (1–1000 characters, not blank).
+The value is normalized by the field's type as a write normalizes it, so it is
+found however it was typed: an ИНН (`ru.inn`) by its digits — `77 07-083 893`
+finds `7707083893`; an integer, a number, a date or a boolean as their text
+(`42`, `12.5`, `2026-12-19`, `true`). It goes with every other parameter: with
+`ref_field` (both must hold), `search`, `state`, `sort`, `page` and `limit`,
+and `total` counts the filtered records. It is the filter of the admin's lists
+(the same normalization and the same SQL equality on the field's column of the
+list table), not a pass over the records.
+
+The fields that filter are those of the admin's lists: string, text, integer,
+number, percent, date, datetime, boolean, choice, choices, user, file,
+relation, record, lookup, color, phone, url, email and `ru.inn`. Other types
+(a link, formatted text, blocks, a requisites block) are refused, and so is a
+field encrypted on its own (its value is stored sealed: there is nothing to
+compare). A list answers every field that is not encrypted, so a filter tells
+the caller nothing the page does not show.
+
+```
+GET /api/v1/token/admin/storage/records?schema_id=server_registration.client&filter_field=inn&filter_value=7707083893
+→ 200 {"data": {"records": [{"record_id": "record-…", "values": [{"key": "name", "value": "Acme"},
+        {"key": "inn", "value": "7707083893"}], …}], "page": 1, "limit": 20, "total": 1, "total_exact": true,
+        "has_more": false}, "error": null, "meta": {}}
+
+GET …&filter_field=inn&filter_value=7707083890            (a wrong control digit)
+→ 422 {"data": null, "error": {"code": "storage_record_list_invalid", …,
+        "details": {"violations": [{"path": "query.filter_value", "code": "storage_record_list_filter_value_invalid"}]}}}
+
+GET …&filter_field=tax_id&filter_value=7707083893         (no such field in the schema)
+→ 422 … {"path": "query.filter_field", "code": "storage_record_list_filter_field_invalid"}
+```
+
+An ИНН no record holds is an empty page (`total: 0`), not a refusal.
 
 ```json
 {"data": {"records": [{"schema_id": "server_registration.client", "schema_version": 1,
@@ -230,9 +270,18 @@ schema has not), `query.sort` (a field the schema has not), `query.page` (past
 the first 10 000 records), `query.ref_field` (no record@1 field of the schema, or
 sent without `ref_record`; code `storage_record_search_reference_field_invalid`)
 or `query.ref_record` (no record id, or sent without `ref_field`; code
-`storage_record_search_reference_record_invalid`). The rights come first: a
-caller the list refuses is refused the same with any filter; `storage_field_encrypted_search_unsupported` at
-`query.search_fields` for an encrypted field.
+`storage_record_search_reference_record_invalid`), `query.filter_field` (no
+field of the schema, or sent without `filter_value`: code
+`storage_record_list_filter_field_invalid`; a field whose type takes no
+equality filter: `storage_record_list_filter_field_unsupported`) or
+`query.filter_value` (a value the field's type refuses, such as no ИНН — not 10
+or 12 digits, or a wrong control digit — a blank one, or one sent without
+`filter_field`: code `storage_record_list_filter_value_invalid`). The rights
+come first: a caller the list refuses is refused the same with any filter, so a
+filter tells nothing about a schema the caller may not list;
+`storage_field_encrypted_search_unsupported` at `query.search_fields` for an
+encrypted field, `storage_field_encrypted_filter_unsupported` at
+`query.filter_field` for an encrypted one.
 
 ## History — GET /api/v1/token/admin/storage/records/{record_id}/history → 200
 
