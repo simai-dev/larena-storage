@@ -247,7 +247,15 @@ GET …&filter_field=tax_id&filter_value=7707083893         (no such field in th
 → 422 … {"path": "query.filter_field", "code": "storage_record_list_filter_field_invalid"}
 ```
 
-An ИНН no record holds is an empty page (`total: 0`), not a refusal.
+An ИНН no record holds is an empty page (`total: 0`), not a refusal. A person
+limited to spaces finds the value among the records of their area only: a
+record outside it with the same value is neither in the page nor in `total`,
+so an ИНН held only outside the area answers as one nobody has.
+
+`filter_field` may name a record@1 field too (an equality on its record id),
+but not the field `ref_field` names in the same request: that is 422
+`storage_record_list_invalid` at `query.ref_field` (code
+`storage_record_search_reference_field_invalid`) — send one of the two.
 
 ```json
 {"data": {"records": [{"schema_id": "server_registration.client", "schema_version": 1,

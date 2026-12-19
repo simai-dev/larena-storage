@@ -166,6 +166,11 @@ try {
     $expect($names($both) === ['Acme Old'] && $both['total'] === 1, 'the field filter and ref_field together: both hold');
     $expect($byInn($sberInn, ['ref_field' => 'client', 'ref_record' => 'record-' . str_repeat('0', 32)], $entitiesId)['total'] === 0,
         'the field filter with a ref_record no entity names: empty');
+    // The same field as both filters: the reference filter refuses to stand beside a filter of its own field.
+    $refused($list(['filter_field' => 'client', 'filter_value' => $acme, 'ref_field' => 'client', 'ref_record' => $acme], $entitiesId), 'query.ref_field',
+        DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID, 'filter_field naming the ref_field');
+    $expect($names($list(['filter_field' => 'client', 'filter_value' => $acme, 'sort' => 'name'], $entitiesId)) === ['Acme North', 'Acme Old', 'Acme South', 'Acme West'],
+        'a record@1 field filters by equality through filter_field as well');
     $refused($byInn($sberInn, ['ref_field' => 'inn', 'ref_record' => $acme], $entitiesId), 'query.ref_field',
         DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID, 'ref_field names no record@1 field even beside a field filter');
     $call(RecordApiHandlers::ARCHIVE, ['path' => ['record_id' => $acme], 'body' => ['schema_id' => $clientsId, 'expected_revision' => 1, 'reason' => 'Closed']]);
