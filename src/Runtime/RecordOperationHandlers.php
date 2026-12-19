@@ -92,6 +92,13 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
     public const LIST_PAGE = 20;
     public const LIST_LIMIT = 100;
 
+    /** A list's field filter (`filter_field`): no field of the schema, or sent without its value. */
+    public const FILTER_FIELD_INVALID = 'storage_record_list_filter_field_invalid';
+    /** A list's field filter (`filter_field`): a field whose type takes no equality filter (a link, formatted text…). */
+    public const FILTER_FIELD_UNSUPPORTED = 'storage_record_list_filter_field_unsupported';
+    /** A list's field filter (`filter_value`): a value the field's type refuses (no ИНН), empty, or sent without a field. */
+    public const FILTER_VALUE_INVALID = 'storage_record_list_filter_value_invalid';
+
     /** The Audit events a version is written with, which carry its reason. */
     private const CHANGE_EVENTS = ['storage.record.created', 'storage.record.updated', 'storage.record.deleted', 'storage.record.restored', 'storage.record.imported'];
 
@@ -328,7 +335,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      * One page of the schema's current records: active (the default), archived or all, a part of the text in the
      * named text fields (or in every string and text field of the schema that is not encrypted, at most eight), sorted
      * by up to three keys of the schema's fields or `_created_at`, by page number; `ref_field` with `ref_record`: only
-     * the records whose record@1 field of that key names that record.
+     * the records whose record@1 field of that key names that record; `filter_field` with `filter_value`: only the
+     * records whose field of that key equals the value as its type normalizes it (an ИНН «77 07-083 893» is 7707083893).
      *
      * @return array<string, mixed>
      */
@@ -377,6 +385,21 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             throw new StorageRejected(DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID);
         }
 
+        // Only the records whose field equals a value: both or neither. The filter is the lists' own (the admin's, the
+        // package screens'): StorageRecordQueryNormalizer checks the field and normalizes the value by its Property type
+        // inside the search, after its rights, and the витрина compiles the equality in SQL. A pair sent incomplete is
+        // handed on as a filter the normalizer refuses (no field key, or no value), so that it too is refused only
+        // after the rights: a caller the list refuses learns nothing from a filter.
+        $filters = [];
+        $filterField = $context->metadata['filter_field'] ?? null;
+        $filterValue = $context->metadata['filter_value'] ?? null;
+        if ($filterField !== null || $filterValue !== null) {
+            $filterField = is_string($filterField) ? $filterField : '';
+            $filters[$filterField] = is_string($filterValue) && trim($filterValue) !== ''
+                ? ['operator' => 'eq', 'value' => $filterValue]
+                : ['operator' => 'eq'];
+        }
+
         // A person limited to spaces lists the records of their area only.
         $recordIds = null;
         $narrowed = 'storage.workbench.record.list';
@@ -390,8 +413,10 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             }
         }
 
-        $found = ($this->search)()->search(new StorageRecordSearchQuery(
+        $search = ($this->search)();
+        $query = new StorageRecordSearchQuery(
             $schemaId,
+            filters: $filters,
             text: $text,
             textFields: $textFields,
             sort: $sort,
@@ -403,7 +428,12 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             onlyArchived: $state === 'archived',
             referenceField: $referenceField,
             referenceRecord: $referenceRecord,
-        ), $context->actorId);
+        );
+        try {
+            $found = $search->search($query, $context->actorId);
+        } catch (StorageRejected $refusal) {
+            throw $filterField === null ? $refusal : self::filterRefusal($refusal, $filterField, $fields);
+        }
 
         return [
             'records' => array_map(static fn (StorageRecordVersion $version): array => self::current($version), $found->records),
@@ -413,6 +443,23 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'total_exact' => $found->totalExact,
             'has_more' => $found->page < $found->pages(),
         ];
+    }
+
+    /**
+     * A refusal of the search told as the field filter's: the lists' normalizer refuses a field the schema has not and
+     * a value its type refuses with one reason, a list tells them apart (the search has passed its rights by then).
+     *
+     * @param list<array<string, mixed>> $fields the schema's current fields, as the search reads them
+     */
+    private static function filterRefusal(StorageRejected $refusal, string $field, array $fields): StorageRejected
+    {
+        $known = in_array($field, array_map(static fn (array $definition): mixed => $definition['key'] ?? null, $fields), true);
+
+        return match ($refusal->reasonCode) {
+            'storage_workbench_record_filter_invalid' => new StorageRejected($known ? self::FILTER_VALUE_INVALID : self::FILTER_FIELD_INVALID, $refusal),
+            'storage_query_filter_operator_unsupported' => new StorageRejected(self::FILTER_FIELD_UNSUPPORTED, $refusal),
+            default => $refusal,
+        };
     }
 
     /**
