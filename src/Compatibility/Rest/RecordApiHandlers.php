@@ -140,6 +140,10 @@ final class RecordApiHandlers
         'storage_workbench_record_search_invalid' => ['query.search', 'storage_record_list_invalid'],
         DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID => ['query.ref_field', 'storage_record_list_invalid'],
         DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID => ['query.ref_record', 'storage_record_list_invalid'],
+        RecordOperationHandlers::FILTER_FIELD_INVALID => ['query.filter_field', 'storage_record_list_invalid'],
+        RecordOperationHandlers::FILTER_FIELD_UNSUPPORTED => ['query.filter_field', 'storage_record_list_invalid'],
+        StorageEncryptionPolicy::FILTER_UNSUPPORTED => ['query.filter_field', StorageEncryptionPolicy::FILTER_UNSUPPORTED],
+        RecordOperationHandlers::FILTER_VALUE_INVALID => ['query.filter_value', 'storage_record_list_invalid'],
         'storage_record_history_invalid' => ['query.before', 'storage_record_history_invalid'],
     ];
 
@@ -183,7 +187,8 @@ final class RecordApiHandlers
      * A page of the schema's current records: `state` active (default), archived or all; `search` in `search_fields`
      * (comma-separated; every text field of the schema that is not encrypted when not named); `sort` up to three keys
      * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100); `ref_field` with
-     * `ref_record`: only the records whose record@1 field of that key names that record.
+     * `ref_record`: only the records whose record@1 field of that key names that record; `filter_field` with
+     * `filter_value`: only the records whose field of that key equals the value (an ИНН by its digits).
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -205,8 +210,9 @@ final class RecordApiHandlers
         if (array_key_exists('search_fields', $query)) {
             $metadata['search_fields'] = explode(',', self::text($query, 'search_fields'));
         }
-        // Only the records whose record@1 field `ref_field` names `ref_record`: both or neither, checked by Storage.
-        foreach (['ref_field', 'ref_record'] as $key) {
+        // Only the records whose record@1 field `ref_field` names `ref_record`, and those whose field `filter_field`
+        // equals `filter_value` (normalized by the field's type): each pair both or neither, checked by Storage.
+        foreach (['ref_field', 'ref_record', 'filter_field', 'filter_value'] as $key) {
             if (array_key_exists($key, $query)) {
                 $metadata[$key] = is_string($query[$key]) ? $query[$key] : throw self::invalid();
             }

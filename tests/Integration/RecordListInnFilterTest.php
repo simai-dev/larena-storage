@@ -15,7 +15,10 @@ use Larena\Core\Scope\DatabaseScopeRegistry;
 use Larena\Core\Scope\ScopeRef;
 use Larena\Core\Starter\ScopeBaselineInstaller;
 use Larena\Property\Runtime\PropertyTypeRegistry;
+use Larena\Core\Contracts\OperationContext;
+use Larena\Storage\Contracts\StorageRecordSearch;
 use Larena\Storage\Contracts\StorageRecordSearchQuery;
+use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Enums\RelationKind;
@@ -46,6 +49,8 @@ require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
  * 3. A value that is no ИНН (not 10 or 12 digits, a wrong control digit, letters) is refused with
  *    storage_workbench_record_filter_invalid, like a value any other type refuses; contains is no operator of ru.inn.
  * 4. The package schemas' list (StorageRecordSearch, behind GET /api/v1/admin/storage/records) takes the same filter.
+ * 5. The record list operation (storage.record.list, REST's filter_field/filter_value): a person limited to space A
+ *    finds the ИНН in A alone; the record of B with the same ИНН is neither listed nor counted (total 1).
  */
 
 const INN_AREA_ADMIN = 'user:admin_identity:1';
@@ -214,6 +219,28 @@ try {
     storageViewExpect($searched($eq('77-07-083-893')) === ['ids' => $sorted([$clientA, $clientB]), 'total' => 2],
         'the package list did not find the ИНН: ' . json_encode($searched($eq('77-07-083-893'))));
     innAreaRefused(static fn () => $searched($eq('7707083890')), 'storage_workbench_record_filter_invalid', 'the package list took a wrong control digit');
+
+    // ===== 5. The record list operation (storage.record.list, behind REST's filter_field/filter_value): the author of
+    // space A finds the ИНН among the records of A alone — the record of B with the same ИНН is neither a row nor
+    // counted, and an ИНН held only outside the area is the answer for an ИНН nobody has. =====
+    $listSearch = new DatabaseStorageRecordSearch($connection, PropertyTypeRegistry::builtIns(),
+        new SitePackImportAccess([INN_AREA_ADMIN => [], INN_AREA_AUTHOR => []]), $runtime['storage'], $runtime['views']);
+    $operations = new RecordOperationHandlers($runtime['storage'], null, $area, $connection, static fn (): StorageRecordSearch => $listSearch);
+    $listed = static function (string $actor, string $inn) use ($operations): array {
+        $page = $operations->handle(RecordOperationHandlers::descriptors()[RecordOperationHandlers::LIST], new OperationContext($actor, bin2hex(random_bytes(16)),
+            metadata: ['schema_id' => StarterSite::SCHEMA_ID, 'filter_field' => 'inn', 'filter_value' => $inn, 'limit' => 50]));
+        $ids = array_map(static fn (array $record): string => (string) $record['record_id'], $page['records']);
+        sort($ids);
+
+        return ['ids' => $ids, 'total' => $page['total'], 'exact' => $page['total_exact']];
+    };
+    storageViewExpect($listed(INN_AREA_ADMIN, '77 07-083 893') === ['ids' => $sorted([$clientA, $clientB]), 'total' => 2, 'exact' => true],
+        'the administrator\'s record list did not find both records of the ИНН: ' . json_encode($listed(INN_AREA_ADMIN, $shared)));
+    storageViewExpect($listed(INN_AREA_AUTHOR, $shared) === ['ids' => [$clientA], 'total' => 1, 'exact' => true],
+        'the author\'s record list reached the record of B with the same ИНН: ' . json_encode($listed(INN_AREA_AUTHOR, $shared)));
+    storageViewExpect($listed(INN_AREA_AUTHOR, $hidden) === ['ids' => [], 'total' => 0, 'exact' => true]
+        && $listed(INN_AREA_AUTHOR, $hidden) === $listed(INN_AREA_AUTHOR, '7736050003'),
+        'the author\'s record list told an ИНН held only in B from one nobody has: ' . json_encode($listed(INN_AREA_AUTHOR, $hidden)));
 } finally {
     @unlink($path);
 }
