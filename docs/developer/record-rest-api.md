@@ -208,7 +208,7 @@ the legal entities of a client by
 `?schema_id=server_registration.legal_entity&ref_field=client&ref_record=record-…`;
 sent both or neither; with the other parameters as usual, an equality on the
 field's indexed column of the list table), `filter_field` with `filter_value`
-(see below).
+and `also_record_ids` (see below).
 
 ### Filter by a field — `filter_field` and `filter_value`
 
@@ -257,6 +257,37 @@ but not the field `ref_field` names in the same request: that is 422
 `storage_record_list_invalid` at `query.ref_field` (code
 `storage_record_search_reference_field_invalid`) — send one of the two.
 
+### Search or a set of records — `also_record_ids`
+
+The records of a set of ids join the search's matches: the page holds the
+records whose text matches `search` **or** whose id is in `also_record_ids`.
+A client of the registration server is found by its name, or by ids the caller
+found elsewhere (by the ИНН of its legal entities, its contacts, its e-mail):
+
+```
+GET /api/v1/token/admin/storage/records?schema_id=server_registration.client&search=7707083893&search_fields=name
+    &also_record_ids[]=record-11111111111111111111111111118071&also_record_ids[]=record-…
+```
+
+A list of 1–200 record ids (`record-<32 hex>`), sent as `also_record_ids[]=…`
+once per id; an id named twice, or one the text matches as well, is listed
+once. It is one condition in SQL — `(the search's LIKEs OR record_id IN (…))` —
+so `total`, `page` and `has_more` count the union. Without `search` the list
+holds the records of the set alone. Every other condition holds for the union:
+`state`, `ref_field`, `filter_field` (both must hold), and a person's spaces.
+
+An id the list does not hold — of another schema, of no record, or of a record
+outside the caller's spaces — is neither in the page nor in `total`: a set of
+such ids answers as ids nobody has, so the answer does not tell a record the
+caller may not see from one that does not exist.
+
+A set that is no list of 1–200 record ids (201 ids counted as sent, a value
+that is no record id) is 422 `storage_record_list_invalid` at
+`query.also_record_ids` (code `storage_record_search_also_record_ids_invalid`);
+a single value not sent as a list, or an id over 64 characters, fails the
+declared request (422 `request_validation_failed`). The rights come first: a
+caller the list refuses is refused the same with any set.
+
 ```json
 {"data": {"records": [{"schema_id": "server_registration.client", "schema_version": 1,
    "record_id": "record-…", "revision": 2, "owner_ref": "client:cli_1", "archived": true,
@@ -284,7 +315,9 @@ field of the schema, or sent without `filter_value`: code
 equality filter: `storage_record_list_filter_field_unsupported`) or
 `query.filter_value` (a value the field's type refuses, such as no ИНН — not 10
 or 12 digits, or a wrong control digit — a blank one, or one sent without
-`filter_field`: code `storage_record_list_filter_value_invalid`). The rights
+`filter_field`: code `storage_record_list_filter_value_invalid`) or
+`query.also_record_ids` (no list of 1–200 record ids: code
+`storage_record_search_also_record_ids_invalid`). The rights
 come first: a caller the list refuses is refused the same with any filter, so a
 filter tells nothing about a schema the caller may not list;
 `storage_field_encrypted_search_unsupported` at `query.search_fields` for an

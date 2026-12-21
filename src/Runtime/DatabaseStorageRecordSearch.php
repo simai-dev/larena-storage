@@ -48,6 +48,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const MAX_TEXT_FIELDS = 8;
     public const MAX_TEXT_LENGTH = 200;
     public const MAX_RECORD_IDS = 500;
+    /** The most record ids a query adds to its text search (`alsoRecordIds`). */
+    public const MAX_ALSO_RECORD_IDS = 200;
     /** The deepest a page may start: as the admin lists, a page number reaches the first 10 000 records. */
     public const MAX_OFFSET = 10000;
     public const NOT_READY = 'storage_record_search_not_ready';
@@ -55,6 +57,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const REFERENCE_FIELD_INVALID = 'storage_record_search_reference_field_invalid';
     /** A reference filter's record is no record id (or is not sent with its field). */
     public const REFERENCE_RECORD_INVALID = 'storage_record_search_reference_record_invalid';
+    /** The record ids added to the text search: no list of 1–200 record ids. */
+    public const ALSO_RECORD_IDS_INVALID = 'storage_record_search_also_record_ids_invalid';
 
     private const TEXT_TYPES = ['string', 'text'];
 
@@ -170,6 +174,13 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $ids);
             });
         }
+        if ($query->text === null && $query->alsoRecordIds !== null) {
+            // No text to add them to: the records of the set alone (checked by normalizeQuery), beside every other narrowing.
+            $also = array_values(array_unique($query->alsoRecordIds));
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($also): void {
+                $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $also);
+            });
+        }
 
         try {
             $offset = ($query->page - 1) * $query->perPage;
@@ -226,7 +237,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
 
     /**
      * @param array<string, array<string, mixed>> $fields
-     * @return array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string}}
+     * @return array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>}}
      */
     private function normalizeQuery(StorageRecordSearchQuery $query, array $fields): array
     {
@@ -269,6 +280,21 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $textFields[$key] = $key;
             }
             $normalized['any_contains'] = ['fields' => array_values($textFields), 'value' => StorageViewQueryCompiler::lower($text)];
+        }
+        if ($query->alsoRecordIds !== null) {
+            // Checked as sent (at most 200, each a record id), then folded: a record named twice is listed once.
+            if ($query->alsoRecordIds === [] || count($query->alsoRecordIds) > self::MAX_ALSO_RECORD_IDS || !array_is_list($query->alsoRecordIds)) {
+                throw new StorageRejected(self::ALSO_RECORD_IDS_INVALID);
+            }
+            foreach ($query->alsoRecordIds as $recordId) {
+                if (!is_string($recordId) || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $recordId) !== 1) {
+                    throw new StorageRejected(self::ALSO_RECORD_IDS_INVALID);
+                }
+            }
+            if (isset($normalized['any_contains'])) {
+                // In the text search's own OR: (a LIKE … OR b LIKE … OR record_id IN (…)).
+                $normalized['any_contains']['record_ids'] = array_values(array_unique($query->alsoRecordIds));
+            }
         }
         if ($query->recordIds !== null) {
             if ($query->recordIds === [] || count($query->recordIds) > self::MAX_RECORD_IDS || !array_is_list($query->recordIds)) {

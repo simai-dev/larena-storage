@@ -336,7 +336,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      * named text fields (or in every string and text field of the schema that is not encrypted, at most eight), sorted
      * by up to three keys of the schema's fields or `_created_at`, by page number; `ref_field` with `ref_record`: only
      * the records whose record@1 field of that key names that record; `filter_field` with `filter_value`: only the
-     * records whose field of that key equals the value as its type normalizes it (an ИНН «77 07-083 893» is 7707083893).
+     * records whose field of that key equals the value as its type normalizes it (an ИНН «77 07-083 893» is 7707083893);
+     * `also_record_ids`: the records of those ids join the text search's matches (search OR id), or alone without it.
      *
      * @return array<string, mixed>
      */
@@ -400,6 +401,14 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 : ['operator' => 'eq'];
         }
 
+        // The records whose text matches OR whose id is in a set the caller found elsewhere (a client by its ИНН,
+        // contacts or e-mail): `also_record_ids`, 1–200 record ids, in the search's own OR; without `search`, only the
+        // set. Checked by the search after its rights; something not a list is handed on as an empty one, which the
+        // search refuses for the same reason, so a caller the list refuses learns nothing from it either. The area
+        // below still narrows the union: an id outside it, or of another schema, is neither listed nor counted.
+        $also = $context->metadata['also_record_ids'] ?? null;
+        $also = $also === null || is_array($also) ? $also : [];
+
         // A person limited to spaces lists the records of their area only.
         $recordIds = null;
         $narrowed = 'storage.workbench.record.list';
@@ -428,6 +437,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             onlyArchived: $state === 'archived',
             referenceField: $referenceField,
             referenceRecord: $referenceRecord,
+            alsoRecordIds: $also,
         );
         try {
             $found = $search->search($query, $context->actorId);
