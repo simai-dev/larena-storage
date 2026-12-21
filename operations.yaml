@@ -2680,6 +2680,8 @@ operations:
         # The records of these ids join the search's matches (search OR id); alone without search. 1-200 record ids.
         also_record_ids:
           type: 'array'
+          minItems: 1
+          maxItems: 200
           items:
             type: 'string'
             maxLength: 64
