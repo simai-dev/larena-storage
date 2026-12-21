@@ -144,6 +144,7 @@ final class RecordApiHandlers
         RecordOperationHandlers::FILTER_FIELD_UNSUPPORTED => ['query.filter_field', 'storage_record_list_invalid'],
         StorageEncryptionPolicy::FILTER_UNSUPPORTED => ['query.filter_field', StorageEncryptionPolicy::FILTER_UNSUPPORTED],
         RecordOperationHandlers::FILTER_VALUE_INVALID => ['query.filter_value', 'storage_record_list_invalid'],
+        DatabaseStorageRecordSearch::ALSO_RECORD_IDS_INVALID => ['query.also_record_ids', 'storage_record_list_invalid'],
         'storage_record_history_invalid' => ['query.before', 'storage_record_history_invalid'],
     ];
 
@@ -188,7 +189,8 @@ final class RecordApiHandlers
      * (comma-separated; every text field of the schema that is not encrypted when not named); `sort` up to three keys
      * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100); `ref_field` with
      * `ref_record`: only the records whose record@1 field of that key names that record; `filter_field` with
-     * `filter_value`: only the records whose field of that key equals the value (an ИНН by its digits).
+     * `filter_value`: only the records whose field of that key equals the value (an ИНН by its digits);
+     * `also_record_ids` (a list of 1–200 record ids): those records as well as the search's matches, or alone.
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -216,6 +218,10 @@ final class RecordApiHandlers
             if (array_key_exists($key, $query)) {
                 $metadata[$key] = is_string($query[$key]) ? $query[$key] : throw self::invalid();
             }
+        }
+        // The records found elsewhere that join the search's matches (search OR id): checked by Storage.
+        if (array_key_exists('also_record_ids', $query)) {
+            $metadata['also_record_ids'] = $query['also_record_ids'];
         }
         $sort = [];
         foreach (isset($query['sort']) ? explode(',', self::text($query, 'sort')) : [] as $key) {

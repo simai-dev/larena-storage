@@ -2677,6 +2677,12 @@ operations:
         filter_value:
           type: 'string'
           maxLength: 1000
+        # The records of these ids join the search's matches (search OR id); alone without search. 1-200 record ids.
+        also_record_ids:
+          type: 'array'
+          items:
+            type: 'string'
+            maxLength: 64
       required:
         - 'schema_id'
     output:

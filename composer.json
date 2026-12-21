@@ -244,6 +244,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordListReferenceFilterTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordListInnFilterTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordListFieldFilterTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordListAlsoRecordIdsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestFieldClearTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestEncryptedFieldClearTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/RecordRestEncryptedFieldTest.php",

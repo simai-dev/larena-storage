@@ -18,6 +18,10 @@ final readonly class StorageRecordSearchQuery
      * @param bool $onlyArchived only the archived records (the archive of a list), whatever $includeArchived says
      * @param string|null $referenceField with $referenceRecord: only the records whose record@1 field of that key names
      *        that record (`record-<32 hex>`), an equality on the field's column of the витрина; both or neither
+     * @param array<array-key, mixed>|null $alsoRecordIds with $text: the records whose text matches OR whose id is one
+     *        of these (1–200 record ids, duplicates folded), one condition, so the page and its total count the union;
+     *        without $text: only these records. Every other narrowing ($recordIds, the filters, the reference, the
+     *        state) still holds beside it
      */
     public function __construct(
         public string $schemaId,
@@ -33,6 +37,7 @@ final readonly class StorageRecordSearchQuery
         public bool $onlyArchived = false,
         public ?string $referenceField = null,
         public ?string $referenceRecord = null,
+        public ?array $alsoRecordIds = null,
     ) {
     }
 }

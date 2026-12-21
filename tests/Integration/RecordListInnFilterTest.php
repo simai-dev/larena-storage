@@ -51,6 +51,9 @@ require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
  * 4. The package schemas' list (StorageRecordSearch, behind GET /api/v1/admin/storage/records) takes the same filter.
  * 5. The record list operation (storage.record.list, REST's filter_field/filter_value): a person limited to space A
  *    finds the ИНН in A alone; the record of B with the same ИНН is neither listed nor counted (total 1).
+ * 6. The same operation's `also_record_ids` (CL-12–18: search OR a set of ids): the area narrows the union — an id of
+ *    B or of the site in the author's set is neither listed nor counted, and a set of such ids alone answers as ids
+ *    nobody has; the administrator gets every record of the set.
  */
 
 const INN_AREA_ADMIN = 'user:admin_identity:1';
@@ -241,6 +244,27 @@ try {
     storageViewExpect($listed(INN_AREA_AUTHOR, $hidden) === ['ids' => [], 'total' => 0, 'exact' => true]
         && $listed(INN_AREA_AUTHOR, $hidden) === $listed(INN_AREA_AUTHOR, '7736050003'),
         'the author\'s record list told an ИНН held only in B from one nobody has: ' . json_encode($listed(INN_AREA_AUTHOR, $hidden)));
+
+    // ===== 6. also_record_ids: search OR a set of ids, under the same area. =====
+    $union = static function (string $actor, array $set, ?string $text = null) use ($operations): array {
+        $page = $operations->handle(RecordOperationHandlers::descriptors()[RecordOperationHandlers::LIST], new OperationContext($actor, bin2hex(random_bytes(16)),
+            metadata: ['schema_id' => StarterSite::SCHEMA_ID, 'also_record_ids' => $set, 'limit' => 50]
+                + ($text === null ? [] : ['search' => $text, 'search_fields' => ['title']])));
+        $ids = array_map(static fn (array $record): string => (string) $record['record_id'], $page['records']);
+        sort($ids);
+
+        return ['ids' => $ids, 'total' => $page['total'], 'exact' => $page['total_exact']];
+    };
+    $set = [$clientA, $clientB, $secretB, $sitePage];
+    storageViewExpect($union(INN_AREA_ADMIN, $set, 'no-such-title') === ['ids' => $sorted($set), 'total' => 4, 'exact' => true],
+        'the administrator\'s search OR set did not list the whole set: ' . json_encode($union(INN_AREA_ADMIN, $set, 'no-such-title')));
+    storageViewExpect($union(INN_AREA_AUTHOR, $set, 'no-such-title') === ['ids' => [$clientA], 'total' => 1, 'exact' => true],
+        'the author\'s search OR set reached records outside the area: ' . json_encode($union(INN_AREA_AUTHOR, $set, 'no-such-title')));
+    storageViewExpect($union(INN_AREA_AUTHOR, [$clientB, $secretB], 'Space') === ['ids' => [$rootA], 'total' => 1, 'exact' => true],
+        'the author\'s text match beside a set of B: only the page of A: ' . json_encode($union(INN_AREA_AUTHOR, [$clientB, $secretB], 'Space')));
+    storageViewExpect($union(INN_AREA_AUTHOR, [$clientB, $secretB, $sitePage]) === ['ids' => [], 'total' => 0, 'exact' => true]
+        && $union(INN_AREA_AUTHOR, [$clientB, $secretB, $sitePage]) === $union(INN_AREA_AUTHOR, ['record-' . str_repeat('0', 32)]),
+        'the author\'s set of records outside the area told from ids nobody has: ' . json_encode($union(INN_AREA_AUTHOR, [$clientB, $secretB, $sitePage])));
 } finally {
     @unlink($path);
 }
