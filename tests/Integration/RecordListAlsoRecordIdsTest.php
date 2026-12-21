@@ -38,7 +38,7 @@ require_once __DIR__ . '/../Support/storage-view-fixture.php';
  *    the union the same way — RecordListInnFilterTest, step 6).
  * 4. Paging and total count the union; with filter_field (AND) the filter holds for the text matches and the set alike.
  * 5. One SQL page query: the ids sit in the search's own OR (… LIKE ? OR record_id IN (…)).
- * 6. 201 ids, a value that is no record id, something not a list: 422 naming query.also_record_ids; 200 pass.
+ * 6. 201 ids or none: the declared request refuses them; a value that is no record id, something not a list: 422 naming query.also_record_ids; 200 pass.
  * 7. The rights come first: a caller the list refuses is refused the same with any set.
  */
 
@@ -187,9 +187,13 @@ try {
 
     // 6. A set the list refuses names its parameter.
     $many = static fn (int $count): array => array_map(static fn (int $i): string => 'record-' . str_pad(dechex($i), 32, '0', STR_PAD_LEFT), range(1, $count));
-    $refused($list(['also_record_ids' => $many(201)]), '201 ids');
-    $refused($list(['search' => 'acme', 'also_record_ids' => [...$many(200), $target]]), '201 ids beside a search');
-    $refused($list(['also_record_ids' => [...array_fill(0, 201, $target)]]), '201 ids counted as sent, before folding');
+    // The declared request (maxItems: 200) refuses more than 200 ids before the list is asked; the list's own check
+    // stays behind it for callers of the registry operation.
+    $tooMany = static fn (array $answer): bool => ($answer['error'] ?? null) === 'request_validation_failed' && ($answer['paths'] ?? null) === ['query.also_record_ids'];
+    $expect($tooMany($list(['also_record_ids' => $many(201)])), '201 ids');
+    $expect($tooMany($list(['search' => 'acme', 'also_record_ids' => [...$many(200), $target]])), '201 ids beside a search');
+    $expect($tooMany($list(['also_record_ids' => [...array_fill(0, 201, $target)]])), '201 ids counted as sent, before folding');
+    $expect($tooMany($list(['also_record_ids' => []])), 'an empty set (minItems: 1)');
     $expect($list(['also_record_ids' => [...$many(199), $target]])['total'] === 1, '200 ids pass');
     foreach (['record-xyz' => 'too short', 'record-' . str_repeat('A', 32) => 'upper case', 'client-' . str_repeat('0', 32) => 'another prefix',
         ' record-' . str_repeat('0', 32) => 'a space', '' => 'empty', "record-" . str_repeat('0', 31) . "\n" => 'a line break'] as $wrong => $what) {
@@ -204,7 +208,7 @@ try {
         $authorizer->allowed = $allowed;
         $plain = $list();
         $expect(($plain['status'] ?? null) === 403, 'without the list\'s rights the list is refused');
-        foreach ([[$target], [$entity], ['record-xyz'], $many(201)] as $set) {
+        foreach ([[$target], [$entity], ['record-xyz'], $many(200)] as $set) {
             $expect($list(['also_record_ids' => $set]) === $plain, 'the same refusal with the set ' . json_encode(array_slice($set, 0, 2)));
         }
     }
