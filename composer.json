@@ -192,6 +192,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchSubqueryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchSubqueryMySqlTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageViewCollationMySqlTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageMySqlEnvFileTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageRecordHistoryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageSwitchPrimaryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageChangeReasonTest.php",

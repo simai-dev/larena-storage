@@ -8,9 +8,11 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
 
+require_once __DIR__ . '/mysql-env-file.php';
+
 /**
  * A throwaway MySQL database for an opt-in test, on the local server named by the
- * root's ignored, owner-only .env.auth-mfa-mysql-test. The database name is random
+ * ignored, owner-only credentials file (mysql-env-file.php). The database name is random
  * and allowlisted, and it is dropped when the test ends, even on failure.
  */
 function larena_storage_mysql_expect(bool $condition, string $reason): void
@@ -23,10 +25,9 @@ function larena_storage_mysql_expect(bool $condition, string $reason): void
 /** @return array{host: string, port: int, username: string, password: string} */
 function larena_storage_mysql_credentials(): array
 {
-    $root = dirname(__DIR__, 5) . '/larena';
-    $path = $root . '/.env.auth-mfa-mysql-test';
+    $path = larena_storage_mysql_env_file();
     larena_storage_mysql_expect(realpath($path) === $path, 'storage_mysql_env_path_invalid');
-    $ignored = proc_close(proc_open(['git', 'check-ignore', '--quiet', '--', '.env.auth-mfa-mysql-test'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root));
+    $ignored = proc_close(proc_open(['git', 'check-ignore', '--quiet', '--', basename($path)], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, dirname($path)));
     larena_storage_mysql_expect($ignored === 0, 'storage_mysql_env_not_ignored');
     $permissions = fileperms($path);
     larena_storage_mysql_expect(is_int($permissions) && ($permissions & 0o077) === 0, 'storage_mysql_env_permissions_unsafe');
