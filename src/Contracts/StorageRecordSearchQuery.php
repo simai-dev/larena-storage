@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Contracts;
 
+use DateTimeInterface;
+
 /** A search of a package schema's current records (StorageRecordSearch). */
 final readonly class StorageRecordSearchQuery
 {
@@ -25,6 +27,9 @@ final readonly class StorageRecordSearchQuery
      * @param array<array-key, mixed>|null $referenceRecords with $referenceField, in the place of $referenceRecord: the
      *        records whose field names any of these (1–100 record ids, duplicates folded), and the page's
      *        $referenceCounts tells how many name each
+     * @param DateTimeInterface|null $updatedFrom only the records whose current version was written at this moment or
+     *        later (the `updated_at` a list answers), in any time zone, to the second
+     * @param DateTimeInterface|null $updatedUntil and at this moment or earlier; either alone, or both
      */
     public function __construct(
         public string $schemaId,
@@ -42,6 +47,8 @@ final readonly class StorageRecordSearchQuery
         public ?string $referenceRecord = null,
         public ?array $alsoRecordIds = null,
         public ?array $referenceRecords = null,
+        public ?DateTimeInterface $updatedFrom = null,
+        public ?DateTimeInterface $updatedUntil = null,
     ) {
     }
 }

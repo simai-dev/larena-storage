@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Closure;
+use DateTimeInterface;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
@@ -63,6 +64,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const MAX_REFERENCE_RECORDS = 100;
     /** Several referenced records: no list of 1–100 record ids, or sent beside a single one. */
     public const REFERENCE_RECORDS_INVALID = 'storage_record_search_reference_records_invalid';
+    /** The time range of the last change ends before it starts. */
+    public const UPDATED_RANGE_INVALID = 'storage_record_search_updated_range_invalid';
 
     private const TEXT_TYPES = ['string', 'text'];
 
@@ -170,6 +173,21 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                         ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
                         ->where('archived.operation', '=', 'delete');
                 });
+            });
+        }
+        // When the current version was written: the head's time, which every write puts in the витрина's row with it
+        // (UTC, to the second; the admin table's (state, updated_at, record_id) index serves it).
+        $bounds = [];
+        foreach (['>=' => $query->updatedFrom, '<=' => $query->updatedUntil] as $operator => $moment) {
+            if ($moment !== null) {
+                $bounds[$operator] = self::stored($moment);
+            }
+        }
+        if ($bounds !== []) {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($bounds): void {
+                foreach ($bounds as $operator => $moment) {
+                    $where->where(StorageViewQuery::ALIAS . '.updated_at', $operator, $moment);
+                }
             });
         }
         if ($query->recordIds !== null) {
@@ -348,6 +366,10 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $normalized['any_contains']['record_ids'] = array_values(array_unique($query->alsoRecordIds));
             }
         }
+        if ($query->updatedFrom !== null && $query->updatedUntil !== null
+            && $query->updatedFrom->getTimestamp() > $query->updatedUntil->getTimestamp()) {
+            throw new StorageRejected(self::UPDATED_RANGE_INVALID);
+        }
         if ($query->recordIds !== null) {
             if ($query->recordIds === [] || count($query->recordIds) > self::MAX_RECORD_IDS || !array_is_list($query->recordIds)) {
                 throw new StorageRejected('storage_record_search_record_ids_invalid');
@@ -360,6 +382,12 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
 
         return $normalized;
+    }
+
+    /** A moment as Storage keeps its times: UTC, to the second. */
+    private static function stored(DateTimeInterface $moment): string
+    {
+        return gmdate('Y-m-d H:i:s', $moment->getTimestamp());
     }
 
     private function readyView(StorageSchemaVersion $schema, bool $fresh = false): ?StorageViewRegistration
