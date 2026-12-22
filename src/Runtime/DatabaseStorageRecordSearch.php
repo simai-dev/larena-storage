@@ -26,6 +26,8 @@ use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
+use Larena\Storage\View\RecordIdCollation;
+use Larena\Storage\View\RecordIdSubquery;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
 use Larena\Storage\View\StorageViewCounter;
 use Larena\Storage\View\StorageViewQuery;
@@ -73,8 +75,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     private readonly StorageRecordConverter $converter;
     private readonly StorageViewQueryCompiler $compiler;
     private readonly StorageViewCounter $counter;
-    /** The collation of the versions table's record id on MySQL, read once; '' when it is not one of utf8mb4. */
-    private ?string $versionsCollation = null;
+    private readonly RecordIdCollation $collations;
 
     /** @param (Closure(string): void)|null $viewBuilds queues the витрина build of a large schema */
     public function __construct(
@@ -93,6 +94,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         $this->normalizer = new StorageRecordQueryNormalizer($propertyTypes);
         $this->converter = new StorageRecordConverter($database, $propertyTypes);
         $this->compiler = new StorageViewQueryCompiler();
+        $this->collations = new RecordIdCollation();
         $this->counter = $counter ?? new StorageViewCounter();
     }
 
@@ -135,6 +137,9 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             $fields[(string) $field['key']] = $field;
         }
         $normalized = $this->normalizeQuery($query, $fields);
+        // Checked here, after the rights and the schema, as every other part of the query is.
+        $within = $query->within === null ? null : RecordIdSubquery::of($query->within, $connection);
+        $without = $query->without === null ? null : RecordIdSubquery::of($query->without, $connection);
 
         $view = $this->readyView($schema);
         $compiled = $view === null ? null : $this->compiler->compile($connection, $view, $fields, $normalized);
@@ -205,6 +210,11 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             $compiled = $compiled->narrowed(static function (Builder $where) use ($also): void {
                 $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $also);
             });
+        }
+        foreach ([[$within, true], [$without, false]] as [$subquery, $among]) {
+            if ($subquery !== null) {
+                $compiled = $compiled->narrowed(fn (Builder $where) => $subquery->narrow($where, $connection, $this->collations, $among));
+            }
         }
 
         try {
@@ -387,31 +397,11 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         return $normalized;
     }
 
-    /**
-     * The version row of a витрина's row, by its record id, in the collation of the versions table's own column. The
-     * витрина keeps record ids in utf8mb4_bin and the versions table in the collation of the database; compared across
-     * the two, MySQL reads the versions' unique index by the schema alone, so each row of a list walked every version
-     * of the schema, and its count ran out of its time budget. Record ids are lowercase, so both collations find the
-     * same row.
-     */
+    /** The version row of a витрина's row, by its record id, looked up by the versions' unique index (RecordIdCollation). */
     private function archivedVersionOf(Connection $connection): string
     {
-        $grammar = $connection->getQueryGrammar();
-        $same = $grammar->wrap('archived.record_id') . ' = ' . $grammar->wrap(StorageViewQuery::ALIAS . '.record_id');
-        if (!in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
-            return $same;
-        }
-        if ($this->versionsCollation === null) {
-            $row = $connection->selectOne(
-                'select collation_name as name from information_schema.columns where table_schema = database() and table_name = ? and column_name = ?',
-                [$connection->getTablePrefix() . 'larena_storage_record_versions', 'record_id'],
-            );
-            $name = is_object($row) ? array_values((array) $row)[0] ?? null : null;
-            // A name to put in the statement: only what a collation of the витрина's character set is called.
-            $this->versionsCollation = is_string($name) && preg_match('/\Autf8mb4_[a-z0-9_]+\z/D', $name) === 1 ? $name : '';
-        }
-
-        return $this->versionsCollation === '' ? $same : $same . ' COLLATE ' . $this->versionsCollation;
+        return $connection->getQueryGrammar()->wrap('archived.record_id') . ' = '
+            . $this->collations->in($connection, StorageViewQuery::ALIAS . '.record_id', 'larena_storage_record_versions', 'record_id');
     }
 
     /** A moment as Storage keeps its times: UTC, to the second. */
