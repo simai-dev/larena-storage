@@ -23,11 +23,13 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Contracts\StructureRoleRegistry;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 use stdClass;
 use Throwable;
 
@@ -126,6 +128,7 @@ final class StorageSitePackPlanner
         private readonly string $siteRef,
         private readonly string $actor,
         private readonly ?SiteBindings $siteBindings = null,
+        private readonly ?SitePageBlocksGuard $pageContent = null,
     ) {
     }
 
@@ -255,7 +258,7 @@ final class StorageSitePackPlanner
         if ($merge && $schema !== null && self::packRules($structure['schema'] ?? null) !== self::schemaRules($schema)) {
             $this->warning('rules_differ', null);
         }
-        $checked = $this->check($source, $values, $schema, $descriptor, $keyed);
+        $checked = $this->check($source, $values, $schema, $descriptor, $keyed, $options->keepsPublication());
 
         // --- Replay, publication, roles, locales, files. ---
         $replay = $this->replay($source->packageId());
@@ -897,7 +900,7 @@ final class StorageSitePackPlanner
      * @param array{structure_id: string, label: string, fields: list<array<string, mixed>>} $descriptor
      * @return array{versions: int, localized: int, relations: int, published: int, scheduled: int}
      */
-    private function check(StorageSitePackSource $source, StorageSitePackValues $values, ?StorageSchemaVersion $schema, array $descriptor, ?StorageSchemaVersion $keyed = null): array
+    private function check(StorageSitePackSource $source, StorageSitePackValues $values, ?StorageSchemaVersion $schema, array $descriptor, ?StorageSchemaVersion $keyed = null, bool $publishes = false): array
     {
         // Rule key => key => how many records of the pack hold it (their current version; an archived record by its
         // rule's `archived`): a key two records hold refuses the plan (rule_violated, the rule named) before anything
@@ -913,6 +916,9 @@ final class StorageSitePackPlanner
         foreach (StorageSitePackSource::chunks($source->records(), self::CHUNK) as $batch) {
             $chunk = array_column($batch, 'record');
             $lookup = $this->lookups($chunk, $values);
+            if ($publishes && $descriptor['structure_id'] === SitePagesStorage::STRUCTURE_ID) {
+                $this->heldPages($chunk);
+            }
             foreach ($chunk as $record) {
                 foreach ($record['versions'] as $index => $version) {
                     $counts['versions']++;
@@ -998,6 +1004,41 @@ final class StorageSitePackPlanner
         }
 
         return $counts;
+    }
+
+    /**
+     * Names the pages this import brings and will not put out in a language, though their site showed them there: a
+     * document lies over the page's own content, and the pack has no mark that this very content was moved (a pack made
+     * before the marks, or a mark of another content). One warning a page and language, its code the refusal's.
+     *
+     * @param list<array<string, mixed>> $records
+     */
+    private function heldPages(array $records): void
+    {
+        if ($this->pageContent === null) {
+            return;
+        }
+        $ids = $this->runs->idsFor($this->runRef, StorageSitePackRuns::ID_KIND_RECORD, array_map(static fn (array $record): string => (string) $record['id'], $records));
+        foreach ($records as $record) {
+            if (($ids[(string) $record['id']]->action ?? null) === StorageSitePackIdMap::SKIP) {
+                continue;
+            }
+            $versions = array_column($record['versions'], null, 'revision');
+            foreach ($record['publication'] as $state) {
+                $locale = (string) $state['locale'];
+                $published = $state['state'] === 'published' ? ($versions[$state['revision'] ?? 0] ?? null) : null;
+                $scheduled = $versions[$state['scheduled_revision'] ?? 0] ?? null;
+                $asked = $published === null ? null : $this->pageContent->heldInPack($published, $record['moved'], $this->siteRef, $locale);
+                // A version out with its document lets the next one out.
+                if ($scheduled !== null && ($asked === null || ($asked['reason'] === null && !$asked['document']))) {
+                    $asked = $this->pageContent->heldInPack($scheduled, $record['moved'], $this->siteRef, $locale, $asked !== null);
+                }
+                if (($asked['reason'] ?? null) !== null) {
+                    $named = static fn (string $key): string => is_string($asked['values'][$key] ?? null) ? $asked['values'][$key] : '';
+                    $this->warning($asked['reason'], sprintf('«%s» (%s), %s', mb_strimwidth($named('title'), 0, 120, '…'), $named('slug'), $locale));
+                }
+            }
+        }
     }
 
     /**

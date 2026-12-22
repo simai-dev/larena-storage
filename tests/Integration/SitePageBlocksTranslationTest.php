@@ -152,7 +152,7 @@ $rights = new class ($saves) implements DocumentPortRights {
         return ['save' => $this->saves, 'publish' => $this->saves];
     }
 };
-$ports = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, null, new SitePageBlocksGuard($runtime['read']));
+$ports = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, null, new SitePageBlocksGuard($runtime['read'], $connection));
 $bindingOf = static fn (string $record): DocumentPortBinding => new DocumentPortBinding($scope, 'workbench.site_pages', $record, 'document', $site,
     ['level' => 'page', 'ref' => 'record:workbench.site_pages/' . $record . '/document'], ['ru', 'en']);
 $current = static fn (string $record): Larena\Storage\Contracts\StorageWorkbenchRecord => $workbench->readRecord($scope, 'workbench.site_pages', $record, $actor);
@@ -169,8 +169,8 @@ $saves = true;
 $moved = $ports->translateBlocks($bindingOf($page->recordId), $actor, false);
 storageViewExpect($moved['answer'] === 'translated' && $moved['language'] === 'ru' && $moved['nodes'] === 6, 'the page is moved: ' . json_encode($moved));
 $after = $current($page->recordId);
-storageViewExpect($after->values['content_mode'] === 'text' && $after->values['blocks'] == $article
-    && array_keys($after->values['document']) === ['ru'] && CompositionDocument::errors($after->values['document']['ru']) === [], 'a draft: the document, «Текст», the blocks kept');
+storageViewExpect($after->values['content_mode'] === 'blocks' && $after->values['blocks'] == $article
+    && array_keys($after->values['document']) === ['ru'] && CompositionDocument::errors($after->values['document']['ru']) === [], 'a draft: the document, the content form and the blocks as they were');
 storageViewExpect(($runtime['read']->publishedRevisions($schemaId, $site, 'ru', [$page->recordId])[$page->recordId] ?? null) === $page->revision, 'nothing is published');
 storageViewExpect($ports->blocksKept($bindingOf($page->recordId), $actor) === [], 'the editor opens the draft now');
 $loaded = $ports->open($bindingOf($page->recordId), $actor)->send('document.load');
@@ -186,7 +186,7 @@ $other = $workbench->createRecord($scope, 'workbench.site_pages', ['title' => '�
 $twice = $ports->translateBlocks($bindingOf($other->recordId), $actor, false);
 storageViewExpect($twice === ['answer' => 'refused', 'reason' => 'draft-exists'] && $current($other->recordId)->revision === $other->revision, 'refused, nothing written: ' . json_encode($twice));
 $replaced = $ports->translateBlocks($bindingOf($other->recordId), $actor, true);
-storageViewExpect($replaced['answer'] === 'translated' && $current($other->recordId)->values['content_mode'] === 'text', 'replaced when asked: ' . json_encode($replaced));
+storageViewExpect($replaced['answer'] === 'translated' && $current($other->recordId)->values['content_mode'] === 'blocks', 'replaced when asked: ' . json_encode($replaced));
 
 // A page with no content of its own, and a page whose blocks hold a picture, are not moved (a page of text: SitePageTextGuardTest).
 $plainPage = $workbench->createRecord($scope, 'workbench.site_pages', ['title' => 'Пустая', 'content_mode' => 'text', 'body' => '<p><br></p>'], $actor);
@@ -205,7 +205,7 @@ $workbench->createStructure($scope, ['structure_id' => 'workbench.locked_pages',
     publishedSiteViewField('content_mode', 15, 'choice', 'public', ['options' => [['value' => 'text', 'label' => 'Text'], ['value' => 'blocks', 'label' => 'Blocks']]]),
     publishedSiteViewField('blocks', 30, 'content', 'public'),
     publishedSiteViewField('document', 40, 'composition', 'public'),
-], 'rules' => ['fields' => ['content_mode' => ['create_only' => true]]]], $actor);
+], 'rules' => ['fields' => ['document' => ['create_only' => true]]]], $actor);
 $logged = new class extends Psr\Log\AbstractLogger {
     /** @var list<array{string, array<array-key, mixed>}> */
     public array $lines = [];
@@ -217,7 +217,7 @@ $logged = new class extends Psr\Log\AbstractLogger {
 };
 $words = new Illuminate\Translation\Translator(new Illuminate\Translation\ArrayLoader(), 'ru');
 $words->addLines(['admin.section.document_editor.translate.refused' => 'Страницу не удалось перевести.'], 'ru', 'larena-storage');
-$speaking = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, null, new SitePageBlocksGuard($runtime['read']), $words, $logged);
+$speaking = new DatabaseDocumentPorts($connection, $workbench, $runtime['publication'], $rights, null, null, null, new SitePageBlocksGuard($runtime['read'], $connection), $words, $logged);
 $locked = $workbench->createRecord($scope, 'workbench.locked_pages', ['title' => 'Замок', 'content_mode' => 'blocks', 'blocks' => $article], $actor);
 $lockedBinding = new DocumentPortBinding($scope, 'workbench.locked_pages', $locked->recordId, 'document', $site,
     ['level' => 'page', 'ref' => 'record:workbench.locked_pages/' . $locked->recordId . '/document'], ['ru', 'en']);

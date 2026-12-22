@@ -455,7 +455,7 @@ documentEditorExpect($shown['view'] === 'larena-storage::admin.document-editor' 
 documentEditorExpect(str_contains($html, 'record_page=1&amp;focus=history') || str_contains($html, 'record_page=1\\u0026focus=history') || str_contains($html, 'record_page=1&focus=history'),
     'the editor\'s history opens the card at its versions', ['html' => $html]);
 // A reader without the right to change the record sees that the page is read only.
-documentEditorExpect(str_contains((string) $page($reader)['content'], 'Только просмотр'), 'a reader is told the page is read only');
+documentEditorExpect(str_contains((string) $page($reader)['notices'], 'Только просмотр'), 'a reader is told the page is read only');
 try {
     $page($stranger);
     documentEditorExpect(false, 'a stranger opened the page');

@@ -103,10 +103,7 @@ final readonly class StorageDocumentEditorController
             $parts[] = $closed ? AdminSfElement::alert($this->word($shown . '_kept'), 'warning', $this->word($shown . '_kept_title'))
                 : AdminSfElement::alert($this->word('other_kept', ['languages' => implode(', ', array_keys($kept))]), 'warning', $this->word('other_kept_title'));
             foreach ($rights['save'] ? $kept : [] as $language => $content) {
-                // The blocks are moved in the main language only (DatabaseDocumentPorts::translateBlocks()).
-                if ($content === SitePageBlocksGuard::TEXT || $language === ($languages[0] ?? null)) {
-                    $parts[] = $this->translatePanel($request, $base, $language, $content, $this->editor->hasDocument($actor, $bound['binding'], $language));
-                }
+                $parts[] = $this->translatePanel($request, $base, $language, $content, $this->editor->hasDocument($actor, $bound['binding'], $language));
             }
             if ($rights['save'] && $this->editor->draftKept($actor, $bound['binding'])) {
                 $parts[] = $this->clearPanel($request, $base, $shown);
@@ -120,7 +117,8 @@ final readonly class StorageDocumentEditorController
                 'heading' => $heading,
                 'structureLabel' => $bound['structure_label'],
                 'recordPath' => $recordPath,
-                'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
+                'notices' => (new AdminElementDocumentRenderer())->tree(...$parts),
+                'content' => null,
             ]);
         }
         if (!$rights['save']) {
@@ -128,12 +126,13 @@ final readonly class StorageDocumentEditorController
         }
         // «История» opens the record's page: offered only to a reader that page shows the history to.
         $editor = $this->editorNode($bound, $rights, $base, $this->editor->historyShown($actor, $bound['binding']) ? $recordPath . '&focus=history' : null);
+        $column = [];
         if ($editor === null) {
             // The pinned Framework has no page editor yet: the page says so instead of a blank editor.
             $parts[] = AdminSfElement::alert($this->word('waiting_text'), 'info', $this->word('waiting_title'));
         } else {
-            $parts[] = new AdminElement('p', ['class' => 'larena-muted', 'hidden' => null, 'data-larena-document-editor-waiting' => null], $this->word('waiting_text'));
-            $parts[] = $editor;
+            // form-state.js finds the note beside the editor, in the same parent.
+            $column = [new AdminElement('p', ['class' => 'larena-muted', 'hidden' => null, 'data-larena-document-editor-waiting' => null], $this->word('waiting_text')), $editor];
         }
 
         StorageSectionController::breadcrumbs($request, ['label' => $bound['structure_label']], $structure, $this->sectionPath(), $heading);
@@ -143,7 +142,8 @@ final readonly class StorageDocumentEditorController
             'heading' => $heading,
             'structureLabel' => $bound['structure_label'],
             'recordPath' => $recordPath,
-            'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
+            'notices' => (new AdminElementDocumentRenderer())->tree(...$parts),
+            'content' => $column === [] ? null : (new AdminElementDocumentRenderer())->tree(...$column),
         ]);
     }
 

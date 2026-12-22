@@ -815,6 +815,8 @@ final class StorageServiceProvider extends ServiceProvider
                 rules: self::recordWriteRules($app),
                 // And its rollback says in the audit when it removed records of an archived space.
                 archivedSpaces: self::archivedSpaceMaintenance($app),
+                // A pack carries which content of a page was moved into the page editor, and an import takes it over.
+                pageContent: $app->make(\Larena\Storage\SitePage\SitePageBlocksGuard::class),
                 // A user@1 value keeps its user when Access knows it (larena_admin_identities); without Access every
                 // user counts as missing.
                 userExists: static function (string $userRef) use ($app): bool {

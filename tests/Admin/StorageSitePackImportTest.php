@@ -545,7 +545,7 @@ $errorCodes = ['locale_not_declared', 'already_imported', 'structure_id_taken', 
     'reference_required_unresolved', 'user_required_missing', 'file_required_missing', 'files_unavailable', 'localized_unavailable',
     'publication_unavailable', 'publication_denied'];
 $warningCodes = ['reference_cleared', 'relation_dropped', 'user_missing_cleared', 'user_missing_set_to_importer', 'file_missing_cleared',
-    'role_unknown', 'role_binding_skipped'];
+    'role_unknown', 'role_binding_skipped', 'site_page_document_replaces_blocks', 'site_page_document_replaces_text'];
 $contract = (string) file_get_contents(__DIR__.'/../../src/Contracts/StorageSitePack.php');
 foreach ([...$errorCodes, ...$warningCodes] as $code) {
     import_assert(str_contains($contract, $code), 'The code '.$code.' is Storage\'s.');
@@ -636,7 +636,7 @@ $storage->errors = array_map(static fn (string $code): array => ['code' => $code
     'locale_not_declared' => 'de', 'already_imported' => 'workbench.people', 'structure_id_taken' => 'workbench.people_2', 'record_invalid' => 'storage_sitepack_field_not_localized',
     default => null,
 }], $errorCodes);
-$storage->warnings = array_map(static fn (string $code): array => ['code' => $code, 'count' => 2, 'subject' => str_starts_with($code, 'role_') ? 'role.ghosts' : null], $warningCodes);
+$storage->warnings = array_map(static fn (string $code): array => ['code' => $code, 'count' => 2, 'subject' => str_starts_with($code, 'role_') || str_starts_with($code, 'site_page_') ? 'role.ghosts' : null], $warningCodes);
 $storage->replay = ['run_ref' => 'storage-sitepack-'.str_repeat('9', 32), 'structure_id' => 'workbench.people', 'imported_at' => '2026-10-20 10:00:00'];
 $notes->keep($admin, $runRef, ['name' => 'people-20261022.sitepack.zip', 'source_site' => 'site:main', 'source_label' => 'Люди', 'external' => ['workbench.cities', 'workbench.tags']]);
 $controller->plan($request($admin, '/admin/storage/sitepack/import/'.$runRef.'/plan', 'POST', ['publication' => 'draft']), $runRef);
@@ -787,6 +787,12 @@ $done = str_replace("\u{00A0}", ' ', $controller->show($request($admin, '/admin/
 import_assert(str_contains($done, 'data-larena-live-region="storage-sitepack-import"') && !str_contains($done, 'data-larena-live="'), 'A finished import is not read again.');
 import_assert(str_contains($done, 'Загружено записей: 12. Файлов создано: 2, взято с сайта: 1.')
     && str_contains($done, 'href="/admin/storage/workbench.people_2" data-larena-sitepack-import-open'), 'At the end: what came and a link to the new storage.');
+// The pages that came as drafts though their site showed them are named after the import too; the other warnings are the plan's.
+$held = $drawRun(['ref' => $runRef, 'state' => 'done', 'phase' => 'done', 'counts' => ['records' => 2], 'plan' => ['warnings' => [
+    ['code' => 'site_page_document_replaces_text', 'count' => 1, 'subject' => '«О нас» (about), en'], ['code' => 'reference_cleared', 'count' => 1, 'subject' => null],
+]]], ['run_path' => '/r', 'storage_path' => '/s', 'token' => 't', 'can_publish' => true, 'structures' => []]);
+import_assert(str_contains($held, 'Страница «О нас» (about), en останется черновиком') && !str_contains($held, 'reference_cleared')
+    && !str_contains($done, 'data-larena-sitepack-import-held'), 'At the end: the pages that are not out, by page, language and reason.');
 $controller->cancel($request($admin, '/admin/storage/sitepack/import/'.$runRef.'/cancel', 'POST'), $runRef);
 import_assert($flash()['error'] === 'Загрузка уже закончилась.', 'A finished import cannot be cancelled.');
 

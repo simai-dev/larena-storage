@@ -159,6 +159,8 @@ final class DatabaseStorageSitePack implements StorageSitePack
         private readonly ?RecordWriteRules $rules = null,
         // Says in the audit when an import's rollback removed records of an archived space (it writes past the archive).
         private readonly ?ArchivedSpaceMaintenance $archivedSpaces = null,
+        // A pack carries which content of a page was moved into the page editor, and an import takes it over.
+        private readonly ?\Larena\Storage\SitePage\SitePageBlocksGuard $pageContent = null,
     ) {
         $this->runs = new StorageSitePackRuns($database);
         $this->files = $files ?? new UnavailableStorageSitePackFiles();
@@ -607,6 +609,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
                 (string) $row->site_ref,
                 $actor,
                 $this->siteBindings,
+                $this->pageContent,
             );
             $result = $planner->plan($source, $options);
         } finally {
@@ -685,6 +688,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
                 },
                 $this->siteBindings,
                 $this->rules,
+                $this->pageContent,
             );
             $importer->walk($source, $run->phase, self::decode($row->cursor), self::ints(self::decode($row->counts_json)), (int) $row->done);
         } finally {
@@ -886,6 +890,7 @@ final class DatabaseStorageSitePack implements StorageSitePack
             $this->stagingPath($runRef),
             $plaintext ? $this->keys : null,
             siteBindings: $this->siteBindings,
+            pageContent: $this->pageContent,
         );
         $cursor = self::decode($row->cursor);
         $counts = self::decode($row->counts_json);

@@ -56,6 +56,9 @@ final readonly class SitePageRules
     /** The same for a page whose language shows its «Текст». */
     public const DOCUMENT_REPLACES_TEXT = SitePageBlocksGuard::REPLACES_TEXT;
 
+    /** An emptied document over the page's old blocks: they would come back to the site (SitePageBlocksGuard). */
+    public const DOCUMENT_EMPTY_OVER_BLOCKS = SitePageBlocksGuard::EMPTY_OVER_BLOCKS;
+
     /** @param Closure(): list<string> $reserved the first segments the application answers */
     public function __construct(
         private SitePageTree $tree,

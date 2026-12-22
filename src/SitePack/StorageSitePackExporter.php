@@ -22,6 +22,8 @@ use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
+use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 use stdClass;
 use Throwable;
 
@@ -81,6 +83,8 @@ final class StorageSitePackExporter
         private readonly StorageFieldCipher $cipher = new StorageFieldCipher(),
         // A site's page tree carries the site's domains (sites plan, step 2.8).
         private readonly ?SiteBindings $siteBindings = null,
+        // The site's pages carry what was moved into the page editor (SitePageBlocksGuard::marks()).
+        private readonly ?SitePageBlocksGuard $pageContent = null,
     ) {
         foreach ($structure->fields as $field) {
             $this->fields[(string) $field['key']] = $field;
@@ -227,6 +231,7 @@ final class StorageSitePackExporter
             $revisions = array_keys($live[$recordId]);
             sort($revisions);
             $lines = [];
+            $moved = [];
             foreach ($revisions as $revision) {
                 $version = $versions[$recordId][$revision] ?? null;
                 if ($version === null) {
@@ -236,6 +241,11 @@ final class StorageSitePackExporter
                     throw new StorageRejected('storage_sitepack_record_corrupt');
                 }
                 $values = $this->converter->convert($schemaId, $version['schema_version'], $this->structure->schema->version, $version['values']);
+                if ($this->structure->structureId === SitePagesStorage::STRUCTURE_ID) {
+                    foreach ($this->pageContent?->marks($schemaId, $recordId, $revision, $this->siteRef, $values) ?? [] as $mark) {
+                        $moved[implode(' ', $mark)] = $mark;
+                    }
+                }
                 foreach (StorageSitePackFormat::RESERVED_FIELDS as $reserved) {
                     unset($values[$reserved]);
                 }
@@ -316,7 +326,7 @@ final class StorageSitePackExporter
                 'versions' => $lines,
                 'publication' => $publicationLines,
                 'relations' => $recordRelations,
-            ]);
+            ] + ($moved === [] ? [] : ['moved' => array_values($moved)]));
             if (strlen($line) > $this->limits->maxLineBytes) {
                 throw new StorageRejected('storage_sitepack_line_too_long');
             }
