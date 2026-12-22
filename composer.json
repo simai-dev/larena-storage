@@ -193,6 +193,8 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageSwitchPrimaryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageChangeReasonTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageSchemasTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordStatesTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordStatesMySqlTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/PackageSchemaEvolutionTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/ShortTokenSchemasTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageImportRecordTest.php",
@@ -337,6 +339,7 @@
         "test:mysql-schema-evolution": "LARENA_STORAGE_SCHEMA_EVOLUTION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionMySqlTest.php",
         "test:mysql-view": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageViewMySqlTest.php",
         "test:mysql-record-search": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchMySqlTest.php",
+        "test:mysql-package-record-states": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordStatesMySqlTest.php",
         "test:mysql-workbench-identity-migration": "LARENA_STORAGE_WORKBENCH_MIGRATION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchIdentityMigrationAtomicityTest.php",
         "test:unit": [
             "@test"
