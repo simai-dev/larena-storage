@@ -238,4 +238,16 @@ $guard->carried($schemaId, $carried, $current($carried)->revision, $version, $ma
 storageViewExpect($guard->marks($schemaId, $carried, $current($carried)->revision, $site, $version['values']) === $mark('blocks', 'ru', $own), 'and is carried on');
 storageViewExpect($refusal(static fn () => $publish($carried)) === null, 'carried with its document');
 
+// 7. An ordinary write sets no mark: `moved` is no field of a page, and the page stays held.
+$typed = $create(['title' => 'Обмен', 'content_mode' => 'blocks', 'blocks' => $blocks('Обменяем'), 'document' => ['ru' => $document('ru', 'Обмен')]]);
+$own = hash('sha256', '[{"params":{"body":"<p>Обменяем</p>"},"type":"larena.text","version":1}]');
+$rejected = null;
+try {
+    $update($typed, ['moved' => $mark('blocks', 'ru', $own)]);
+} catch (Larena\Storage\Exceptions\StorageValuesRejected $exception) {
+    $rejected = $exception->getMessage();
+}
+storageViewExpect($rejected === 'storage_record_unknown_field', 'a write with `moved` is refused: ' . json_encode($rejected));
+storageViewExpect($refusal(static fn () => $publish($typed)) === SitePageBlocksGuard::REPLACES_BLOCKS, 'and the page is held as before');
+
 echo "SitePageBlocksLanguagesTest passed.\n";
