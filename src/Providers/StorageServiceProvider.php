@@ -139,7 +139,9 @@ use Larena\Storage\FirstRun\NewSiteStorages;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Registry\StorageOperationProvider;
+use Larena\Storage\Contracts\StoragePackageRecordStates;
 use Larena\Storage\Contracts\StoragePackageSchemas;
+use Larena\Storage\PackageSchemas\DatabasePackageRecordStates;
 use Larena\Storage\PackageSchemas\PackageSchemaAuthorizer;
 use Larena\Storage\PackageSchemas\PackageSchemaRegistration;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
@@ -672,6 +674,11 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(PropertyTypeRegistry::class),
             self::schemaEvolution($app, new PackageSchemaAuthorizer()),
             $app->make(StorageViewSync::class),
+        ));
+        // Whether the records of a package's own schema are archived, for its code with no person: states only, no right
+        // is asked, so no route or operation offers it either.
+        $this->app->singleton(StoragePackageRecordStates::class, static fn (Application $app): StoragePackageRecordStates => new DatabasePackageRecordStates(
+            $app->make(DatabaseManager::class)->connection(),
         ));
         // Search, sort and numbered pages of a package schema's records on its витрина (B1 of the server's «Clients»).
         $this->app->singleton(StorageRecordSearchContract::class, static fn (Application $app): DatabaseStorageRecordSearch => new DatabaseStorageRecordSearch(

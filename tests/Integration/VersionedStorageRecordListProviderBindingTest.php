@@ -184,6 +184,10 @@ recordListProviderExpect(
 
 $selectedApp->instance(QueryScopeProvider::class, $realProvider);
 $selectedStorage = $selectedApp->make(VersionedStorage::class);
+// The package's read of its records' states is bound by the same provider, over a connection alone.
+if (!$selectedApp->make(\Larena\Storage\Contracts\StoragePackageRecordStates::class) instanceof \Larena\Storage\PackageSchemas\DatabasePackageRecordStates) {
+    throw new RuntimeException('storage_package_record_states_not_bound');
+}
 $scopeProperty = new ReflectionProperty(VersionedStorage::class, 'queryScopeProvider');
 recordListProviderExpect(
     $scopeProperty->getValue($selectedStorage) === $realProvider,

@@ -81,7 +81,7 @@ final class ShortTokenSchemas
         if (preg_match(self::PACKAGE, $package) !== 1 || preg_match(self::SCHEMA_ID, $schemaId) !== 1) {
             throw new InvalidArgumentException('storage_short_token_schema_invalid');
         }
-        if ($package === StoragePackageSchemas::PEOPLE_STORAGES_OWNER || str_starts_with($schemaId, 'workbench.')) {
+        if ($package === StoragePackageSchemas::PEOPLE_STORAGES_OWNER || str_starts_with($schemaId, PackageSchemaOwnership::PEOPLE_SCHEMA_PREFIX)) {
             throw new InvalidArgumentException('storage_short_token_schema_reserved');
         }
         if (($this->opened[$schemaId] ?? $package) !== $package) {
