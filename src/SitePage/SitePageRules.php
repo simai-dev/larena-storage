@@ -53,6 +53,9 @@ final readonly class SitePageRules
      */
     public const DOCUMENT_REPLACES_BLOCKS = SitePageBlocksGuard::REPLACES_BLOCKS;
 
+    /** The same for a page whose language shows its «Текст». */
+    public const DOCUMENT_REPLACES_TEXT = SitePageBlocksGuard::REPLACES_TEXT;
+
     /** @param Closure(): list<string> $reserved the first segments the application answers */
     public function __construct(
         private SitePageTree $tree,
@@ -157,7 +160,7 @@ final readonly class SitePageRules
                 return self::DOCUMENT_NOT_SHOWN;
             }
         }
-        // A document does not take the place of the page's «Блоки страницы» until they are moved into the editor.
+        // A document does not take the place of the page's «Блоки страницы» or «Текст» until they are moved into the editor.
         $why = $this->blocks?->whyNotPublish($schemaId, $recordId, $site, $locale, $revision);
         if ($why !== null) {
             return $why;
