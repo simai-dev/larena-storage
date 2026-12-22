@@ -80,6 +80,55 @@ Storage consumes access and audit boundaries. It does not own their policies.
 - Audit receives a safe descriptor of mutation activity.
 - Audit retention, indexing and security review remain outside storage.
 
+## A Package Asks Whether Its Record Is Archived
+
+A read in a person's name cannot tell an archived record from one the person
+may not read. Code of a package that must know (a licence server refusing an
+archived client, whoever asks) uses `StoragePackageRecordStates`:
+
+```php
+$clients = app(StoragePackageRecordStates::class);
+DB::transaction(function () use ($clients, $ref): void {
+    $state = $clients->states('larena/server-registration', 'server_registration.client', [$ref])[$ref];
+    if ($state !== StoragePackageRecordState::Active) {
+        throw new ClientNotServed();
+    }
+    // issue the licence: nobody archives the client before this transaction ends
+});
+```
+
+This is the only record read of Storage that asks no right of anybody, so:
+
+- it answers `active`, `archived` or `missing` per owner ref, and never a value,
+  an author, a time or a record id. Do not hand the answer to a person as is:
+  the caller decides who may know it;
+- it answers only for schemas whose `owner_package` is the package. People's
+  storages (`workbench.*`, `larena/storage`) and other packages' schemas are
+  refused with `storage_package_schema_owner_mismatch`. The package name is
+  trusted, as in `StoragePackageSchemas::register()`: it keeps honest code to its
+  own data, it is no barrier against hostile code in the same process;
+- it is PHP only: no route, registry operation, command or grant. The ceiling of
+  short tokens (`ShortTokenSchemas`) is not asked either.
+
+An owner ref names one record of a schema (`storage_schema_owner_unique`). Should
+the database ever answer with two, or with a head and a version that disagree,
+the call fails with `storage_record_head_corrupt` instead of choosing. A failed
+read, a deadlock and a lock wait that ran out are `storage_persistence_failed`,
+never `missing`. After a deadlock the database has rolled the whole transaction
+back: let the exception out and run the transaction again.
+
+Locks are taken only inside a transaction of Storage's own connection
+(`VersionedStorage::connection()`), opened through Laravel. The order is the one
+of every record write: schema head (shared), then record heads in
+`larena_storage_records` (`FOR UPDATE`) by record id, whatever order the refs are
+given in. Ask for all the records of a transaction in one call: two calls make
+two orders. The answer is the last committed state even when the transaction's
+snapshot is older; its later plain reads still answer from that snapshot. While
+the transaction runs, writes of those records and an evolution of the schema
+wait, so keep it short. On MySQL's `REPEATABLE READ` a missing owner ref is held
+by a gap lock, which may also hold back creating neighbouring refs. SQLite has no
+row locks: there the database's own single writer is the only guard.
+
 ## Localized Reads And Scheduled Publication
 
 A public read (`ReadContracts`) takes its locale chain from the
