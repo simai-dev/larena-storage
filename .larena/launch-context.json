@@ -542,6 +542,8 @@
     "tests/Integration/StorageRecordSearchMySqlTest.php",
     "tests/Integration/StorageRecordSearchSubqueryTest.php",
     "tests/Integration/StorageRecordSearchSubqueryMySqlTest.php",
+    "tests/Integration/StorageViewCollationMySqlTest.php",
+    "src/View/StorageViewChecker.php",
     "src/View/RecordIdCollation.php",
     "src/View/RecordIdSubquery.php",
     "src/Admin/DataviewListIntents.php",

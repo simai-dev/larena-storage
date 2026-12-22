@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\View;
 
+use Illuminate\Database\Connection;
 use Larena\Storage\Exceptions\StorageRejected;
 use stdClass;
 
@@ -24,7 +25,7 @@ use stdClass;
  */
 final readonly class StorageViewChecker
 {
-    public function __construct(private StorageViewSync $views)
+    public function __construct(private StorageViewSync $views, private RecordIdCollation $collations = new RecordIdCollation())
     {
     }
 
@@ -35,7 +36,7 @@ final readonly class StorageViewChecker
     {
         $database = $this->views->connection();
         $ddl = $this->views->ddl();
-        if (!$this->views->enabled() || $ddl === null) {
+        if (!$this->views->enabled() || $ddl === null || !$database instanceof Connection) {
             throw new StorageRejected('storage_view_unavailable');
         }
         $report = [
@@ -88,9 +89,12 @@ final readonly class StorageViewChecker
             ->where('heads.schema_id', $schemaId)
             ->whereNull('vt.record_id')
             ->count();
+        $rowsHead = $database->getQueryGrammar()->wrap('heads.record_id') . ' = '
+            . $this->collations->in($database, 'vt.record_id', 'larena_storage_records', 'record_id');
         $report['extra'] = $database->table($table . ' as vt')
-            ->leftJoin('larena_storage_records as heads', static function ($join) use ($schemaId): void {
-                $join->on('heads.record_id', '=', 'vt.record_id')->where('heads.schema_id', '=', $schemaId);
+            // Each row's head by its primary key: by the plain comparison MySQL walked every head of the schema per row.
+            ->leftJoin('larena_storage_records as heads', static function ($join) use ($schemaId, $rowsHead): void {
+                $join->whereRaw($rowsHead)->where('heads.schema_id', '=', $schemaId);
             })
             ->whereNull('heads.record_id')
             ->count();
