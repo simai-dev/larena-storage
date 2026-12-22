@@ -532,6 +532,7 @@
     "src/Contracts/StorageRecordSearchPage.php",
     "src/Runtime/DatabaseStorageRecordSearch.php",
     "tests/Integration/StorageRecordSearchTest.php",
+    "tests/Integration/StorageRecordSearchMySqlTest.php",
     "src/Admin/DataviewListIntents.php",
     "src/Admin/StorageSchemaScreens.php",
     "src/Admin/StorageSchemaRecords.php",

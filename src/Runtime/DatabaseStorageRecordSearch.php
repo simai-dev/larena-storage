@@ -73,6 +73,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     private readonly StorageRecordConverter $converter;
     private readonly StorageViewQueryCompiler $compiler;
     private readonly StorageViewCounter $counter;
+    /** The collation of the versions table's record id on MySQL, read once; '' when it is not one of utf8mb4. */
+    private ?string $versionsCollation = null;
 
     /** @param (Closure(string): void)|null $viewBuilds queues the витрина build of a large schema */
     public function __construct(
@@ -146,16 +148,17 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 throw new StorageRejected(self::NOT_READY);
             }
         }
+        $sameRecord = $this->archivedVersionOf($connection);
         if ($query->onlyArchived) {
             // The archive: a row whose state is not active, or whose current version was written by transition('delete').
             $schemaId = $query->schemaId;
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId): void {
-                $where->where(static function (Builder $archive) use ($schemaId): void {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
+                $where->where(static function (Builder $archive) use ($schemaId, $sameRecord): void {
                     $archive->where(StorageViewQuery::ALIAS . '.state', '<>', 'active')
-                        ->orWhereExists(static function (Builder $archived) use ($schemaId): void {
+                        ->orWhereExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
                             $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
                                 ->where('archived.schema_id', '=', $schemaId)
-                                ->whereColumn('archived.record_id', '=', StorageViewQuery::ALIAS . '.record_id')
+                                ->whereRaw($sameRecord)
                                 ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
                                 ->where('archived.operation', '=', 'delete');
                         });
@@ -165,11 +168,11 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             // A package schema archives a record by transition('delete'), not by the admin's state field: its current
             // version is left out by its operation (one primary-key read per row).
             $schemaId = $query->schemaId;
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId): void {
-                $where->whereNotExists(static function (Builder $archived) use ($schemaId): void {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
+                $where->whereNotExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
                     $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
                         ->where('archived.schema_id', '=', $schemaId)
-                        ->whereColumn('archived.record_id', '=', StorageViewQuery::ALIAS . '.record_id')
+                        ->whereRaw($sameRecord)
                         ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
                         ->where('archived.operation', '=', 'delete');
                 });
@@ -382,6 +385,33 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
 
         return $normalized;
+    }
+
+    /**
+     * The version row of a витрина's row, by its record id, in the collation of the versions table's own column. The
+     * витрина keeps record ids in utf8mb4_bin and the versions table in the collation of the database; compared across
+     * the two, MySQL reads the versions' unique index by the schema alone, so each row of a list walked every version
+     * of the schema, and its count ran out of its time budget. Record ids are lowercase, so both collations find the
+     * same row.
+     */
+    private function archivedVersionOf(Connection $connection): string
+    {
+        $grammar = $connection->getQueryGrammar();
+        $same = $grammar->wrap('archived.record_id') . ' = ' . $grammar->wrap(StorageViewQuery::ALIAS . '.record_id');
+        if (!in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            return $same;
+        }
+        if ($this->versionsCollation === null) {
+            $row = $connection->selectOne(
+                'select collation_name as name from information_schema.columns where table_schema = database() and table_name = ? and column_name = ?',
+                [$connection->getTablePrefix() . 'larena_storage_record_versions', 'record_id'],
+            );
+            $name = is_object($row) ? array_values((array) $row)[0] ?? null : null;
+            // A name to put in the statement: only what a collation of the витрина's character set is called.
+            $this->versionsCollation = is_string($name) && preg_match('/\Autf8mb4_[a-z0-9_]+\z/D', $name) === 1 ? $name : '';
+        }
+
+        return $this->versionsCollation === '' ? $same : $same . ' COLLATE ' . $this->versionsCollation;
     }
 
     /** A moment as Storage keeps its times: UTC, to the second. */
