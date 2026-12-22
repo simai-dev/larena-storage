@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Closure;
+use DateTimeInterface;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
@@ -59,6 +60,12 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const REFERENCE_RECORD_INVALID = 'storage_record_search_reference_record_invalid';
     /** The record ids added to the text search: no list of 1–200 record ids. */
     public const ALSO_RECORD_IDS_INVALID = 'storage_record_search_also_record_ids_invalid';
+    /** The most records a query's reference filter names at once (`referenceRecords`). */
+    public const MAX_REFERENCE_RECORDS = 100;
+    /** Several referenced records: no list of 1–100 record ids, or sent beside a single one. */
+    public const REFERENCE_RECORDS_INVALID = 'storage_record_search_reference_records_invalid';
+    /** The time range of the last change ends before it starts. */
+    public const UPDATED_RANGE_INVALID = 'storage_record_search_updated_range_invalid';
 
     private const TEXT_TYPES = ['string', 'text'];
 
@@ -66,6 +73,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     private readonly StorageRecordConverter $converter;
     private readonly StorageViewQueryCompiler $compiler;
     private readonly StorageViewCounter $counter;
+    /** The collation of the versions table's record id on MySQL, read once; '' when it is not one of utf8mb4. */
+    private ?string $versionsCollation = null;
 
     /** @param (Closure(string): void)|null $viewBuilds queues the витрина build of a large schema */
     public function __construct(
@@ -139,16 +148,17 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 throw new StorageRejected(self::NOT_READY);
             }
         }
+        $sameRecord = $this->archivedVersionOf($connection);
         if ($query->onlyArchived) {
             // The archive: a row whose state is not active, or whose current version was written by transition('delete').
             $schemaId = $query->schemaId;
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId): void {
-                $where->where(static function (Builder $archive) use ($schemaId): void {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
+                $where->where(static function (Builder $archive) use ($schemaId, $sameRecord): void {
                     $archive->where(StorageViewQuery::ALIAS . '.state', '<>', 'active')
-                        ->orWhereExists(static function (Builder $archived) use ($schemaId): void {
+                        ->orWhereExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
                             $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
                                 ->where('archived.schema_id', '=', $schemaId)
-                                ->whereColumn('archived.record_id', '=', StorageViewQuery::ALIAS . '.record_id')
+                                ->whereRaw($sameRecord)
                                 ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
                                 ->where('archived.operation', '=', 'delete');
                         });
@@ -158,14 +168,29 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             // A package schema archives a record by transition('delete'), not by the admin's state field: its current
             // version is left out by its operation (one primary-key read per row).
             $schemaId = $query->schemaId;
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId): void {
-                $where->whereNotExists(static function (Builder $archived) use ($schemaId): void {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
+                $where->whereNotExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
                     $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
                         ->where('archived.schema_id', '=', $schemaId)
-                        ->whereColumn('archived.record_id', '=', StorageViewQuery::ALIAS . '.record_id')
+                        ->whereRaw($sameRecord)
                         ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
                         ->where('archived.operation', '=', 'delete');
                 });
+            });
+        }
+        // When the current version was written: the head's time, which every write puts in the витрина's row with it
+        // (UTC, to the second; the admin table's (state, updated_at, record_id) index serves it).
+        $bounds = [];
+        foreach (['>=' => $query->updatedFrom, '<=' => $query->updatedUntil] as $operator => $moment) {
+            if ($moment !== null) {
+                $bounds[$operator] = self::stored($moment);
+            }
+        }
+        if ($bounds !== []) {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($bounds): void {
+                foreach ($bounds as $operator => $moment) {
+                    $where->where(StorageViewQuery::ALIAS . '.updated_at', $operator, $moment);
+                }
             });
         }
         if ($query->recordIds !== null) {
@@ -188,8 +213,14 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             $more = count($rows) > $query->perPage;
             $rows = array_slice($rows, 0, $query->perPage);
             $records = $this->currentRecords($connection, $schema, array_column($rows, 'record_id'));
-            // The last page read by offset knows the total; otherwise the counter answers (exact up to its threshold).
-            if (!$more && ($rows !== [] || $offset === 0)) {
+            $referenceCounts = $query->referenceRecords === null ? null
+                : $this->referenceCounts($compiled, $view, (string) $query->referenceField, $query->referenceRecords);
+            // A record names one of the references, so their counts add up to the total. Else the last page read by
+            // offset knows the total; otherwise the counter answers (exact up to its threshold).
+            if ($referenceCounts !== null) {
+                $total = array_sum($referenceCounts);
+                $exact = true;
+            } elseif (!$more && ($rows !== [] || $offset === 0)) {
                 $total = $offset + count($rows);
                 $exact = true;
             } else {
@@ -198,7 +229,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $exact = $count['exact'];
             }
 
-            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact);
+            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact, $referenceCounts);
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -207,10 +238,38 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     }
 
     /**
-     * The query's filters with its reference filter, if any: the records whose record@1 field names the record. The
-     * same equality the admin's related lists filter by, compiled on the field's column of the витрина (a record
-     * field's column is indexed: Property declares record auto_indexed). Checked here, after the rights and the
-     * schema: a caller who may not list the schema is refused as without the filter.
+     * How many of the matched records name each of the referenced ones: one GROUP BY on the field's column over the
+     * page's own conditions (state, filters, search, a person's spaces), so nothing the page leaves out is counted.
+     *
+     * @param array<array-key, mixed> $referenceRecords checked by referenceFilters
+     * @return array<string, int>
+     */
+    private function referenceCounts(StorageViewQuery $compiled, StorageViewRegistration $view, string $field, array $referenceRecords): array
+    {
+        $column = null;
+        foreach ($view->layout->columns as $candidate) {
+            if ($candidate->fieldKey === $field) {
+                $column = $candidate->column;
+            }
+        }
+        if ($column === null) {
+            throw new StorageRejected(self::NOT_READY);
+        }
+        $counts = array_fill_keys(array_filter($referenceRecords, 'is_string'), 0);
+        $name = StorageViewQuery::ALIAS . '.' . $column;
+        $rows = $compiled->filtered()->select([$name . ' as reference'])->selectRaw('count(*) as matched')->groupBy($name)->get();
+        foreach ($rows as $row) {
+            $counts[(string) $row->reference] = (int) $row->matched;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * The query's filters with its reference filter, if any: the records whose record@1 field names the record, or one
+     * of several ($referenceRecords). The same equality the admin's related lists filter by, compiled on the field's
+     * column of the витрина (a record field's column is indexed: Property declares record auto_indexed). Checked here,
+     * after the rights and the schema: a caller who may not list the schema is refused as without the filter.
      *
      * @param array<string, array<string, mixed>> $fields
      * @return array<array-key, mixed>
@@ -218,7 +277,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     private function referenceFilters(StorageRecordSearchQuery $query, array $fields): array
     {
         $filters = $query->filters;
-        if ($query->referenceField === null && $query->referenceRecord === null) {
+        if ($query->referenceField === null && $query->referenceRecord === null && $query->referenceRecords === null) {
             return $filters;
         }
         $key = $query->referenceField;
@@ -226,6 +285,20 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         if ($key === null || !is_array($field) || ($field['type'] ?? null) !== 'record' || (int) ($field['type_version'] ?? 1) !== 1
             || StorageEncryptionPolicy::isEncrypted($field) || array_key_exists($key, $filters)) {
             throw new StorageRejected(self::REFERENCE_FIELD_INVALID);
+        }
+        if ($query->referenceRecords !== null) {
+            $records = $query->referenceRecords;
+            if ($query->referenceRecord !== null || $records === [] || count($records) > self::MAX_REFERENCE_RECORDS || !array_is_list($records)) {
+                throw new StorageRejected(self::REFERENCE_RECORDS_INVALID);
+            }
+            foreach ($records as $recordId) {
+                if (!is_string($recordId) || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $recordId) !== 1) {
+                    throw new StorageRejected(self::REFERENCE_RECORDS_INVALID);
+                }
+            }
+            $filters[$key] = ['operator' => 'in', 'values' => array_values(array_unique($records))];
+
+            return $filters;
         }
         if ($query->referenceRecord === null || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $query->referenceRecord) !== 1) {
             throw new StorageRejected(self::REFERENCE_RECORD_INVALID);
@@ -296,6 +369,10 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $normalized['any_contains']['record_ids'] = array_values(array_unique($query->alsoRecordIds));
             }
         }
+        if ($query->updatedFrom !== null && $query->updatedUntil !== null
+            && $query->updatedFrom->getTimestamp() > $query->updatedUntil->getTimestamp()) {
+            throw new StorageRejected(self::UPDATED_RANGE_INVALID);
+        }
         if ($query->recordIds !== null) {
             if ($query->recordIds === [] || count($query->recordIds) > self::MAX_RECORD_IDS || !array_is_list($query->recordIds)) {
                 throw new StorageRejected('storage_record_search_record_ids_invalid');
@@ -308,6 +385,39 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
 
         return $normalized;
+    }
+
+    /**
+     * The version row of a витрина's row, by its record id, in the collation of the versions table's own column. The
+     * витрина keeps record ids in utf8mb4_bin and the versions table in the collation of the database; compared across
+     * the two, MySQL reads the versions' unique index by the schema alone, so each row of a list walked every version
+     * of the schema, and its count ran out of its time budget. Record ids are lowercase, so both collations find the
+     * same row.
+     */
+    private function archivedVersionOf(Connection $connection): string
+    {
+        $grammar = $connection->getQueryGrammar();
+        $same = $grammar->wrap('archived.record_id') . ' = ' . $grammar->wrap(StorageViewQuery::ALIAS . '.record_id');
+        if (!in_array($connection->getDriverName(), ['mysql', 'mariadb'], true)) {
+            return $same;
+        }
+        if ($this->versionsCollation === null) {
+            $row = $connection->selectOne(
+                'select collation_name as name from information_schema.columns where table_schema = database() and table_name = ? and column_name = ?',
+                [$connection->getTablePrefix() . 'larena_storage_record_versions', 'record_id'],
+            );
+            $name = is_object($row) ? array_values((array) $row)[0] ?? null : null;
+            // A name to put in the statement: only what a collation of the витрина's character set is called.
+            $this->versionsCollation = is_string($name) && preg_match('/\Autf8mb4_[a-z0-9_]+\z/D', $name) === 1 ? $name : '';
+        }
+
+        return $this->versionsCollation === '' ? $same : $same . ' COLLATE ' . $this->versionsCollation;
+    }
+
+    /** A moment as Storage keeps its times: UTC, to the second. */
+    private static function stored(DateTimeInterface $moment): string
+    {
+        return gmdate('Y-m-d H:i:s', $moment->getTimestamp());
     }
 
     private function readyView(StorageSchemaVersion $schema, bool $fresh = false): ?StorageViewRegistration

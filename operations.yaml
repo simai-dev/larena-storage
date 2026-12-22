@@ -2670,6 +2670,14 @@ operations:
         ref_record:
           type: 'string'
           maxLength: 64
+        # Several records in the place of ref_record: the records naming any of them, and ref_counts. 1-100 record ids.
+        ref_records:
+          type: 'array'
+          minItems: 1
+          maxItems: 100
+          items:
+            type: 'string'
+            maxLength: 64
         # Only the records whose field filter_field equals filter_value (normalized by the field's type): both or neither.
         filter_field:
           type: 'string'
@@ -2741,6 +2749,21 @@ operations:
           type: 'boolean'
         has_more:
           type: 'boolean'
+        # Only for a list asked by ref_records: how many of the matched records, on every page, name each.
+        ref_counts:
+          type: 'array'
+          items:
+            type: 'object'
+            additionalProperties: false
+            properties:
+              ref_record:
+                type: 'string'
+                maxLength: 64
+              total:
+                type: 'integer'
+            required:
+              - 'ref_record'
+              - 'total'
       required:
         - 'records'
         - 'page'

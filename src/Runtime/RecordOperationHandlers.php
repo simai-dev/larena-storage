@@ -337,7 +337,9 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      * by up to three keys of the schema's fields or `_created_at`, by page number; `ref_field` with `ref_record`: only
      * the records whose record@1 field of that key names that record; `filter_field` with `filter_value`: only the
      * records whose field of that key equals the value as its type normalizes it (an ИНН «77 07-083 893» is 7707083893);
-     * `also_record_ids`: the records of those ids join the text search's matches (search OR id), or alone without it.
+     * `also_record_ids`: the records of those ids join the text search's matches (search OR id), or alone without it;
+     * `ref_records` in the place of `ref_record`: the records naming any of those (1–100), and `ref_counts` how many of
+     * the listed records, on every page, name each.
      *
      * @return array<string, mixed>
      */
@@ -385,6 +387,10 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         if ($referenceRecord !== null && !is_string($referenceRecord)) {
             throw new StorageRejected(DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID);
         }
+        // Several of them at once (a page of clients asks for the legal entities of all): something not a list is
+        // handed on as an empty one, which the search refuses for the same reason, after its rights.
+        $referenceRecords = $context->metadata['ref_records'] ?? null;
+        $referenceRecords = $referenceRecords === null || is_array($referenceRecords) ? $referenceRecords : [];
 
         // Only the records whose field equals a value: both or neither. The filter is the lists' own (the admin's, the
         // package screens'): StorageRecordQueryNormalizer checks the field and normalizes the value by its Property type
@@ -415,7 +421,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
             $recordIds = $this->area->openRecords($context->actorId, $schemaId);
             if ($recordIds === []) {
-                return ['records' => [], 'page' => $page, 'limit' => $limit, 'total' => 0, 'total_exact' => true, 'has_more' => false];
+                return ['records' => [], 'page' => $page, 'limit' => $limit, 'total' => 0, 'total_exact' => true, 'has_more' => false]
+                    + self::referenceCounts($referenceRecords === null ? null : array_fill_keys(array_filter($referenceRecords, 'is_string'), 0));
             }
             if ($recordIds !== null && count($recordIds) > DatabaseStorageRecordSearch::MAX_RECORD_IDS) {
                 throw new StorageRejected('storage_record_list_area_too_large');
@@ -438,6 +445,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             referenceField: $referenceField,
             referenceRecord: $referenceRecord,
             alsoRecordIds: $also,
+            referenceRecords: $referenceRecords,
         );
         try {
             $found = $search->search($query, $context->actorId);
@@ -452,7 +460,22 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             'total' => $found->total,
             'total_exact' => $found->totalExact,
             'has_more' => $found->page < $found->pages(),
-        ];
+        ] + self::referenceCounts($found->referenceCounts);
+    }
+
+    /**
+     * `ref_counts` of a list asked by `ref_records`, in the order asked; nothing for any other list.
+     *
+     * @param array<string, int>|null $counts
+     * @return array{ref_counts?: list<array{ref_record: string, total: int}>}
+     */
+    private static function referenceCounts(?array $counts): array
+    {
+        return $counts === null ? [] : ['ref_counts' => array_map(
+            static fn (string $record, int $total): array => ['ref_record' => $record, 'total' => $total],
+            array_keys($counts),
+            array_values($counts),
+        )];
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Property\Runtime\PropertyTypeRegistry;
+use Larena\Storage\Contracts\StorageRecordSearchPage;
 use Larena\Storage\Contracts\StorageRecordSearchQuery;
 use Larena\Storage\Contracts\StorageRecordVersion;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -108,6 +109,44 @@ try {
             $expect($exception->reasonCode === trim($code), 'expected ' . trim($code) . ', got ' . $exception->reasonCode);
         }
     }
+
+    // The time of the last change, from and until, both included, in any time zone; with the other filters, the text,
+    // the total and the pages. The times are put back by hand: the head's and its row's, as one write puts them.
+    $view = (string) $connection->table('larena_storage_views')->where('schema_id', 'registration.client')->value('table_name');
+    foreach (array_values($written) as $i => $result) {
+        foreach (['larena_storage_records', $view] as $table) {
+            $connection->table($table)->where('record_id', $result->ref()->recordId)->update(['updated_at' => sprintf('2026-12-%02d 21:00:00', $i + 1)]);
+        }
+    }
+    $between = static fn (?string $from, ?string $until, mixed ...$with): StorageRecordSearchPage => $search->search(new StorageRecordSearchQuery(
+        'registration.client',
+        ...$with,
+        updatedFrom: $from === null ? null : new DateTimeImmutable($from),
+        updatedUntil: $until === null ? null : new DateTimeImmutable($until),
+    ), 'user:1');
+    $expect($between('2026-12-11T21:00:00Z', '2026-12-20T21:00:00Z')->total === 10, 'both ends are included');
+    $expect($between('2026-12-11T21:00:01Z', '2026-12-20T20:59:59Z')->total === 8, 'a second past the start or before the end leaves it out');
+    $expect($between('2026-12-21T21:00:00Z', null)->total === 10 && $between(null, '2026-12-10T21:00:00Z')->total === 10, 'either end alone');
+    $expect($between('2026-12-12T00:00:00+03:00', '2026-12-12T00:00:00+03:00')->total === 1, 'a moment in Moscow is the same moment in UTC');
+    $expect($between('2027-01-15T00:00:00Z', null)->total === 0, 'nothing changed since then');
+    $paged = $between('2026-12-01T00:00:00Z', '2026-12-20T21:00:00Z', text: 'ооо', textFields: ['name'], filters: ['sites' => ['operator' => 'gte', 'value' => '2']],
+        sort: [['field' => 'name', 'direction' => 'asc']], sortable: ['name'], perPage: 2);
+    $all = $between('2026-12-01T00:00:00Z', '2026-12-20T21:00:00Z', text: 'ооо', textFields: ['name'], filters: ['sites' => ['operator' => 'gte', 'value' => '2']]);
+    $expected = count(array_filter(array_keys($written), static fn (string $name): bool => str_starts_with($name, 'ООО') && (int) substr($name, -2) < 20 && (int) substr($name, -2) % 4 >= 2));
+    $expect($expected > 2 && $paged->total === $expected && $paged->totalExact && count($paged->records) === 2 && count($all->records) === $expected,
+        'the range with the text, a filter and pages: ' . $paged->total . ' of ' . $expected);
+    try {
+        $between('2026-12-20T00:00:00Z', '2026-12-19T00:00:00Z');
+        throw new RuntimeException('a range that ends before it starts was answered');
+    } catch (StorageRejected $exception) {
+        $expect($exception->reasonCode === DatabaseStorageRecordSearch::UPDATED_RANGE_INVALID, 'a backward range: ' . $exception->reasonCode);
+    }
+    // A write moves the record to its own time.
+    $changed = $written['ИП Ромашкин 01'];
+    $written['ИП Ромашкин 01'] = $storage->compareAndSwap('client:1', $changed->ref(), $clients, $changed->version->values, 'user:1');
+    $expect($between('2026-12-02T21:00:00Z', '2026-12-02T21:00:00Z')->total === 0
+        && $between($written['ИП Ромашкин 01']->version->createdAt . ' UTC', $written['ИП Ромашкин 01']->version->createdAt . ' UTC', text: 'Ромашкин 01', textFields: ['name'])->total === 1,
+        'a changed record is found at its version\'s time');
 
     // The витрина follows writes: a new client and an archived one.
     $storage->create('client:new', $clients, ['name' => 'ООО Ромашка Плюс', 'email' => 'plus@example.test'], 'user:1');

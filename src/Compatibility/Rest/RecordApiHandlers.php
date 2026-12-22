@@ -140,6 +140,7 @@ final class RecordApiHandlers
         'storage_workbench_record_search_invalid' => ['query.search', 'storage_record_list_invalid'],
         DatabaseStorageRecordSearch::REFERENCE_FIELD_INVALID => ['query.ref_field', 'storage_record_list_invalid'],
         DatabaseStorageRecordSearch::REFERENCE_RECORD_INVALID => ['query.ref_record', 'storage_record_list_invalid'],
+        DatabaseStorageRecordSearch::REFERENCE_RECORDS_INVALID => ['query.ref_records', 'storage_record_list_invalid'],
         RecordOperationHandlers::FILTER_FIELD_INVALID => ['query.filter_field', 'storage_record_list_invalid'],
         RecordOperationHandlers::FILTER_FIELD_UNSUPPORTED => ['query.filter_field', 'storage_record_list_invalid'],
         StorageEncryptionPolicy::FILTER_UNSUPPORTED => ['query.filter_field', StorageEncryptionPolicy::FILTER_UNSUPPORTED],
@@ -190,7 +191,8 @@ final class RecordApiHandlers
      * `field[:asc|:desc]` (a field of the schema or `_created_at`); `page` and `limit` (at most 100); `ref_field` with
      * `ref_record`: only the records whose record@1 field of that key names that record; `filter_field` with
      * `filter_value`: only the records whose field of that key equals the value (an ИНН by its digits);
-     * `also_record_ids` (a list of 1–200 record ids): those records as well as the search's matches, or alone.
+     * `also_record_ids` (a list of 1–200 record ids): those records as well as the search's matches, or alone; `ref_records` (a list of
+     * 1–100 record ids) in the place of `ref_record`: the records naming any of them, with `ref_counts` for each.
      *
      * @param array<string, mixed> $input
      * @return array<string, mixed>
@@ -222,6 +224,10 @@ final class RecordApiHandlers
         // The records found elsewhere that join the search's matches (search OR id): checked by Storage.
         if (array_key_exists('also_record_ids', $query)) {
             $metadata['also_record_ids'] = $query['also_record_ids'];
+        }
+        // Several records in the place of `ref_record`: checked by Storage.
+        if (array_key_exists('ref_records', $query)) {
+            $metadata['ref_records'] = $query['ref_records'];
         }
         $sort = [];
         foreach (isset($query['sort']) ? explode(',', self::text($query, 'sort')) : [] as $key) {
