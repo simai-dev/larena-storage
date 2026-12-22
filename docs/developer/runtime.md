@@ -129,6 +129,33 @@ wait, so keep it short. On MySQL's `REPEATABLE READ` a missing owner ref is held
 by a gap lock, which may also hold back creating neighbouring refs. SQLite has no
 row locks: there the database's own single writer is the only guard.
 
+## A Search Narrowed By A Package's Own Table
+
+`StorageRecordSearchQuery` takes two queries of record ids, `within` and
+`without`: the clients that have a licence, and those that have none.
+
+```php
+$licensed = $storage->connection()->table('registration_licences')
+    ->where('state', 'active')->select('client_record_id');
+$search->search(new StorageRecordSearchQuery('server_registration.client', without: $licensed), $actor);
+```
+
+- The query is a builder on `VersionedStorage::connection()` selecting one named
+  column (`id`, `l.id`, `l.id as client`); a raw expression, `*` and two columns
+  are refused, as their number cannot be told. Every arm of a union follows the
+  same rule.
+- It becomes a part of the search's own statement, its values as bindings; ids
+  answered twice or as `NULL` change nothing. It narrows beside every other
+  condition, so the page, the total and `referenceCounts` are of the narrowed list.
+- The person's rights are asked as before. The query's own table is not: what it
+  names is the package's to decide. It is PHP only; never build it from text a
+  request sent.
+- Index the column. On MySQL the витрина keeps record ids in `utf8mb4_bin` and
+  other tables usually in the collation of the database; the search compares them
+  in both, so a few ids are looked up in the витрина's key and a long list in the
+  package's index. This needs the column's table to be named in `from` or a
+  `join`; a column of a nested query is compared in `utf8mb4_bin` alone.
+
 ## Localized Reads And Scheduled Publication
 
 A public read (`ReadContracts`) takes its locale chain from the

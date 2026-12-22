@@ -189,6 +189,8 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageRecordListProviderBindingTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchMySqlTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchSubqueryTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchSubqueryMySqlTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageRecordHistoryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageSwitchPrimaryTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/VersionedStorageChangeReasonTest.php",
@@ -338,7 +340,10 @@
         ],
         "test:mysql-schema-evolution": "LARENA_STORAGE_SCHEMA_EVOLUTION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaEvolutionMySqlTest.php",
         "test:mysql-view": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageViewMySqlTest.php",
-        "test:mysql-record-search": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchMySqlTest.php",
+        "test:mysql-record-search": [
+            "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchMySqlTest.php",
+            "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchSubqueryMySqlTest.php"
+        ],
         "test:mysql-package-record-states": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordStatesMySqlTest.php",
         "test:mysql-workbench-identity-migration": "LARENA_STORAGE_WORKBENCH_MIGRATION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchIdentityMigrationAtomicityTest.php",
         "test:unit": [

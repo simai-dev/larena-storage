@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Contracts;
 
 use DateTimeInterface;
+use Illuminate\Database\Query\Builder;
 
 /** A search of a package schema's current records (StorageRecordSearch). */
 final readonly class StorageRecordSearchQuery
@@ -30,6 +31,12 @@ final readonly class StorageRecordSearchQuery
      * @param DateTimeInterface|null $updatedFrom only the records whose current version was written at this moment or
      *        later (the `updated_at` a list answers), in any time zone, to the second
      * @param DateTimeInterface|null $updatedUntil and at this moment or earlier; either alone, or both
+     * @param Builder|null $within only the records whose id is among those this query answers: a query of the package's
+     *        own code, on the search's connection (VersionedStorage::connection()), selecting one named column of record
+     *        ids (`select('client_record_id')`; no raw expression). It narrows beside every other condition, its values
+     *        stay bindings, and it is not changed. A package offers it to no request: PHP code alone builds it
+     * @param Builder|null $without only the records whose id is not among those this query answers, by the same rules; a
+     *        NULL among them is left out
      */
     public function __construct(
         public string $schemaId,
@@ -49,6 +56,8 @@ final readonly class StorageRecordSearchQuery
         public ?array $referenceRecords = null,
         public ?DateTimeInterface $updatedFrom = null,
         public ?DateTimeInterface $updatedUntil = null,
+        public ?Builder $within = null,
+        public ?Builder $without = null,
     ) {
     }
 }

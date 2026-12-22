@@ -22,6 +22,11 @@ namespace Larena\Storage\Contracts;
  * - `referenceField` and `referenceRecord` narrow to the records whose record@1 field names that record (the records
  *   of a client, by its legal entities' or contacts' field): an equality filter like the admin's related lists, on the
  *   field's indexed column of the витрина.
+ * - `within` and `without` narrow to the records whose id is, or is not, among those a query of the package's own
+ *   answers (its table of licences names their clients): one statement, so neither side has a limit of ids, and the
+ *   page, the total and `referenceCounts` are of the narrowed list. Refused on another connection
+ *   (storage_record_search_subquery_connection_invalid) and with anything but one named column
+ *   (storage_record_search_subquery_column_invalid), after the rights.
  * - Archived records are left out; `includeArchived` takes them in, `onlyArchived` reads them alone (the archive).
  *
  * Needs `storage.record.list` and `storage.record.read` (a page carries the records' values as stored, every
