@@ -147,9 +147,12 @@ $search->search(new StorageRecordSearchQuery('server_registration.client', witho
 - It becomes a part of the search's own statement, its values as bindings; ids
   answered twice or as `NULL` change nothing. It narrows beside every other
   condition, so the page, the total and `referenceCounts` are of the narrowed list.
-- The person's rights are asked as before. The query's own table is not: what it
-  names is the package's to decide. It is PHP only; never build it from text a
-  request sent.
+- The person's rights on the records are asked as before; no right is asked on
+  what the query reads. The query must not disclose to a person what they have no
+  right to, and the package is the one that sees to it: a list narrowed to the
+  clients with a licence tells who has one, and its total alone tells how many.
+  Ask the package's own right first, and give the search no such query without it.
+- It is PHP only; never build it from text a request sent.
 - Index the column. On MySQL the витрина keeps record ids in `utf8mb4_bin` and
   other tables usually in the collation of the database; the search compares them
   in both, so a few ids are looked up in the витрина's key and a long list in the

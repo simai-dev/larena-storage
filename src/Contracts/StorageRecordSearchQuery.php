@@ -34,7 +34,9 @@ final readonly class StorageRecordSearchQuery
      * @param Builder|null $within only the records whose id is among those this query answers: a query of the package's
      *        own code, on the search's connection (VersionedStorage::connection()), selecting one named column of record
      *        ids (`select('client_record_id')`; no raw expression). It narrows beside every other condition, its values
-     *        stay bindings, and it is not changed. A package offers it to no request: PHP code alone builds it
+     *        stay bindings, and it is not changed. A package offers it to no request: PHP code alone builds it. Storage
+     *        asks no right on what the query reads: it must not tell the person anything they have no right to, and
+     *        the package sees to that (StorageRecordSearch)
      * @param Builder|null $without only the records whose id is not among those this query answers, by the same rules; a
      *        NULL among them is left out
      */
