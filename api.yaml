@@ -20,7 +20,8 @@
 #
 # The screen of a schema's records (T-039, the Larena server's «Clients») is four
 # more: a page of the records — active, archived or all, searched, sorted, or
-# only those whose record@1 field names a record (`ref_field`, `ref_record`) or
+# only those whose record@1 field names a record (`ref_field`, `ref_record`,
+# or several at once with the number of records naming each: `ref_records`) or
 # whose field equals a value (`filter_field`, `filter_value`), with the records of
 # a set of ids joining the search's matches (`also_record_ids`)
 # (`storage.record.list` and `storage.record.read`); the history of a record with
@@ -572,6 +573,9 @@ operations:
           # (record-<32 hex>): sent both or neither.
           ref_field: {type: string, minLength: 1, maxLength: 64}
           ref_record: {type: string, minLength: 1, maxLength: 64}
+          # Several records in the place of ref_record (1-100, duplicates folded): the records naming any of them, and
+          # ref_counts in the answer. Sent as ref_records[]=record-…&ref_records[]=….
+          ref_records: {type: array, minItems: 1, maxItems: 100, items: {type: string, maxLength: 64}}
           # Only the records whose field filter_field (a field of this schema) equals filter_value, normalized by the
           # field's type (an ИНН by its digits): sent both or neither.
           filter_field: {type: string, minLength: 1, maxLength: 64}
@@ -596,6 +600,17 @@ operations:
           total: {type: integer, minimum: 0}
           total_exact: {type: boolean}
           has_more: {type: boolean}
+          # Only for a list asked by ref_records: how many of the matched records (of every page) name each of them,
+          # in the order asked, 0 for one named by none.
+          ref_counts:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                ref_record: {type: string, maxLength: 64}
+                total: {type: integer, minimum: 0}
+              required: [ref_record, total]
         required: [records, page, limit, total, total_exact, has_more]
     execution:
       mode: sync
@@ -616,7 +631,7 @@ operations:
       version: v1
     docs:
       summary: List the records of a schema
-      description: One page of a schema's current records - active (default), archived or all - each as a read returns it, searched in the search fields, sorted by up to three keys, by page number with the total; ref_field with ref_record keeps the records whose record@1 field names that record, filter_field with filter_value those whose field equals the value as its type normalizes it; also_record_ids (1-200 record ids) joins those records to the search's matches in one OR (alone without search), the page and total counting the union. Needs storage.record.list and storage.record.read, checked before any filter. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations (query.search, search_fields, sort, page, ref_field, ref_record, filter_field, filter_value, also_record_ids), storage_field_encrypted_filter_unsupported at query.filter_field; 409 storage_record_search_not_ready while the list table is being built.
+      description: One page of a schema's current records - active (default), archived or all - searched, sorted by up to three keys, by page number with the total; ref_field with ref_record keeps the records whose record@1 field names that record, or with ref_records (1-100 ids) any of them, ref_counts telling how many name each; filter_field with filter_value those whose field equals the value; also_record_ids (1-200 ids) joins those records to the search's matches in one OR (alone without search). Needs storage.record.list and storage.record.read, checked before any filter. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations, storage_field_encrypted_filter_unsupported at query.filter_field; 409 storage_record_search_not_ready while the list table is being built.
       tags: [Storage, Records]
 
   - key: storage.record.history

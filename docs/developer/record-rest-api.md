@@ -207,8 +207,40 @@ the record id breaks ties), `page` (from 1) and `limit` (1–100, 20 by default)
 the legal entities of a client by
 `?schema_id=server_registration.legal_entity&ref_field=client&ref_record=record-…`;
 sent both or neither; with the other parameters as usual, an equality on the
-field's indexed column of the list table), `filter_field` with `filter_value`
+field's indexed column of the list table; several records at once by
+`ref_records`, see below), `filter_field` with `filter_value`
 and `also_record_ids` (see below).
+
+### Several references at once — `ref_records`
+
+`ref_records` in the place of `ref_record`: the records whose field `ref_field`
+names any of 1–100 records, sent as `ref_records[]=…` once per id (an id named
+twice counts once). The answer then carries `ref_counts`: for each id, in the
+order asked, how many of the matched records name it — on every page, not only
+this one — and 0 for one named by none. So a page of clients reads what it shows
+of their legal entities in two requests, however many clients it holds:
+
+```
+GET …?schema_id=server_registration.legal_entity&ref_field=client&ref_records[]=record-…a&ref_records[]=record-…b
+    &filter_field=main&filter_value=true&limit=100        the main legal entity of each client
+GET …?schema_id=server_registration.legal_entity&ref_field=client&ref_records[]=record-…a&ref_records[]=record-…b
+    &limit=1                                              how many legal entities each client has
+→ 200 {"data": {"records": […], "page": 1, "limit": 1, "total": 3, "total_exact": true, "has_more": true,
+        "ref_counts": [{"ref_record": "record-…a", "total": 3}, {"ref_record": "record-…b", "total": 0}]}, …}
+```
+
+The counts hold the list's other conditions (`state`, `filter_field`, `search`,
+`also_record_ids`, a person's spaces), hence the second request without the
+filter; they add up to `total`, which is exact here. If more than `limit` records
+match (a client with two main ones), `has_more` says so: read the next page.
+An id the caller may not see, or of no record, counts 0 like one nobody names.
+
+No list of record ids, or `ref_records` sent beside `ref_record`, is 422
+`storage_record_list_invalid` at `query.ref_records` (code
+`storage_record_search_reference_records_invalid`); without `ref_field` it is
+refused at `query.ref_field`. An empty set or more than 100 ids fails the
+declared request (422 `request_validation_failed`). The rights come first, as
+for every filter.
 
 ### Filter by a field — `filter_field` and `filter_value`
 

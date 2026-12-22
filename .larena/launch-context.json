@@ -573,6 +573,7 @@
     "tests/Integration/RecordListFieldFilterTest.php",
     "tests/Integration/RecordListAlsoRecordIdsTest.php",
     "tests/Integration/RecordListReferenceFilterTest.php",
+    "tests/Integration/RecordListReferenceSetTest.php",
     "tests/Integration/StorageWorkbenchWriteRulesTest.php",
     "src/Contracts/StorageSchemaCompatibilityReport.php",
     "tests/Integration/StorageSitePackWriteRulesTest.php",

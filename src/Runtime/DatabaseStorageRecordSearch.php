@@ -59,6 +59,10 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const REFERENCE_RECORD_INVALID = 'storage_record_search_reference_record_invalid';
     /** The record ids added to the text search: no list of 1–200 record ids. */
     public const ALSO_RECORD_IDS_INVALID = 'storage_record_search_also_record_ids_invalid';
+    /** The most records a query's reference filter names at once (`referenceRecords`). */
+    public const MAX_REFERENCE_RECORDS = 100;
+    /** Several referenced records: no list of 1–100 record ids, or sent beside a single one. */
+    public const REFERENCE_RECORDS_INVALID = 'storage_record_search_reference_records_invalid';
 
     private const TEXT_TYPES = ['string', 'text'];
 
@@ -188,8 +192,14 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             $more = count($rows) > $query->perPage;
             $rows = array_slice($rows, 0, $query->perPage);
             $records = $this->currentRecords($connection, $schema, array_column($rows, 'record_id'));
-            // The last page read by offset knows the total; otherwise the counter answers (exact up to its threshold).
-            if (!$more && ($rows !== [] || $offset === 0)) {
+            $referenceCounts = $query->referenceRecords === null ? null
+                : $this->referenceCounts($compiled, $view, (string) $query->referenceField, $query->referenceRecords);
+            // A record names one of the references, so their counts add up to the total. Else the last page read by
+            // offset knows the total; otherwise the counter answers (exact up to its threshold).
+            if ($referenceCounts !== null) {
+                $total = array_sum($referenceCounts);
+                $exact = true;
+            } elseif (!$more && ($rows !== [] || $offset === 0)) {
                 $total = $offset + count($rows);
                 $exact = true;
             } else {
@@ -198,7 +208,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $exact = $count['exact'];
             }
 
-            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact);
+            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact, $referenceCounts);
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -207,10 +217,38 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     }
 
     /**
-     * The query's filters with its reference filter, if any: the records whose record@1 field names the record. The
-     * same equality the admin's related lists filter by, compiled on the field's column of the витрина (a record
-     * field's column is indexed: Property declares record auto_indexed). Checked here, after the rights and the
-     * schema: a caller who may not list the schema is refused as without the filter.
+     * How many of the matched records name each of the referenced ones: one GROUP BY on the field's column over the
+     * page's own conditions (state, filters, search, a person's spaces), so nothing the page leaves out is counted.
+     *
+     * @param array<array-key, mixed> $referenceRecords checked by referenceFilters
+     * @return array<string, int>
+     */
+    private function referenceCounts(StorageViewQuery $compiled, StorageViewRegistration $view, string $field, array $referenceRecords): array
+    {
+        $column = null;
+        foreach ($view->layout->columns as $candidate) {
+            if ($candidate->fieldKey === $field) {
+                $column = $candidate->column;
+            }
+        }
+        if ($column === null) {
+            throw new StorageRejected(self::NOT_READY);
+        }
+        $counts = array_fill_keys(array_filter($referenceRecords, 'is_string'), 0);
+        $name = StorageViewQuery::ALIAS . '.' . $column;
+        $rows = $compiled->filtered()->select([$name . ' as reference'])->selectRaw('count(*) as matched')->groupBy($name)->get();
+        foreach ($rows as $row) {
+            $counts[(string) $row->reference] = (int) $row->matched;
+        }
+
+        return $counts;
+    }
+
+    /**
+     * The query's filters with its reference filter, if any: the records whose record@1 field names the record, or one
+     * of several ($referenceRecords). The same equality the admin's related lists filter by, compiled on the field's
+     * column of the витрина (a record field's column is indexed: Property declares record auto_indexed). Checked here,
+     * after the rights and the schema: a caller who may not list the schema is refused as without the filter.
      *
      * @param array<string, array<string, mixed>> $fields
      * @return array<array-key, mixed>
@@ -218,7 +256,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     private function referenceFilters(StorageRecordSearchQuery $query, array $fields): array
     {
         $filters = $query->filters;
-        if ($query->referenceField === null && $query->referenceRecord === null) {
+        if ($query->referenceField === null && $query->referenceRecord === null && $query->referenceRecords === null) {
             return $filters;
         }
         $key = $query->referenceField;
@@ -226,6 +264,20 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         if ($key === null || !is_array($field) || ($field['type'] ?? null) !== 'record' || (int) ($field['type_version'] ?? 1) !== 1
             || StorageEncryptionPolicy::isEncrypted($field) || array_key_exists($key, $filters)) {
             throw new StorageRejected(self::REFERENCE_FIELD_INVALID);
+        }
+        if ($query->referenceRecords !== null) {
+            $records = $query->referenceRecords;
+            if ($query->referenceRecord !== null || $records === [] || count($records) > self::MAX_REFERENCE_RECORDS || !array_is_list($records)) {
+                throw new StorageRejected(self::REFERENCE_RECORDS_INVALID);
+            }
+            foreach ($records as $recordId) {
+                if (!is_string($recordId) || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $recordId) !== 1) {
+                    throw new StorageRejected(self::REFERENCE_RECORDS_INVALID);
+                }
+            }
+            $filters[$key] = ['operator' => 'in', 'values' => array_values(array_unique($records))];
+
+            return $filters;
         }
         if ($query->referenceRecord === null || preg_match('/\Arecord-[a-f0-9]{32}\z/D', $query->referenceRecord) !== 1) {
             throw new StorageRejected(self::REFERENCE_RECORD_INVALID);

@@ -22,6 +22,9 @@ final readonly class StorageRecordSearchQuery
      *        of these (1–200 record ids, duplicates folded), one condition, so the page and its total count the union;
      *        without $text: only these records. Every other narrowing ($recordIds, the filters, the reference, the
      *        state) still holds beside it
+     * @param array<array-key, mixed>|null $referenceRecords with $referenceField, in the place of $referenceRecord: the
+     *        records whose field names any of these (1–100 record ids, duplicates folded), and the page's
+     *        $referenceCounts tells how many name each
      */
     public function __construct(
         public string $schemaId,
@@ -38,6 +41,7 @@ final readonly class StorageRecordSearchQuery
         public ?string $referenceField = null,
         public ?string $referenceRecord = null,
         public ?array $alsoRecordIds = null,
+        public ?array $referenceRecords = null,
     ) {
     }
 }
