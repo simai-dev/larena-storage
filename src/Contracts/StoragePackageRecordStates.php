@@ -13,8 +13,11 @@ use Larena\Storage\Enums\StoragePackageRecordState;
  *
  * It asks no right of anybody, so it tells the least: a state per owner ref, never a value, an author, a time or a
  * record id. What it tells is not to be handed to a person as is: the caller answers for whom it asks. Only code
- * reaches it: no route, no operation and no command offers it. The package name is trusted, as in
- * StoragePackageSchemas::register(): it is said by code of the same process.
+ * reaches it: no route, no operation and no command offers it.
+ *
+ * This is no protection from other code of the same installation: the package name is taken on trust, as in
+ * StoragePackageSchemas::register(), so any package installed here can name another and learn the states of its records.
+ * The check of the owner keeps a package from a mistake, not from malice.
  *
  *     $states = app(\Larena\Storage\Contracts\StoragePackageRecordStates::class)
  *         ->states('larena/server-registration', 'server_registration.client', ['client:cli_1']);
