@@ -24,7 +24,10 @@ namespace Larena\Storage\SitePack;
  *   published_in, schema_version, values, localized: {locale: {field: value}}, content_hash}`, live versions only (the
  *   current one and those a publication state points to as published or scheduled), values read under the current
  *   schema; `schema_version` is the one the version was written under (informational) and `content_hash` is
- *   `sha256:` over the canonical JSON of `{"localized": …, "values": …}`.
+ *   `sha256:` over the canonical JSON of `{"localized": …, "values": …}`. Since minor 3 a site's page may carry
+ *   `moved: [{locale, kind: blocks|text, sha256}]`: the content its site lets go out under the page editor's document
+ *   in that language, by hash (SitePageBlocksGuard). An import takes a mark only for the very content the record brings;
+ *   a page with a document over its own content and no such mark is not put out, and the plan names it.
  * - `artifacts/storage/references.jsonl`: records of other storages the records point at (record@1 values,
  *   relations): `{id, structure_id}`, structure_id null when the target is not a workbench structure.
  * - `artifacts/assets/index.jsonl`: one line per file a live version references, in logical ref order:
@@ -42,7 +45,7 @@ final class StorageSitePackFormat
     public const string SCHEMA_NAME = 'larena.storage.sitepack';
     public const int SCHEMA_VERSION = 1;
     /** The format's additions within its version (see the class comment). */
-    public const int SCHEMA_MINOR = 2;
+    public const int SCHEMA_MINOR = 3;
     public const string PACKAGE_PREFIX = 'storage';
     public const string ADAPTER = 'larena/storage';
     /** The manifest annotation of a pack whose encrypted values are in plaintext. */

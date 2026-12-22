@@ -31,6 +31,19 @@ final class SitePageDocument
      */
     public static function of(array $values, string $locale): ?array
     {
+        $document = self::stored($values, $locale);
+
+        return $document !== null && self::empty($document) && SitePageBlocksGuard::showsBlocks($values) ? null : $document;
+    }
+
+    /**
+     * The language's document as the values hold it, an empty one over the page's blocks too (which of() leaves out).
+     *
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>|null
+     */
+    public static function stored(array $values, string $locale): ?array
+    {
         $stored = $values[SitePagesStorage::DOCUMENT_FIELD] ?? null;
         if (is_string($stored) && $stored !== '') {
             // A site view may hand a value as its JSON.
@@ -45,9 +58,6 @@ final class SitePageDocument
         }
         $document = $stored[$locale] ?? null;
         if (!is_array($document) || $document === [] || array_is_list($document) || !is_array($document['root'] ?? null)) {
-            return null;
-        }
-        if (self::empty($document) && SitePageBlocksGuard::showsBlocks($values)) {
             return null;
         }
         /** @var array<string, mixed> $document */

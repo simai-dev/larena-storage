@@ -27,6 +27,9 @@ use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\RelationPath;
+use Larena\Storage\DocumentPort\DatabaseDocumentPortStore;
+use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
 use stdClass;
 use Throwable;
@@ -98,6 +101,8 @@ final class StorageSitePackImporter
         // Whether a record takes a write (RecordWriteRules: an archived space). The tree's edges are written here, not
         // through DatabaseRecordRelations, so the rule is asked here as well.
         private readonly ?RecordWriteRules $rules = null,
+        // Takes over the pack's marks of content moved into the page editor (SitePageBlocksGuard::carried()).
+        private readonly ?SitePageBlocksGuard $pageContent = null,
     ) {
         $descriptor = is_array($import['descriptor'] ?? null) ? $import['descriptor'] : [];
         $keys = [];
@@ -432,6 +437,12 @@ final class StorageSitePackImporter
                 ? $this->localized->writeImported($schema->schemaId, $recordId, $revision, $locale, $values, $this->localizedKeys, $this->actor, $this->correlationId)
                 : $this->localized->write($schema->schemaId, $recordId, $revision, $locale, $values, $this->localizedKeys, $this->actor, [], false, $this->correlationId);
             $counts['localized_values'] = ($counts['localized_values'] ?? 0) + count($values);
+        }
+        if ($record['moved'] !== [] && $this->import['structure_id'] === SitePagesStorage::STRUCTURE_ID) {
+            foreach ($record['versions'] as $index => $version) {
+                $localized = array_filter($version['localized'], fn (string $locale): bool => !$this->leftOut($locale), ARRAY_FILTER_USE_KEY);
+                $this->pageContent?->carried($schema->schemaId, $recordId, $index + 1, ['localized' => $localized] + $version, $record['moved'], $this->actor);
+            }
         }
         $counts['records'] = ($counts['records'] ?? 0) + 1;
         $counts['versions'] = ($counts['versions'] ?? 0) + count($versions);
@@ -853,7 +864,7 @@ final class StorageSitePackImporter
         $schema = $database->getSchemaBuilder();
         $tables = [];
         // The records' keys (RecordWriteRules) go with them, like their other rows.
-        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS] as $table) {
+        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS, DatabaseDocumentPortStore::RECEIPTS_TABLE] as $table) {
             if ($schema->hasTable($table)) {
                 $tables[] = $table;
             }
@@ -904,7 +915,7 @@ final class StorageSitePackImporter
         $schema = $database->getSchemaBuilder();
         $tables = [];
         // The records' keys (RecordWriteRules) go with them, like their other rows.
-        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS] as $table) {
+        foreach (['larena_storage_localized_values', 'larena_storage_publication_states', 'larena_storage_publication_log', 'larena_storage_published_keys', RecordWriteRules::KEYS, DatabaseDocumentPortStore::RECEIPTS_TABLE] as $table) {
             if ($schema->hasTable($table)) {
                 $tables[] = $table;
             }

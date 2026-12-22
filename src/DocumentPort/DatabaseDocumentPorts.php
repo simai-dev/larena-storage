@@ -91,10 +91,9 @@ final readonly class DatabaseDocumentPorts
      * «Перевести»: the page's own content in one language as the editor's document, kept as a new draft of the record
      * (SitePageBlocksTranslation). Nothing is published: the person checks the draft in the editor and publishes it.
      *
-     * - «Блоки страницы», in the main language: the draft's content form becomes «Текст», so the document is what the site
-     *   shows once it is published; the blocks stay in the record and in its history;
-     * - «Текст», in $language: the text stays in the record and in its history as it was, and the guard remembers it as
-     *   moved (SitePageBlocksGuard::moved()).
+     * Only the language's document is written: the content form, the blocks and the text stay in the record and in its
+     * history as they were, so another language goes on showing its own. The site shows a document before any of them,
+     * and the guard remembers the content as moved (SitePageBlocksGuard::moved()).
      *
      * Without $language it is the first one held, the main one before the others.
      *
@@ -128,32 +127,25 @@ final readonly class DatabaseDocumentPorts
         }
         $values = $record->values;
         if (!self::hasContentMode($structure)) {
-            // Only a storage of site pages has the content form the draft is switched to «Текст» by.
+            // Only a storage of site pages shows a document in the place of its blocks or text.
             return $refused('not-blocks');
         }
         $schemaId = $structure->schema->schemaId;
         $kept = $this->kept($binding, $actor);
         $language ??= array_key_first($kept) ?? $binding->languages[0];
         $shown = $kept[$language] ?? null;
-        // The blocks are moved in the main language, which the record's own values are written in.
-        if ($shown === null || ($shown === SitePageBlocksGuard::BLOCKS && ($language !== $binding->languages[0] || !SitePageBlocksGuard::showsBlocks($values)))) {
+        if ($shown === null) {
             return $refused('not-blocks');
         }
         $field = is_array($values[$binding->fieldKey] ?? null) ? $values[$binding->fieldKey] : [];
         if (!$replace && is_array($field[$language] ?? null) && $field[$language] !== []) {
             return $refused('draft-exists');
         }
-        $text = $this->blocks->textAt($schemaId, $binding->recordId, $record->revision, $language);
         $documentId = SitePageBlocksTranslation::documentId((string) ($binding->target['ref'] ?? ''));
-        if ($shown === SitePageBlocksGuard::TEXT) {
-            $made = SitePageBlocksTranslation::of($text, $documentId, $language, $binding->limits['max_nodes']);
-        } else {
-            $blocks = $values['blocks'];
-            if (is_string($blocks)) {
-                $blocks = json_decode($blocks, true);
-            }
-            $made = SitePageBlocksTranslation::document(is_array($blocks) ? array_values($blocks) : [], $documentId, $language, $binding->limits['max_nodes']);
-        }
+        $content = $this->blocks->contentAt($schemaId, $binding->recordId, $record->revision, $language, $shown);
+        $made = is_string($content)
+            ? SitePageBlocksTranslation::of($content, $documentId, $language, $binding->limits['max_nodes'])
+            : SitePageBlocksTranslation::document($content, $documentId, $language, $binding->limits['max_nodes']);
         if (!isset($made['document'])) {
             return $refused($made['reason'], array_diff_key($made, ['reason' => true]));
         }
@@ -172,18 +164,12 @@ final readonly class DatabaseDocumentPorts
         $field[$language] = $document;
         $next = $values;
         $next[$binding->fieldKey] = $field;
-        if ($shown === SitePageBlocksGuard::BLOCKS) {
-            $next['content_mode'] = SitePagesStorage::CONTENT_MODE_TEXT;
-        }
         $guard = $this->blocks;
         try {
-            $written = $this->database->transaction(function () use ($guard, $binding, $record, $next, $actor, $shown, $schemaId, $language, $text): StorageWorkbenchRecord {
+            $written = $this->database->transaction(function () use ($guard, $binding, $record, $next, $actor, $shown, $schemaId, $language): StorageWorkbenchRecord {
                 $written = $this->workbench->updateRecord($binding->scopeRef, $binding->structureId, $binding->recordId,
                     $record->revision, $next, $actor, 'site-page-' . $shown . '-translation');
-                if ($text !== '') {
-                    // An older text under moved blocks is remembered too: with the form «Текст» the draft would seem to show it.
-                    $guard->moved($schemaId, $binding->recordId, $language, $text, $actor);
-                }
+                $guard->moved($schemaId, $binding->recordId, $record->revision, $language, $shown, $actor);
 
                 return $written;
             });
@@ -321,7 +307,7 @@ final readonly class DatabaseDocumentPorts
                 ? $refusal($language) : ($saving === null ? [] : $saving->refusals($binding, $actor, $language, $document, $current));
         }
 
-        return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations),
+        return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations, $this->blocks),
             $publishing, $keeping,
             $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null);
     }

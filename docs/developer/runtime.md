@@ -374,20 +374,33 @@ only the document, so a document made over the page's own content would silently
 | --- | --- | --- |
 | The editor's port, save and publish | refused `invalid`, nothing written | `replaces-page-blocks`, `replaces-page-text` |
 | Any publication (`SitePageRules::whyNotPublish()`, asked by the publication guard) | refused; a due schedule stays scheduled and is reported by the sweep | `site_page_document_replaces_blocks`, `site_page_document_replaces_text` |
+| Any publication of an emptied document over blocks that were moved, or where the site last showed a document | refused: the old blocks would come back unasked | `site_page_document_empty_over_blocks` |
 | The editor's page | a warning in place of the editor; held only in another language than the main one, a warning over the editor | — |
 
 Not held: a page out with a document, or taken down after one; a text with nothing a visitor sees; a language that is not
-out itself and only shows the main language's text; a `body` in a storage without `content_mode`. An empty document over
-blocks is no document and does not hold the page back; over a text it is refused.
+out itself and only shows the main language's text, or its blocks once they are moved there; a `body` in a storage without
+`content_mode`. An empty document over blocks that were never moved is no document and does not hold the page back; over a
+text it is refused.
 
 A person has two ways on, both on the editor's page: «Убрать черновик документа» and «Перевести»
 (`DatabaseDocumentPorts::translateBlocks()`), which writes a draft and publishes nothing. There is no «publish and replace
 the text anyway»; a person who does not need the text empties the «Текст» field in the page card.
 
-- Blocks are moved in the main language, and the draft's content form becomes «Текст».
-- A text is moved language by language and stays in the record. `SitePageBlocksGuard::moved()` writes a receipt
-  (`larena_storage_document_port_receipts`, intent `text.moved`, the text's SHA-256, the language, no client key, so the
-  sweep keeps it). A text changed after the move is held again.
+Each language is held, moved and published apart. A move writes the language's document and nothing else: `content_mode`,
+the blocks and the text stay in the record as they were, so a language with blocks of its own, or with none and the main
+language's shown, keeps showing them. The site, the search and the editor take the language's document first and the
+content form only without one. `SitePageBlocksGuard::moved()` remembers the move in a receipt
+(`larena_storage_document_port_receipts`, intent `blocks.moved` or `text.moved`, the content's SHA-256, the language, no
+client key, so the sweep keeps it). Content changed after the move is held again.
+
+A publication from the editor takes down a live language it has no document for only when that language shows nothing of its
+own: blocks or text on the site stay there at the revision they had. A SitePack
+carries the moves: a page's record line has `moved: [{locale, kind, sha256}]` for the content its site lets go out under
+the document, moved here or already shown with it (`SitePageBlocksGuard::marks()`). An import takes a mark over only when
+the hash is that of the content the same line brings (`carried()`), and no other write sets one. A page with a document over
+its own content and no such mark (a pack made before the marks, or a mark of another content) stays a draft: the plan and the
+finished run name the page, the language and the reason in their warnings (`site_page_document_replaces_blocks`,
+`site_page_document_replaces_text`). A database backup holds the receipts like every other table.
 
 `SitePageBlocksTranslation` moves what the site shows of the HTML: paragraphs, headings 2–4, lists, quotes, code, tables
 with a heading row or column, bold, italic, inline code, strikethrough, links and line breaks. It moves nothing at all, and

@@ -300,7 +300,7 @@ final class StorageSitePackSource
 
     /**
      * One record line, checked: `{id, state, owner_ref (optional), versions: [{revision, current, published_in, schema_version, values,
-     * localized, content_hash}], publication: [...], relations: [...]}`, versions in revision order, one current.
+     * localized, content_hash}], publication: [...], relations: [...], moved: [...] (optional)}`, versions in revision order, one current.
      *
      * @param array<string, mixed> $record
      * @return array<string, mixed>
@@ -317,6 +317,14 @@ final class StorageSitePackSource
                 || preg_match('/\A[a-z][a-z0-9_.:-]{1,190}\z/D', $record['owner_ref']) !== 1))) {
             throw new StorageRejected('storage_sitepack_record_invalid');
         }
+        $moved = $record['moved'] ?? [];
+        foreach (is_array($moved) ? $moved : throw new StorageRejected('storage_sitepack_record_invalid') as $mark) {
+            if (!is_array($mark) || count($mark) !== 3 || !is_string($mark['locale'] ?? null) || !in_array($mark['kind'] ?? null, ['blocks', 'text'], true)
+                || !is_string($mark['sha256'] ?? null) || preg_match('/\A[a-f0-9]{64}\z/D', $mark['sha256']) !== 1) {
+                throw new StorageRejected('storage_sitepack_record_invalid');
+            }
+        }
+        $record['moved'] = array_map(static fn (array $mark): array => ['locale' => $mark['locale'], 'kind' => $mark['kind'], 'sha256' => $mark['sha256']], array_values($moved));
         $previous = 0;
         $current = 0;
         foreach ($versions as $version) {

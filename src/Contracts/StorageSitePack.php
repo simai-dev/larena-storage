@@ -33,7 +33,9 @@ namespace Larena\Storage\Contracts;
  * storage_sitepack_add_missing_unsupported (not a pack of the site pages) and storage_sitepack_add_missing_too_large.
  * Warnings: reference_cleared, relation_dropped, user_missing_cleared, user_missing_set_to_importer,
  * file_missing_cleared, role_unknown, role_binding_skipped, list_target_unresolved, locale_left_out (`addMissing`
- * only: a translation into a language the site does not declare), rules_differ (a merge: the pack's write rules are
+ * only: a translation into a language the site does not declare), site_page_document_replaces_blocks and
+ * site_page_document_replaces_text (`publication: keep`: the page and language the subject names stay a draft, because a
+ * document lies over its own content and the pack has no mark that this content was moved into the editor), rules_differ (a merge: the pack's write rules are
  * not the target's; the records are written under the target's).
  *
  * Restore and adding: an import is the strict restore by default and refuses a site in use. With `addMissing`

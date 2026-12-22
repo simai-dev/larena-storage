@@ -12,6 +12,8 @@ use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 
 /**
  * A document element on Storage's own records: the `composition@1` field of one workbench record.
@@ -52,6 +54,7 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
         private readonly DocumentPortBinding $binding,
         private readonly string $actor,
         private readonly ?LocalizedValues $translations = null,
+        private readonly ?SitePageBlocksGuard $pageContent = null,
     ) {
     }
 
@@ -297,12 +300,17 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
 
     /**
      * Whether a live language the publication leaves out still has a page of its own: the main language (the
-     * binding's first: the record's own values are written in it), or a language whose live revision has translated
-     * fields. Where the translations cannot be read, only the main language stands.
+     * binding's first: the record's own values are written in it), a language whose live revision shows the site page's
+     * blocks or text without a document (its own or the main language's: they stay on the site until they are moved),
+     * or one whose live revision has translated fields. Where neither can be read, only the main language stands.
      */
     private function standsWithoutDocument(string $language, ?int $liveRevision): bool
     {
         if ($language === ($this->binding->languages[0] ?? null)) {
+            return true;
+        }
+        if ($liveRevision !== null && $this->binding->fieldKey === SitePagesStorage::DOCUMENT_FIELD
+            && $this->pageContent?->showsOwn($this->schemaId(), $this->binding->recordId, $liveRevision, $language) === true) {
             return true;
         }
         if ($this->translations === null || $liveRevision === null) {

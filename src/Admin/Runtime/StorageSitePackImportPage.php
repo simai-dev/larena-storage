@@ -37,7 +37,9 @@ final readonly class StorageSitePackImportPage
     /** Plan issue codes whose subject names something a person recognises (a language, a storage ID, a role). */
     private const array SUBJECTS = ['locale_not_declared', 'already_imported', 'structure_id_taken', 'role_unknown', 'role_binding_skipped',
         'encrypted_values_omitted', 'encrypted_values_decrypted', 'storage_sitepack_site_pages_fields_missing', 'storage_sitepack_site_pages_scope_mismatch', 'site_domain_taken',
-        'locale_left_out', 'storage_sitepack_add_missing_too_large'];
+        'locale_left_out', 'storage_sitepack_add_missing_too_large', ...self::HELD];
+    /** Warnings that stay true after the import: pages it did not put out. */
+    private const array HELD = ['site_page_document_replaces_blocks', 'site_page_document_replaces_text'];
     /** The value of a reference choice that leaves the storage of the same ID. */
     public const string SAME_ID = '__same__';
 
@@ -151,6 +153,12 @@ final readonly class StorageSitePackImportPage
                 'created' => self::number((int) ($counts['files_created'] ?? 0)),
                 'reused' => self::number((int) ($counts['files_reused'] ?? 0)),
             ]));
+            $held = array_values(array_filter(self::issues((is_array($run['plan'] ?? null) ? $run['plan'] : [])['warnings'] ?? null),
+                static fn (array $issue): bool => in_array($issue['code'], self::HELD, true)));
+            if ($held !== []) {
+                $parts[] = new AdminElement('div', ['data-larena-sitepack-import-held' => null], [
+                    AdminSfElement::alert($this->copy('held_pages'), 'warning'), $this->issueList('warnings', 'warning', $held)]);
+            }
             if ($structure !== '') {
                 $parts[] = new AdminElement('p', [], [new AdminElement('a', ['href' => $context['storage_path'].'/'.rawurlencode($structure), 'data-larena-sitepack-import-open' => null],
                     $this->text('open', ['storage' => $context['structures'][$structure] ?? $structure]))]);
