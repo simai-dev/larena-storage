@@ -26,7 +26,10 @@ namespace Larena\Storage\Contracts;
  *   answers (its table of licences names their clients): one statement, so neither side has a limit of ids, and the
  *   page, the total and `referenceCounts` are of the narrowed list. Refused on another connection
  *   (storage_record_search_subquery_connection_invalid) and with anything but one named column
- *   (storage_record_search_subquery_column_invalid), after the rights.
+ *   (storage_record_search_subquery_column_invalid), after the rights. The search asks the person's rights on the
+ *   records alone, never on what the query reads, so the query must not disclose what the person has no right to:
+ *   the list, its total and its counts are knowledge too («how many clients have a licence»). The package sees to it:
+ *   it asks its own right before it gives the search such a query.
  * - Archived records are left out; `includeArchived` takes them in, `onlyArchived` reads them alone (the archive).
  *
  * Needs `storage.record.list` and `storage.record.read` (a page carries the records' values as stored, every
