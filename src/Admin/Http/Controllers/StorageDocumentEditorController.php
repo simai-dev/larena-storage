@@ -20,6 +20,7 @@ use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\DocumentPort\DocumentPort;
 use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\DocumentPort\DocumentPortJson;
+use Larena\Storage\SitePage\SitePageBlocksGuard;
 use Larena\Ui\Frontend\SourceBackedComponentRegistry;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -72,7 +73,8 @@ final readonly class StorageDocumentEditorController
 
     /**
      * The page: the editor of the record's page document, or what keeps it from opening — a site page that shows its
-     * «Блоки страницы» is not opened in the editor (StorageDocumentEditor::blocksKept()).
+     * «Блоки страницы» or its «Текст» is not opened in the editor (StorageDocumentEditor::kept()). Held only in another
+     * language than its main one, it opens with a warning over the editor and that language's «Перевести».
      */
     public function page(Request $request, string $structure, string $record, string $field): View|Response
     {
@@ -89,18 +91,28 @@ final readonly class StorageDocumentEditorController
         $recordPath = $this->sectionPath() . '/' . rawurlencode($structure) . '?record_id=' . rawurlencode($record) . '&record_mode=view&record_page=1';
         $heading = $bound['record_title'] . ' — ' . $bound['field_label'];
 
-        $parts = [];
-        if ($this->editor->blocksKept($actor, $bound['binding']) !== []) {
-            // A page made of «Блоки страницы»: the editor does not read them yet and would open it empty, and its
+        $parts = [...$this->flashed($request), ...$this->draftFlashed($request)];
+        $languages = $bound['binding']->languages;
+        $kept = $this->editor->kept($actor, $bound['binding']);
+        $shown = $kept[$languages[0] ?? ''] ?? null;
+        $closed = $shown !== null || array_diff($languages, array_keys($kept)) === [];
+        if ($kept !== []) {
+            // A page made of «Блоки страницы» or of «Текст»: the editor does not read them and would open it empty, and its
             // publication would take the page's place on the site. The page says why instead of an editor.
-            $parts = [...$parts, ...$this->flashed($request), ...$this->draftFlashed($request)];
-            $parts[] = AdminSfElement::alert($this->word('blocks_kept'), 'warning', $this->word('blocks_kept_title'));
-            if ($rights['save']) {
-                $parts[] = $this->translatePanel($request, $base, $bound['binding']->languages[0] ?? '', $this->editor->hasDocument($actor, $bound['binding']));
+            $shown ??= reset($kept);
+            $parts[] = $closed ? AdminSfElement::alert($this->word($shown . '_kept'), 'warning', $this->word($shown . '_kept_title'))
+                : AdminSfElement::alert($this->word('other_kept', ['languages' => implode(', ', array_keys($kept))]), 'warning', $this->word('other_kept_title'));
+            foreach ($rights['save'] ? $kept : [] as $language => $content) {
+                // The blocks are moved in the main language only (DatabaseDocumentPorts::translateBlocks()).
+                if ($content === SitePageBlocksGuard::TEXT || $language === ($languages[0] ?? null)) {
+                    $parts[] = $this->translatePanel($request, $base, $language, $content, $this->editor->hasDocument($actor, $bound['binding'], $language));
+                }
             }
             if ($rights['save'] && $this->editor->draftKept($actor, $bound['binding'])) {
-                $parts[] = $this->clearPanel($request, $base);
+                $parts[] = $this->clearPanel($request, $base, $shown);
             }
+        }
+        if ($closed) {
             StorageSectionController::breadcrumbs($request, ['label' => $bound['structure_label']], $structure, $this->sectionPath(), $heading);
 
             return $this->views->make('larena-storage::admin.document-editor', [
@@ -111,7 +123,6 @@ final readonly class StorageDocumentEditorController
                 'content' => (new AdminElementDocumentRenderer())->tree(...$parts),
             ]);
         }
-        $parts = [...$parts, ...$this->flashed($request)];
         if (!$rights['save']) {
             $parts[] = AdminSfElement::alert($this->word('read_only'));
         }
@@ -137,8 +148,8 @@ final readonly class StorageDocumentEditorController
     }
 
     /**
-     * «Перевести»: the page's «Блоки страницы» as a draft of its document (StorageDocumentEditor::translateBlocks()), one
-     * page at a time, then back to the page: the editor opens the draft, or the page says why nothing was moved. A draft
+     * «Перевести»: the page's «Блоки страницы» or «Текст» as a draft of its document (StorageDocumentEditor::translateBlocks()),
+     * one page and one language (`language`; the first one held without it) at a time, then back to the page: the editor opens the draft, or the page says why nothing was moved. A draft
      * document already there is replaced only when the form asks (`replace`); a reader who may not save gets 403.
      */
     public function translate(Request $request, string $structure, string $record, string $field): RedirectResponse
@@ -151,14 +162,15 @@ final readonly class StorageDocumentEditorController
         if (is_string($bound)) {
             throw new NotFoundHttpException('storage_document_editor_unknown');
         }
-        $result = $this->editor->translateBlocks($actor, $bound['binding'], $request->input('replace') === '1');
+        $language = $request->input('language');
+        $result = $this->editor->translateBlocks($actor, $bound['binding'], $request->input('replace') === '1', is_string($language) && $language !== '' ? $language : null);
         if (($result['reason'] ?? null) === 'access-denied') {
             throw new AccessDeniedHttpException('storage_document_editor_denied');
         }
         $base = $this->sectionPath() . '/' . rawurlencode($structure) . '/' . rawurlencode($record) . '/document/' . rawurlencode($field);
         if ($request->hasSession()) {
             $request->session()->flash(self::FLASH, ($result['answer'] ?? null) === 'translated'
-                ? ['type' => 'success', 'text' => $this->word('translate.translated', ['nodes' => (string) $result['nodes']])]
+                ? ['type' => 'success', 'text' => $this->word(($result['content'] ?? null) === SitePageBlocksGuard::TEXT ? 'translate.translated_text' : 'translate.translated', ['nodes' => (string) $result['nodes']])]
                 : ['type' => 'danger', 'text' => $this->refusal($result)]);
         }
 
@@ -166,9 +178,9 @@ final readonly class StorageDocumentEditorController
     }
 
     /**
-     * «Убрать черновик документа»: the editor's document out of the draft of a page made of «Блоки страницы»
+     * «Убрать черновик документа»: the editor's document out of the draft of a page made of «Блоки страницы» or «Текст»
      * (StorageDocumentEditor::clearDraft()), asked to confirm first on the page, then back to the page saying what was
-     * done. The blocks and the revision out on the site stay; a reader who may not save the page gets 403.
+     * done. That content and the revision out on the site stay; a reader who may not save the page gets 403.
      */
     public function clearDraft(Request $request, string $structure, string $record, string $field): RedirectResponse
     {
@@ -369,21 +381,23 @@ final readonly class StorageDocumentEditorController
     }
 
     /**
-     * The «Перевести» panel of a page made of blocks: what it does, and its button; where the record already holds a
+     * The «Перевести» panel of a page made of blocks or text, one language: what it does, and its button; where the record already holds a
      * draft document, the button that replaces it and says so.
      */
-    private function translatePanel(Request $request, string $base, string $language, bool $hasDocument): AdminNode
+    private function translatePanel(Request $request, string $base, string $language, string $content, bool $hasDocument): AdminNode
     {
+        $id = 'storage-document-translate-' . $language;
         $token = $request->hasSession() ? (string) $request->session()->token() : '';
         $form = new AdminElement('form', ['method' => 'post', 'action' => $base . '/translate', 'data-larena-document-translate' => null], [
             new AdminElement('input', ['type' => 'hidden', 'name' => '_token', 'value' => $token, 'autocomplete' => 'off']),
+            new AdminElement('input', ['type' => 'hidden', 'name' => 'language', 'value' => $language]),
             ...($hasDocument ? [new AdminElement('input', ['type' => 'hidden', 'name' => 'replace', 'value' => '1'])] : []),
             AdminControls::submitNode($this->word($hasDocument ? 'translate.replace_button' : 'translate.button'), $hasDocument ? 'danger' : 'primary'),
         ]);
 
-        return new AdminElement('section', ['class' => 'larena-panel flex flex-col gap-1', 'aria-labelledby' => 'storage-document-translate'], [
-            new AdminElement('h2', ['id' => 'storage-document-translate'], $this->word('translate.title')),
-            new AdminElement('p', [], $this->word('translate.text', ['language' => $language])),
+        return new AdminElement('section', ['class' => 'larena-panel flex flex-col gap-1', 'aria-labelledby' => $id], [
+            new AdminElement('h2', ['id' => $id], $this->word('translate.title')),
+            new AdminElement('p', [], $this->word($content === SitePageBlocksGuard::TEXT ? 'translate.text_text' : 'translate.text', ['language' => $language])),
             ...($hasDocument ? [AdminSfElement::alert($this->word('translate.draft_exists'), 'warning')] : []),
             $form,
         ]);
@@ -416,10 +430,10 @@ final readonly class StorageDocumentEditorController
     }
 
     /**
-     * «Убрать черновик документа» of a page made of blocks whose draft keeps a document: what it does, and its button,
+     * «Убрать черновик документа» of a page made of blocks or text whose draft keeps a document: what it does, and its button,
      * which asks first (the Framework question window, data-larena-confirm-*).
      */
-    private function clearPanel(Request $request, string $base): AdminNode
+    private function clearPanel(Request $request, string $base, string $content): AdminNode
     {
         $token = $request->hasSession() ? (string) $request->session()->token() : '';
         $form = new AdminElement('form', ['method' => 'post', 'action' => $base . '/clear-draft', 'data-larena-document-clear-draft' => null,
@@ -431,7 +445,7 @@ final readonly class StorageDocumentEditorController
 
         return new AdminElement('section', ['class' => 'larena-panel flex flex-col gap-1', 'aria-labelledby' => 'storage-document-clear-draft'], [
             new AdminElement('h2', ['id' => 'storage-document-clear-draft'], $this->word('clear_draft.title')),
-            new AdminElement('p', [], $this->word('clear_draft.text')),
+            new AdminElement('p', [], $this->word($content === SitePageBlocksGuard::TEXT ? 'clear_draft.text_text' : 'clear_draft.text')),
             $form,
         ]);
     }

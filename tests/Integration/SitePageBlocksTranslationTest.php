@@ -105,6 +105,23 @@ storageViewExpect($refused([$text('<p>a</p><p>b</p>')], 4) === SitePageBlocksTra
     && SitePageBlocksTranslation::document([$text('<p>a</p><p>b</p>')], 'p', 'ru', 4)['nodes'] === 5, 'more nodes than the editor holds');
 storageViewExpect($refused([]) === SitePageBlocksTranslation::EMPTY && $refused([$text('<p> </p>')]) === SitePageBlocksTranslation::EMPTY, 'nothing to move');
 
+storageViewExpect($refused([$text('<p>a <iframe src="https://example.com/v"></iframe></p>')]) === SitePageBlocksTranslation::EMBED
+    && $refused([$text('<p>a</p><video src="/a.mp4"></video>')]) === SitePageBlocksTranslation::EMBED, 'a frame, a player: the site does not show them, the editor would drop them unseen');
+storageViewExpect($refused([$text('<p>a <img src="data:image/png;base64,AAAA"></p>')]) === SitePageBlocksTranslation::PICTURE, 'a picture the site leaves out');
+storageViewExpect($refused([$text('<pre>a <a href="/b">b</a></pre>')]) === SitePageBlocksTranslation::CODE && $refused([$text('<pre>a <strong>b</strong></pre>')]) === SitePageBlocksTranslation::CODE, 'a link or marks in code');
+storageViewExpect($refused([$text('<ul><li>a</li><ul><li>b</li></ul></ul>')]) === SitePageBlocksTranslation::LOSS, 'a list in a list with no item around it');
+storageViewExpect($refused([$text('<table><caption>Подпись</caption><tr><td>a</td></tr></table>')]) === SitePageBlocksTranslation::LOSS, 'words of a table outside its cells');
+storageViewExpect($refused([$text('<table><tr><td>a</td><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>')]) === SitePageBlocksTranslation::TABLE_HEAD, 'a heading cell in the middle');
+storageViewExpect($refused([$text('<li>a</li><li>b</li>')]) === SitePageBlocksTranslation::LOSS, 'items with no list');
+
+// What the table and the link keep: a heading row without a thead, a heading column, a break inside a link, a break in code.
+$headed = static fn (string $rows): string => $area(SitePageBlocksTranslation::document([$text('<table>' . $rows . '</table>')], 'p', 'ru'))[0]['props']['header'];
+storageViewExpect($headed('<tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr>') === 'row' && $headed('<tr><th>a</th><td>b</td></tr><tr><th>c</th><td>d</td></tr>') === 'column'
+    && $headed('<tr><th>a</th><th>b</th></tr><tr><th>c</th><td>d</td></tr>') === 'both', 'the heading cells of a table');
+$nodes = $area(SitePageBlocksTranslation::document([$text('<p><a href="/x">один<br>два</a></p><pre>a<br>b</pre>')], 'p', 'ru'));
+storageViewExpect($nodes[0]['data']['content'] === [['type' => 'link', 'href' => '/x', 'children' => [$plain('один')]], ['type' => 'break'], ['type' => 'link', 'href' => '/x', 'children' => [$plain('два')]]]
+    && $nodes[1]['data']['code'] === "a\nb", 'a break in a link and in code: ' . json_encode($nodes, JSON_UNESCAPED_UNICODE));
+
 // The port: a draft of the record, nothing published.
 $actor = 'actor:admin:editor';
 $scope = 'scope:site-main';
@@ -171,9 +188,9 @@ storageViewExpect($twice === ['answer' => 'refused', 'reason' => 'draft-exists']
 $replaced = $ports->translateBlocks($bindingOf($other->recordId), $actor, true);
 storageViewExpect($replaced['answer'] === 'translated' && $current($other->recordId)->values['content_mode'] === 'text', 'replaced when asked: ' . json_encode($replaced));
 
-// A page of text, and a page whose blocks hold a picture, are not moved.
-$plainPage = $workbench->createRecord($scope, 'workbench.site_pages', ['title' => 'Текст', 'content_mode' => 'text', 'body' => '<p>Текст</p>'], $actor);
-storageViewExpect($ports->translateBlocks($bindingOf($plainPage->recordId), $actor, false)['reason'] === 'not-blocks', 'a page of text');
+// A page with no content of its own, and a page whose blocks hold a picture, are not moved (a page of text: SitePageTextGuardTest).
+$plainPage = $workbench->createRecord($scope, 'workbench.site_pages', ['title' => 'Пустая', 'content_mode' => 'text', 'body' => '<p><br></p>'], $actor);
+storageViewExpect($ports->translateBlocks($bindingOf($plainPage->recordId), $actor, false)['reason'] === 'not-blocks', 'a page with an empty text');
 $picture = $workbench->createRecord($scope, 'workbench.site_pages', ['title' => 'Картинка', 'content_mode' => 'blocks', 'blocks' => [$text('<p><img src="https://example.com/a.png" alt="a"></p>')]], $actor);
 storageViewExpect($ports->translateBlocks($bindingOf($picture->recordId), $actor, false)['reason'] === SitePageBlocksTranslation::PICTURE
     && $current($picture->recordId)->revision === $picture->revision, 'a page with a picture keeps its blocks');

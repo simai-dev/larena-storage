@@ -361,3 +361,37 @@ and gets bound structures only for those (`role_dependency_undeclared`
 otherwise); `unsatisfied($scope)` names declared roles nothing satisfies.
 `StarterStructureRoles::fixtures()` gives one conforming structure per starter
 role. Registration, binding and migration are audited.
+
+## A site page's own content and the page editor
+
+A site page shows its document (`document`, `composition@1`) in a language when it has one; otherwise its own content:
+«Блоки страницы» (`blocks`) or «Текст» (`body`), whichever `SitePagesStorage::contentMode()` says. The page editor reads
+only the document, so a document made over the page's own content would silently take its place on the site.
+
+`SitePage\SitePageBlocksGuard` is the one rule for both kinds:
+
+| Where | What happens | Code |
+| --- | --- | --- |
+| The editor's port, save and publish | refused `invalid`, nothing written | `replaces-page-blocks`, `replaces-page-text` |
+| Any publication (`SitePageRules::whyNotPublish()`, asked by the publication guard) | refused; a due schedule stays scheduled and is reported by the sweep | `site_page_document_replaces_blocks`, `site_page_document_replaces_text` |
+| The editor's page | a warning in place of the editor; held only in another language than the main one, a warning over the editor | — |
+
+Not held: a page out with a document, or taken down after one; a text with nothing a visitor sees; a language that is not
+out itself and only shows the main language's text; a `body` in a storage without `content_mode`. An empty document over
+blocks is no document and does not hold the page back; over a text it is refused.
+
+A person has two ways on, both on the editor's page: «Убрать черновик документа» and «Перевести»
+(`DatabaseDocumentPorts::translateBlocks()`), which writes a draft and publishes nothing. There is no «publish and replace
+the text anyway»; a person who does not need the text empties the «Текст» field in the page card.
+
+- Blocks are moved in the main language, and the draft's content form becomes «Текст».
+- A text is moved language by language and stays in the record. `SitePageBlocksGuard::moved()` writes a receipt
+  (`larena_storage_document_port_receipts`, intent `text.moved`, the text's SHA-256, the language, no client key, so the
+  sweep keeps it). A text changed after the move is held again.
+
+`SitePageBlocksTranslation` moves what the site shows of the HTML: paragraphs, headings 2–4, lists, quotes, code, tables
+with a heading row or column, bold, italic, inline code, strikethrough, links and line breaks. It moves nothing at all, and
+says why, for a picture, embedded code, more than words in a table cell, heading cells elsewhere in a table, a link or
+marks in a code block, a part with no place in the editor, more than 200 nodes, or when the words of the result differ
+from the words the site shows. Markup the site itself does not show (colours, underline, a first-level heading's level,
+an address its link rule refuses) is not in the draft either; it stays in the record.
