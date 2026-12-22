@@ -539,6 +539,34 @@ try {
     $refusal = (new ReflectionMethod($port, 'reasonMessage'))->invoke($port, StorageEncryptionPolicy::KEY_UNAVAILABLE);
     assert($refusal === $ru['larena_storage']['section']['encryption']['errors']['storage_field_encryption_key_unavailable']);
 
+    // 6a. The card names as emptied only what it sent (a person changed it there). What it cannot send keeps its value: a
+    // field its condition hides, one of a type that is not installed any more, a read-only one, an encrypted one.
+    $cardId = 'workbench.contracts';
+    $workbench->put($cardId, [
+        $field('name', 'string', 10),
+        $field('kind', 'string', 20),
+        $field('until', 'date', 30, ['when' => ['visible' => ['field' => 'kind', 'op' => 'eq', 'value' => 'fixed']]]),
+        $field('signature', 'vendor.signature', 40),
+        $field('number', 'string', 50, ['readonly' => true]),
+        $field('passport', 'string', 60, $encrypted),
+    ]);
+    $held = ['name' => 'Договор', 'kind' => 'open', 'until' => '2026-12-31', 'signature' => ['ref' => 's-1'], 'number' => 'N-1', 'passport' => 'SEALED-BY-TEST'];
+    $contract = $workbench->createRecord('scope:alpha', $cardId, $held, $admin);
+    $kept = $contract->values;
+    $onCard = $drawn($port->raise($admin, 'scope:alpha', 'record.load', ['collection' => $cardId, 'record_id' => $contract->recordId, 'reason' => 'connected']));
+    assert(($onCard['until']['when']['visible']['value'] ?? null) === 'fixed' && ($onCard['number']['readonly'] ?? false) === true);
+    $onCardSave = static fn (array $values): array => $port->raise($admin, 'scope:alpha', 'record.save', ['collection' => $cardId, 'record_id' => $contract->recordId,
+        'revision' => $workbench->readRecord('scope:alpha', $cardId, $contract->recordId, $admin)->revision, 'values' => $values]);
+    $now = static fn (): array => $workbench->readRecord('scope:alpha', $cardId, $contract->recordId, $admin)->values;
+    $saved = $onCardSave(['name' => 'Договор 2']);
+    assert(($saved['answer'] ?? null) === 'applied', json_encode($saved, JSON_UNESCAPED_UNICODE));
+    assert($now() == ['name' => 'Договор 2'] + $kept, json_encode($now(), JSON_UNESCAPED_UNICODE));
+    $saved = $onCardSave(['name' => null]);
+    assert(($saved['answer'] ?? null) === 'applied' && $now() == array_diff_key($kept, ['name' => true]), json_encode($now(), JSON_UNESCAPED_UNICODE));
+    // A stale page that sends the read-only or the encrypted one empty changes neither.
+    $saved = $onCardSave(['name' => 'Договор 3', 'number' => '', 'passport' => '']);
+    assert(($saved['answer'] ?? null) === 'applied' && $now() == ['name' => 'Договор 3'] + $kept, json_encode($now(), JSON_UNESCAPED_UNICODE));
+
     // 7. «Показать»: only for a person with decrypt; one field of one record; the plaintext goes back as text and a
     // refusal says why, never with a value. The reveal is Storage's (it checks the right and audits).
     $revealed = new EncryptionTestRevealLog();

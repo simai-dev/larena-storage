@@ -106,9 +106,9 @@ function publishedSiteViewInstall(Connection $connection): void
  * @param (Closure(string): void)|null $siteRebuilds Hears the storages whose site витрина a structure change silenced or a read asked to rebuild.
  * @return array{workbench: Larena\Storage\Runtime\DatabaseStorageWorkbench, storage: Larena\Storage\Runtime\VersionedStorage, views: Larena\Storage\View\StorageViewSync, evolution: Larena\Storage\SchemaEvolution\DatabaseStorageSchemaEvolution, localized: DatabaseLocalizedValues, bare: DatabaseLocalizedValues, read: DatabaseReadContracts, reader: PublishedSiteViewReader, siteRead: DatabaseReadContracts, keys: PublishedKeyIndex, site: PublishedSiteViewIndex, publication: DatabasePublicationLifecycle, plain: DatabasePublicationLifecycle, keysOnly: DatabasePublicationLifecycle, checker: PublishedSiteViewChecker}
  */
-function publishedSiteViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?Closure $siteRebuilds = null, int $inlineBuildLimit = PublishedSiteViewIndex::INLINE_BUILD_LIMIT, ?LocaleFallbackResolver $chain = null): array
+function publishedSiteViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?Closure $siteRebuilds = null, int $inlineBuildLimit = PublishedSiteViewIndex::INLINE_BUILD_LIMIT, ?LocaleFallbackResolver $chain = null, ?Larena\Storage\Contracts\StorageSecurityEventSink $events = null): array
 {
-    $runtime = storageViewRuntime($connection, $ddl, $actor, $scopeRef);
+    $runtime = storageViewRuntime($connection, $ddl, $actor, $scopeRef, events: $events);
     $chain ??= new PublishedSiteViewChain();
     // The indexes read through the localized values that tell them of each write: they are made after them.
     $indexes = new PublishedSiteViewIndexes();

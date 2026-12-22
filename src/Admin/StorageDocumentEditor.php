@@ -163,6 +163,14 @@ final readonly class StorageDocumentEditor
         return $rights === null ? null : ['save' => $rights['save'] === true, 'publish' => $rights['publish'] === true];
     }
 
+    /** Whether the person may change the page in the editor: the editor's own right to save, as its address asks it. */
+    public function mayEdit(string $actor, string $structure, string $recordId, string $field): bool
+    {
+        $bound = $this->bind($actor, $structure, $recordId, $field);
+
+        return !is_string($bound) && ($this->rights($actor, $bound['binding'])['save'] ?? false);
+    }
+
     /**
      * The languages in which the element is a site page's document over content of its own the page shows, `blocks` or
      * `text` (DatabaseDocumentPorts::kept()): the port keeps no document there, and the editor is not opened on a page

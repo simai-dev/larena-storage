@@ -631,6 +631,23 @@ documentEditorExpect($taken['answer'] === 'applied' && is_string($taken['file'][
 // refuses is offered no «История» (the page gives the editor no record's page for them).
 documentEditorExpect($editorService->historyShown($editor, $bound['binding']) && $editorService->historyShown($reader, $bound['binding'])
     && !$editorService->historyShown($stranger, $bound['binding']), 'the history is offered to whom the record\'s page shows it');
+// The record card and the record's page lead to the editor whoever may save the page, and nobody else: a reader opens the
+// record without the link.
+$section = (new ReflectionClass(Larena\Storage\Admin\Http\Controllers\StorageSectionController::class))->newInstanceWithoutConstructor();
+$holder = new Container();
+$holder->instance(StorageDocumentEditor::class, $editorService);
+foreach (['container' => $holder, 'config' => new DocumentEditorConfig(), 'translator' => $words] as $name => $given) {
+    (new ReflectionProperty($section, $name))->setValue($section, $given);
+}
+$linksFor = static function (string $actor) use ($section, $record): array {
+    $request = Request::create('https://larena.test/admin/storage/workbench.pages');
+    $request->attributes->set('larena_access_actor', $actor);
+
+    return (new ReflectionMethod($section, 'documentEditorLinks'))->invoke($section, $request, 'workbench.pages', $record->recordId,
+        [['key' => 'title', 'type' => 'string'], ['key' => 'body', 'type' => 'composition', 'label' => 'Body']]);
+};
+documentEditorExpect(array_column($linksFor($editor), 'href') === [$base], 'the editor of the page has no link to it', $linksFor($editor));
+documentEditorExpect($linksFor($reader) === [] && $linksFor($stranger) === [], 'a person who may not change the page is led to its editor', $linksFor($reader));
 // 9. A picture of a page of a space (T-041, the author of В1): kept for the page's innermost space, protected, never
 // public; a person who may save the page and upload files (the right a space's author holds) adds it there, and only
 // there — on a page in no space the same person still needs filesystem.file.attach. The editor's address answers a

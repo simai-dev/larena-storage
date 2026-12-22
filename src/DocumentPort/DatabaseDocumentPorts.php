@@ -294,6 +294,9 @@ final readonly class DatabaseDocumentPorts
         $publishing = $check === null ? null : static fn (string $language, array $document): array => $check->refusals($binding, $language, $document);
         $keeping = $saving === null ? null : static fn (string $language, array $document, array $current): array => $saving->refusals($binding, $actor, $language, $document, $current);
         $kept = $this->kept($binding, $actor);
+        // A draft without a document: where the page shows its earlier content, the person is told that it is that content
+        // which stands in the way; else that there is nothing to publish yet.
+        $nothing = fn (array $languages): array => [['code' => DocumentPort::NOTHING_TO_PUBLISH, 'path' => '/values', 'message' => $this->word('nothing_to_publish')]];
         if ($kept !== []) {
             // The page's own content stays: no document is kept or put out in its place, whatever else the host checks.
             $refusal = fn (string $language): array => [$kept[$language] === SitePageBlocksGuard::TEXT
@@ -301,6 +304,12 @@ final readonly class DatabaseDocumentPorts
                     'reason' => SitePageBlocksGuard::REPLACES_TEXT, 'message' => $this->word('text_refused')]
                 : ['code' => SitePageBlocksGuard::PORT_CODE, 'path' => '/values/' . $language,
                     'reason' => SitePageBlocksGuard::REPLACES_BLOCKS, 'message' => $this->word('blocks_kept')]];
+            $nothing = static function (array $languages) use ($kept, $refusal, $nothing): array {
+                $held = array_values(array_filter($languages, static fn (string $language): bool => isset($kept[$language])));
+
+                return $held === [] ? $nothing($languages)
+                    : array_merge(...array_map(static fn (string $language): array => array_map(static fn (array $entry): array => $entry + ['language' => $language], $refusal($language)), $held));
+            };
             $publishing = static fn (string $language, array $document): array => isset($kept[$language])
                 ? $refusal($language) : ($check === null ? [] : $check->refusals($binding, $language, $document));
             $keeping = static fn (string $language, array $document, array $current): array => isset($kept[$language])
@@ -309,7 +318,8 @@ final readonly class DatabaseDocumentPorts
 
         return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations, $this->blocks),
             $publishing, $keeping,
-            $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null);
+            $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null,
+            $nothing);
     }
 
     /** The words a person is told, in the reader's language; the key itself where no translator answers. */

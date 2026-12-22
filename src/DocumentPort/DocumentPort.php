@@ -26,7 +26,8 @@ use Larena\Storage\SitePage\SitePageSpaces;
  *   their values, `null` removes one (never the main one); round trip: each value is stored as sent, the `simai:area`
  *   marks of a resolved document removed and every other key kept;
  * - history.list, restore (a new draft with an older revision's values), publish (the current draft, the languages
- *   that have a value), rollback (an earlier publication published again as a new one);
+ *   that have a value; with none, and none to take down, it is refused `invalid` with the diagnostic
+ *   `nothing-to-publish`), rollback (an earlier publication published again as a new one);
  * - a write with a `client_key` is remembered: the same key with the same input answers what it answered, the same key
  *   with other input is a conflict `idempotency-conflict`.
  *
@@ -48,6 +49,9 @@ final class DocumentPort
     public const PORT = 'simai.document-port';
 
     public const EDITION = '1.0.1';
+
+    /** The diagnostic of a publication refused because no language of the draft holds a document and none is to be taken down. */
+    public const NOTHING_TO_PUBLISH = 'nothing-to-publish';
 
     /** The digest of the conformance kit this server passes (port.json conformance.sha256, draft 3). */
     public const KIT_SHA256 = '6bf501e33b092a492688b6f88d61247d4bd58b45d03d7429adff8c94c5ade552';
@@ -77,6 +81,7 @@ final class DocumentPort
         private readonly ?\Closure $publishCheck = null,
         private readonly ?\Closure $saveCheck = null,
         private readonly ?\Closure $saveForm = null,
+        private readonly ?\Closure $nothingToPublish = null,
     ) {
     }
 
@@ -91,10 +96,13 @@ final class DocumentPort
      * @param (\Closure(string, array<string, mixed>): array<string, mixed>)|null $saveForm the host's form of a document
      *        as it is kept (DocumentSaveCanonical, for the person saving): the language and its document in, the
      *        document to keep out; asked before the size check and the save check
+     * @param (\Closure(list<string>): list<array<string, mixed>>)|null $nothingToPublish the host's words for a
+     *        publication of a draft without a document in any of the languages asked for: the languages in, the
+     *        diagnostics of the refusal out
      */
-    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null, ?\Closure $saveForm = null): self
+    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null, ?\Closure $saveForm = null, ?\Closure $nothingToPublish = null): self
     {
-        return new self($element, $store, null, $publishCheck, $saveCheck, $saveForm);
+        return new self($element, $store, null, $publishCheck, $saveCheck, $saveForm, $nothingToPublish);
     }
 
     /**
@@ -402,6 +410,14 @@ final class DocumentPort
         }
         $published = array_values(array_filter($languages ?? $element->languages,
             static fn (string $language): bool => array_key_exists($language, $current['values'])));
+        if ($published === [] && !$this->store()->takesDown()) {
+            // No language holds a document and none of the site's goes with it: nothing would change there, and an applied
+            // answer would say it did. The only document taken out is published as before: its language is taken down.
+            $why = $this->nothingToPublish === null ? [] : ($this->nothingToPublish)($languages ?? $element->languages);
+
+            return self::refused('invalid', ['diagnostics' => $why !== [] ? array_map(static fn (array $entry): array => ['severity' => 'error'] + $entry, $why)
+                : [['code' => self::NOTHING_TO_PUBLISH, 'severity' => 'error', 'path' => '/values']]], self::NOTHING_TO_PUBLISH);
+        }
         // A page the site would not show is not put out: the host's check names the blocks, the draft stays as saved.
         $kept = $this->notShown($published, $current['values']);
         if ($kept !== []) {

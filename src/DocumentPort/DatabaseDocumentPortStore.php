@@ -265,6 +265,23 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
             + ($times !== [] ? ['at' => $times[0]] : []) + ['languages' => $languages];
     }
 
+    public function takesDown(): bool
+    {
+        $site = $this->binding->siteScopeRef;
+        foreach ($site === null ? [] : $this->binding->languages as $language) {
+            $head = $this->publications->head($this->schemaId(), $this->binding->recordId, $site, $language);
+            if ($head === null || !$head->isPublished() || $this->standsWithoutDocument($language, $head->publishedRevision)) {
+                continue;
+            }
+            $row = $this->versions()->where('revision', $head->publishedRevision)->value('id');
+            if ($row === null || array_key_exists($language, $this->valuesAt((string) $row) ?? [])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @param list<string> $languages
      * @param array{intent: string, client_key: string, params_hash: string} $receipt

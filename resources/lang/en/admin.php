@@ -107,6 +107,7 @@ return [
             'text_kept_title' => 'This page has its earlier «Text»',
             'text_kept' => 'The page\'s content is in its «Text» field, and the editor does not read that field: it would show an empty sheet, and publishing from it would replace the text on the site. So the editor does not open here, and a document is not published over the text. Move the text into the page editor with the button below, or edit it as before: the page card → «Text». If something was already saved in the editor, take it out with «Remove the document draft» to publish the page with its earlier text.',
             'text_refused' => 'The page has its earlier «Text» in this language, and a document from the editor would replace it on the site. It is not saved or published until the text is moved: open the page in the editor again and press «Move into the page editor».',
+            'nothing_to_publish' => 'There is nothing to publish yet: the editor holds no saved document in any language. Add the content, save it and publish again.',
             'other_kept_title' => 'The page still has earlier content in other languages',
             'other_kept' => 'Languages: :languages. The editor does not show it: the sheet in that language is empty. A document in that language is not saved or published until the earlier content is moved into the page editor.',
             'translate' => [
@@ -663,6 +664,7 @@ return [
             'cell_required' => 'Fill in the required cells of every row.',
             'rows' => 'The rows do not fit the field\'s columns.',
             'requisites' => 'Check the requisites: a number fails its check digit or does not fit the others.',
+            'editor_only' => 'This field is changed only in its own editor. Here it can be viewed.',
             'invalid' => 'The value does not suit this field.',
         ],
         // An encrypted field («Шифровать», StorageEncryptedFields): what the section says about it and Storage's refusals.
