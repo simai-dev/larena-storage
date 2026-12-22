@@ -234,6 +234,20 @@ a disposable database on the local server named in the root's ignored
 heads, history and revisions back through a new connection, and drops the
 database.
 
+Every `test:mysql-*` command and `scripts/storage-bench.php` read that same
+file, in the `larena` directory beside the workspace. A clean copy has none
+there; name the file, do not copy it:
+
+```bash
+LARENA_STORAGE_MYSQL_TEST_ENV_FILE=/absolute/path/larena/.env.auth-mfa-mysql-test \
+  composer test:mysql-record-search
+```
+
+The path is absolute and the file keeps its name. It stays ignored by the git of
+its own directory and closed to everyone but its owner, as the default one. Once
+the variable is set, even to nothing, a file that cannot be used is an error with
+its path; the default file is not tried and nothing is skipped.
+
 ## Keys Stay Unique On Publish
 
 A key such as a page slug belongs to whoever routes by it, so the application

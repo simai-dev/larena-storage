@@ -23,6 +23,7 @@ use Larena\Storage\SchemaEvolution\DatabaseStorageSchemaEvolution;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
+require_once __DIR__ . '/../Support/mysql-env-file.php';
 require_once __DIR__ . '/StorageSchemaMigrationTableShapeTestSupport.php';
 
 final class StorageEvolutionMySqlAuthorizer implements ActorOperationAuthorizer
@@ -127,8 +128,8 @@ function storageEvolutionMySqlCommandStatus(array $command, string $cwd): int
  */
 function storageEvolutionMySqlCredentials(): array
 {
-    $root = dirname(__DIR__, 5) . '/larena';
-    $expectedPath = $root . '/.env.auth-mfa-mysql-test';
+    $expectedPath = larena_storage_mysql_env_file();
+    $root = dirname($expectedPath);
     $realPath = realpath($expectedPath);
     storageEvolutionMySqlExpect(is_string($realPath) && $realPath === $expectedPath, 'storage_mysql_env_path_invalid');
     storageEvolutionMySqlExpect(basename($realPath) === '.env.auth-mfa-mysql-test', 'storage_mysql_env_name_invalid');

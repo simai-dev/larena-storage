@@ -12,6 +12,7 @@ use Larena\Storage\Runtime\ScopedStorageWorkbenchSchemaIdentity;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
+require_once __DIR__ . '/../Support/mysql-env-file.php';
 
 function workbenchMigrationExpect(bool $condition, string $reason): void
 {
@@ -361,8 +362,7 @@ if (!is_string($optIn) || !filter_var($optIn, FILTER_VALIDATE_BOOL)) {
 }
 
 workbenchMigrationExpect(extension_loaded('pdo_mysql'), 'workbench_migration_pdo_mysql_missing');
-$root = dirname(__DIR__, 5) . '/larena';
-$envPath = realpath($root . '/.env.auth-mfa-mysql-test');
+$envPath = realpath(larena_storage_mysql_env_file());
 workbenchMigrationExpect(is_string($envPath) && basename($envPath) === '.env.auth-mfa-mysql-test', 'workbench_migration_env_path_invalid');
 workbenchMigrationExpect((fileperms($envPath) & 0o077) === 0, 'workbench_migration_env_permissions_unsafe');
 $env = workbenchMigrationParseEnv($envPath);
