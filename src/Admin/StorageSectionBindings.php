@@ -175,7 +175,17 @@ final class StorageSectionBindings
             $app->bound(\Larena\Storage\SitePage\SitePageRules::class) ? $app->make(\Larena\Storage\SitePage\SitePageRules::class) : null,
         ));
         $app->scopedIf(StoragePublicationQueue::class, static fn (Application $app): StoragePublicationQueue
-            => new StoragePublicationQueue($app->make(\Illuminate\Database\DatabaseManager::class)->connection()));
+            => new StoragePublicationQueue(
+                $app->make(\Illuminate\Database\DatabaseManager::class)->connection(),
+                // The admin names the sites whose settings the person may change; the records are of those they work in.
+                static function (string $site, ?string $actor) use ($app): bool {
+                    $actor ??= $app->bound('request')
+                        ? $app->make('request')->attributes->get((string) $app->make(ConfigRepository::class)->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'))
+                        : null;
+
+                    return is_string($actor) && $actor !== '' && $app->make(\Larena\Storage\Sites\SchemaSites::class)->worksInScope($actor, $site);
+                },
+            ));
         // «Шифрование» on a storage's settings page: the key's state from Storage's health and explain, never key material.
         $app->scopedIf(StorageEncryptionKeyStatus::class, static fn (Application $app): StorageEncryptionKeyStatus
             => new StorageEncryptionKeyStatus(

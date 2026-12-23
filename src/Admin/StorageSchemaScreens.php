@@ -62,6 +62,10 @@ final class StorageSchemaScreens
     public const READONLY = 'storage_schema_readonly';
     /** A related list's order: a field of the related schema (or the time of creation) and a direction. */
     public const RELATED_SORT = '/^([a-z][a-z0-9_]{0,63}|_created_at):(asc|desc)$/';
+    /** The scope a package's own page names for its lists: no site's. The one name a list takes that core does not know. */
+    public const PAGE_SCOPE = 'scope:site';
+    /** A scope's name as it is kept: a kind and an identifier, in small letters, with one colon and nothing around them. */
+    public const SCOPE_NAME = '/\A[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,119}\z/D';
     private const FIELD = '/^[a-z][a-z0-9_]{0,63}$/';
 
     /** @var array<string, array<string, mixed>> */

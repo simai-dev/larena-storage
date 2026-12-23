@@ -63,8 +63,15 @@ use Larena\Storage\Console\Commands\StorageSitePackImportCommand;
 use Larena\Storage\SitePack\StorageSitePackFileImports;
 use Larena\Storage\SitePack\StorageSitePackImportJob;
 use Larena\Access\Contracts\AccessSubjectDirectory;
+use Larena\Access\Contracts\WorkingSite;
 use Larena\Access\Runtime\ScopeMembershipQueryScopeProvider;
-use Larena\Core\Contracts\ScopeMembershipRegistry;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Storage\Sites\AccessWorkingSites;
+use Larena\Storage\Sites\OperationSites;
+use Larena\Storage\Sites\SchemaSites;
+use Larena\Storage\Sites\WorkingSites;
+use Larena\Core\Contracts\ScopeRegistry;
 use Larena\Core\SitePack\SitePackLimits;
 use Larena\Storage\Contracts\StorageSitePack;
 use Larena\Storage\SitePack\DatabaseStorageSitePack;
@@ -259,7 +266,7 @@ final class StorageServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(StructureRoleOperationHandlers::class, static function (Application $app): StructureRoleOperationHandlers {
-            return new StructureRoleOperationHandlers($app->make(StructureRoleRegistry::class));
+            return new StructureRoleOperationHandlers($app->make(StructureRoleRegistry::class), $app->make(OperationSites::class));
         });
 
         $this->app->singleton(DatabaseRecordRelations::class, static function (Application $app): DatabaseRecordRelations {
@@ -293,7 +300,7 @@ final class StorageServiceProvider extends ServiceProvider
         ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {
-            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class), self::spaceArea($app));
+            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class), self::spaceArea($app), $app->make(OperationSites::class));
         });
 
         $this->app->singleton(DatabaseLocalizedValues::class, static function (Application $app): DatabaseLocalizedValues {
@@ -321,7 +328,7 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->alias(DatabaseLocalizedValues::class, LocalizedValues::class);
 
         $this->app->singleton(LocaleOperationHandlers::class, static function (Application $app): LocaleOperationHandlers {
-            return new LocaleOperationHandlers($app->make(LocalizedValues::class), $app->make(LocaleFallbackResolver::class));
+            return new LocaleOperationHandlers($app->make(LocalizedValues::class), $app->make(LocaleFallbackResolver::class), $app->make(OperationSites::class));
         });
 
         $this->app->singleton(DatabasePublicationLifecycle::class, static function (Application $app): DatabasePublicationLifecycle {
@@ -357,6 +364,7 @@ final class StorageServiceProvider extends ServiceProvider
                     $app->make(PublishedSiteViewIndex::class),
                 ]),
                 self::recordWriteRules($app),
+                $app->make(SchemaSites::class),
             );
         });
         // The site витрина: the published public fields of each storage, one row per record and slot.
@@ -372,7 +380,7 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->alias(DatabasePublicationLifecycle::class, PublicationLifecycle::class);
 
         $this->app->singleton(PublicationOperationHandlers::class, static function (Application $app): PublicationOperationHandlers {
-            return new PublicationOperationHandlers($app->make(PublicationLifecycle::class), self::spaceArea($app));
+            return new PublicationOperationHandlers($app->make(PublicationLifecycle::class), self::spaceArea($app), $app->make(OperationSites::class));
         });
 
         $this->app->singleton(DatabaseReadContracts::class, static function (Application $app): DatabaseReadContracts {
@@ -447,6 +455,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(DatabaseStorageWorkbench::class),
             static fn (string $actor): string => $app->make(ScopeMembershipQueryScopeProvider::class)->scopeForActor($actor),
             $app->bound('translator') ? $app->make('translator') : null,
+            $app->make(SchemaSites::class),
         ));
         $this->app->singleton(SiteFirstRunContributor::class, static fn (Application $app): SiteFirstRunContributor => new SiteFirstRunContributor(
             $app->make(StarterSite::class),
@@ -481,7 +490,10 @@ final class StorageServiceProvider extends ServiceProvider
         $this->registerSitePages();
 
         $this->app->bindIf(BlockDocumentService::class, static fn (Application $app): BlockDocumentService => new StorageBackedBlockDocumentService(
-            $app->make(VersionedStorageContract::class),
+            // The documents of every site's pages are one schema: their service asks the site by the document.
+            self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class), $app->make(ShortTokenSchemas::class)->askingSites(
+                $app->make(SchemaSites::class)->except(StorageBackedBlockDocumentService::STORAGE_SCHEMA_ID),
+            )),
             $app->make(BlockDocumentAuthorization::class),
             $app->make(BlockDocumentFileInspector::class),
         ));
@@ -515,6 +527,7 @@ final class StorageServiceProvider extends ServiceProvider
             // A schema whose admin screen only reads (T-040): the screens exist only where larena/admin is composed.
             static fn (string $schemaId): bool => $app->bound(\Larena\Storage\Admin\StorageSchemaScreens::class)
                 && $app->make(\Larena\Storage\Admin\StorageSchemaScreens::class)->readonly($schemaId),
+            $app->make(OperationSites::class),
         ));
 
         // Storage serves its own handler references when an operation runs
@@ -558,7 +571,7 @@ final class StorageServiceProvider extends ServiceProvider
         $this->app->singletonIf(PublishedKeyPolicy::class, NoPublishedKeys::class);
         $this->app->singletonIf(RecordReadVisibility::class, AllRecordsVisible::class);
         $this->app->singleton(ReadContractOperationHandlers::class, static function (Application $app): ReadContractOperationHandlers {
-            return new ReadContractOperationHandlers($app->make(ReadContracts::class), $app->make(PublishedReadVisibility::class));
+            return new ReadContractOperationHandlers($app->make(ReadContracts::class), $app->make(PublishedReadVisibility::class), null, $app->make(OperationSites::class));
         });
 
         // The core registry is composed from a hard-coded provider list inside
@@ -662,7 +675,31 @@ final class StorageServiceProvider extends ServiceProvider
         // a package's provider fills, asked by every versioned storage, the record search and the schemas' screens.
         $this->app->singleton(ShortTokenSchemas::class, static fn (Application $app): ShortTokenSchemas => new ShortTokenSchemas(
             $app->make(DatabaseManager::class)->connection(),
+            sites: $app->make(SchemaSites::class),
         ));
+        // Whose storage a schema is, and whether a person works there: asked wherever a schema's records are reached.
+        $this->app->singleton(WorkingSites::class, static fn (Application $app): WorkingSites => new AccessWorkingSites(
+            static fn (string $contract): ?object => $app->bound($contract) ? $app->make($contract) : null,
+        ));
+        // Which rights the packages' own schemas take: a package's provider names them.
+        $this->app->singleton(PackageSchemaRights::class);
+        $this->app->singleton(SchemaSites::class, static fn (Application $app): SchemaSites => new SchemaSites(
+            $app->make(DatabaseManager::class)->connection(),
+            $app->make(WorkingSites::class),
+            static fn (string $scopeRef): ?string => $app->make(ScopeRefResolver::class)->resolve($scopeRef)?->dataRef(),
+            static fn (): array => array_map(static fn ($site): string => $site->dataRef(), $app->make(DatabaseScopeRegistry::class)->list(ScopeKind::Site, true)),
+            $app->make(PackageSchemaRights::class),
+            static function (string $actor, string $right) use ($app): bool {
+                try {
+                    $app->make(ActorOperationAuthorizer::class)->assertAllowed($actor, $right);
+                } catch (AccessMutationRejected) {
+                    return false;
+                }
+
+                return true;
+            },
+        ));
+        $this->app->singleton(OperationSites::class, static fn (Application $app): OperationSites => new OperationSites($app->make(SchemaSites::class)));
         $this->app->singleton(VersionedStorage::class, static fn (Application $app): VersionedStorage => self::versionedStorage($app, $app->make(ActorOperationAuthorizer::class)));
         $this->app->alias(VersionedStorage::class, VersionedStorageContract::class);
         // A package registers its own schemas with no person (from its migration or provider), through a versioned
@@ -711,7 +748,7 @@ final class StorageServiceProvider extends ServiceProvider
                 $app->make(QueryScopeProvider::class),
                 // The workbench's own copy of the versioned storage where people are limited to spaces (stage «Э1»):
                 // its record rights are asked as the workbench's narrowed ones for such a person (SpaceAreaRecordAuthorizer).
-                self::spaceArea($app) === null ? $app->make(VersionedStorageContract::class)
+                self::spaceArea($app) === null ? $app->make(VersionedStorage::class)
                     : self::versionedStorage($app, new SpaceAreaRecordAuthorizer($app->make(ActorOperationAuthorizer::class), $app->make(SpaceRecordArea::class))),
                 $app->make(StorageSchemaEvolutionOwnerPolicyRegistry::class),
                 is_string($app->make('config')->get('app.key'))
@@ -798,18 +835,20 @@ final class StorageServiceProvider extends ServiceProvider
                     return $app->make(DurableQueueDispatcher::class)->dispatch($request)->jobId;
                 },
                 // The site the person works in: an export carries its publication states, an import goes into it.
+                // One who works in no site is refused. The baseline's site is taken for an installation that has no site
+                // yet and for Larena's own actor, who works in none.
                 siteOf: static function (string $actor) use ($app): string {
-                    if ($app->bound(ScopeMembershipRegistry::class)) {
-                        try {
-                            $scope = $app->make(ScopeMembershipRegistry::class)->defaultScopeOf($actor);
-                            if ($scope !== null) {
-                                return $scope->ref->toString();
-                            }
-                        } catch (\Throwable) {
-                        }
+                    $access = $app->bound(WorkingSite::class) ? $app->make(WorkingSite::class) : null;
+                    $works = $access instanceof WorkingSite ? $access->siteOf($actor) : throw new StorageRejected(AccessWorkingSites::UNAVAILABLE);
+                    $site = $works === null ? null : $app->make(ScopeRefResolver::class)->resolve($works);
+                    if ($site !== null) {
+                        return $site->ref->toString();
+                    }
+                    if ($works === null && (in_array($actor, SchemaSites::INTERNAL, true) || $app->make(ScopeRegistry::class)->list(ScopeKind::Site, true) === [])) {
+                        return 'site:' . ScopeBaselineInstaller::DEFAULT_SITE_IDENTIFIER;
                     }
 
-                    return 'site:' . ScopeBaselineInstaller::DEFAULT_SITE_IDENTIFIER;
+                    throw new StorageRejected('storage_sitepack_site_invalid');
                 },
                 fileImports: $app->make(StorageSitePackFileImports::class),
                 localized: $app->make(LocalizedValues::class),
@@ -1415,7 +1454,7 @@ final class StorageServiceProvider extends ServiceProvider
         );
     }
 
-    private static function versionedStorage(Application $app, ActorOperationAuthorizer $authorizer): VersionedStorage
+    private static function versionedStorage(Application $app, ActorOperationAuthorizer $authorizer, ?ShortTokenSchemas $schemas = null): VersionedStorage
     {
         /** @var DatabaseManager $database */
         $database = $app->make(DatabaseManager::class);
@@ -1439,7 +1478,7 @@ final class StorageServiceProvider extends ServiceProvider
             // And whether the record lies in an archived space, which takes no write.
             self::recordWriteRules($app),
             // Through another server's short token, only the schemas their packages opened.
-            $app->make(ShortTokenSchemas::class),
+            $schemas ?? $app->make(ShortTokenSchemas::class),
             // A page document keeps only the blocks' data sources its writer may choose, whoever writes it (the host
             // binds the check: Root's bridge to Layout's source port); read at the write.
             static fn (): ?\Larena\Storage\Contracts\CompositionWriteCheck => $app->bound(\Larena\Storage\Contracts\CompositionWriteCheck::class)

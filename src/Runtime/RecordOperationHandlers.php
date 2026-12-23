@@ -25,6 +25,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\Sites\OperationSites;
 use Larena\Storage\View\StorageViewProjector;
 use stdClass;
 use Throwable;
@@ -119,6 +120,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         private ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
         /** @var (Closure(string): bool)|null whether a schema's admin screen only reads (T-040); without it none does */
         private ?Closure $readonlySchemas = null,
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
     ) {
     }
 
@@ -126,11 +129,12 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
      * Refuses a schema closed to the caller's short token before anything about the schema or its records is read
      * (T-039): through such a token a closed schema answers the same refusal whether it, or a record in it, exists.
      *
+     * @param string $operation the operation the caller asks for: a package's schema takes the right its package named for it
      * @throws \Larena\Access\Exceptions\AccessMutationRejected storage_schema_closed_to_short_token
      */
-    public function assertSchemaReachable(string $actor, string $schemaId): void
+    public function assertSchemaReachable(string $actor, string $schemaId, string $operation = self::READ): void
     {
-        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId, OperationSites::actionOf($operation));
     }
 
     /**
@@ -212,8 +216,9 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         // First of all, before a head or a record is looked up: a closed schema answers one refusal (T-039).
         $schemaId = $context->metadata['schema_id'] ?? null;
         if (is_string($schemaId)) {
-            $this->assertSchemaReachable($context->actorId, $schemaId);
+            $this->assertSchemaReachable($context->actorId, $schemaId, $descriptor->name);
         }
+        $this->sites->assert($descriptor, $context);
         if ($descriptor->name === self::READ) {
             return $this->read($context);
         }

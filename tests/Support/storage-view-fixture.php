@@ -11,6 +11,7 @@ use Larena\Property\Runtime\PropertyTypeRegistry;
 use Larena\Storage\Contracts\StorageSchemaEvolutionOwnerContext;
 use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
 use Larena\Storage\Runtime\StorageMetrics;
@@ -141,9 +142,10 @@ function storageViewInstall(Connection $connection): void
  * @param Closure(string): bool|null $fieldChangeJobs Queues a field change; without it every change runs inline.
  * @param int $inlineViewBuildLimit Up to this many records a list builds a витрина that is not ready; above it, refuses.
  * @param list<string> $readers other people of the scope, who may not change a structure
+ * @param ShortTokenSchemas|null $schemas whose schemas are whose; without it everybody reaches every schema
  * @return array{workbench: DatabaseStorageWorkbench, storage: VersionedStorage, views: StorageViewSync, evolution: DatabaseStorageSchemaEvolution}
  */
-function storageViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?StorageMetrics $metrics = null, ?Closure $viewBuilds = null, ?Closure $fieldChangeJobs = null, int $inlineFieldChangeLimit = DatabaseStorageWorkbench::INLINE_FIELD_CHANGE_LIMIT, int $inlineViewBuildLimit = DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT, array $readers = [], ?StorageSecurityEventSink $events = null): array
+function storageViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?StorageMetrics $metrics = null, ?Closure $viewBuilds = null, ?Closure $fieldChangeJobs = null, int $inlineFieldChangeLimit = DatabaseStorageWorkbench::INLINE_FIELD_CHANGE_LIMIT, int $inlineViewBuildLimit = DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT, array $readers = [], ?StorageSecurityEventSink $events = null, ?ShortTokenSchemas $schemas = null): array
 {
     $metrics ??= new StorageMetrics();
     $properties = PropertyTypeRegistry::builtIns();
@@ -151,7 +153,7 @@ function storageViewRuntime(Connection $connection, StorageViewDdl $ddl, string 
     $events ??= new NullStorageSecurityEventSink();
     $views = new StorageViewSync($connection, new StorageViewRegistry($connection, 0.0), $ddl);
     $cursorKey = 'storage-view-fixture-cursor-key-minimum-32-bytes';
-    $storage = new VersionedStorage($connection, $properties, $access, $events, $access, $cursorKey, null, $views, $metrics);
+    $storage = new VersionedStorage($connection, $properties, $access, $events, $access, $cursorKey, null, $views, $metrics, shortTokenSchemas: $schemas ?? new ShortTokenSchemas());
     $policies = new StorageSchemaEvolutionOwnerPolicyRegistry();
     $policies->protect(
         'larena/storage',

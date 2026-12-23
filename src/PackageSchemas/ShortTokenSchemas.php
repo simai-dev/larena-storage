@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Access\Integration\Auth\MachineIssuedTokenCeiling;
 use Larena\Storage\Contracts\StoragePackageSchemas;
+use Larena\Storage\Sites\SchemaSites;
 use Throwable;
 
 /**
@@ -33,6 +34,9 @@ use Throwable;
  * the request, carried into the jobs queued under it), the same the machine subjects' ceiling is asked by. Only a person
  * without a password is ever issued such a token (Auth's issueShort), so an administrator, who signs in with one, is
  * never limited here. The person's rights are asked as before; this only adds «and the schema is open».
+ *
+ * The same question carries the schema's site ({@see SchemaSites}): a person who works in one site reaches the storages
+ * of that site. The token's answer comes first.
  */
 final class ShortTokenSchemas
 {
@@ -61,8 +65,9 @@ final class ShortTokenSchemas
      *        mark (MachineIssuedTokenCeiling::issuerFor()) by default
      * @param (Closure(): bool)|null $anyInForce whether any such mark is in force in the request or the job, whoever's;
      *        Access's (MachineIssuedTokenCeiling::capture()) by default
+     * @param SchemaSites $sites whose storage a schema is; without it nobody is asked about sites
      */
-    public function __construct(private readonly ?ConnectionInterface $database = null, ?Closure $issuerOf = null, ?Closure $anyInForce = null)
+    public function __construct(private readonly ?ConnectionInterface $database = null, ?Closure $issuerOf = null, ?Closure $anyInForce = null, private readonly SchemaSites $sites = new SchemaSites())
     {
         $this->issuerOf = $issuerOf ?? static fn (string $actor): ?string => class_exists(MachineIssuedTokenCeiling::class)
             ? MachineIssuedTokenCeiling::issuerFor($actor)
@@ -127,8 +132,39 @@ final class ShortTokenSchemas
         }
     }
 
-    /** Whether the person reaches the schema's records: always, unless limited and the schema is not open. */
-    public function reaches(string $actor, string $schemaId): bool
+    /**
+     * Whether the person reaches the schema's records: the schema is open to them, and is of a site they work in or takes a right they hold.
+     *
+     * @param PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE $action what is done with the records
+     */
+    public function reaches(string $actor, string $schemaId, string $action = PackageSchemaRights::READ): bool
+    {
+        return $this->openTo($actor, $schemaId) && $this->sites->reaches($actor, $schemaId, $action);
+    }
+
+    /**
+     * reaches() of a list, with the person asked about once.
+     *
+     * @param list<string> $schemaIds
+     * @param PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE $action
+     * @return list<string>
+     */
+    public function reached(string $actor, array $schemaIds, string $action = PackageSchemaRights::READ): array
+    {
+        return $this->sites->reached($actor, $this->limited($actor) ? array_values(array_filter($schemaIds, $this->isOpen(...))) : $schemaIds, $action);
+    }
+
+    /** The same question asked of other sites ({@see SchemaSites::except()}); what is open stays this registry's. */
+    public function askingSites(SchemaSites $sites): self
+    {
+        $asking = new self($this->database, $this->issuerOf, $this->anyInForce, $sites);
+        $asking->opened = &$this->opened;
+
+        return $asking;
+    }
+
+    /** Always, unless the person is limited and the schema is not open. */
+    private function openTo(string $actor, string $schemaId): bool
     {
         return !$this->limited($actor) || $this->isOpen($schemaId);
     }
@@ -156,11 +192,17 @@ final class ShortTokenSchemas
         }
     }
 
-    /** @throws AccessMutationRejected storage_schema_closed_to_short_token */
-    public function assertReachable(string $actor, string $schemaId): void
+    /**
+     * @param PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE $action what is done with the records
+     * @throws AccessMutationRejected storage_schema_closed_to_short_token; access_denied without the right its package named
+     * @throws \Larena\Storage\Exceptions\StorageRejected storage_schema_unknown: the schema is not there, or is another
+     *         site's; storage_package_schema_rights_undeclared
+     */
+    public function assertReachable(string $actor, string $schemaId, string $action = PackageSchemaRights::READ): void
     {
-        if (!$this->reaches($actor, $schemaId)) {
+        if (!$this->openTo($actor, $schemaId)) {
             throw new AccessMutationRejected(self::REFUSAL);
         }
+        $this->sites->assertSchema($actor, $schemaId, $action);
     }
 }

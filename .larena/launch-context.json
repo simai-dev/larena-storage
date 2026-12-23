@@ -602,7 +602,18 @@
     "src/Contracts/StorageWorkbenchRecordChange.php",
     "src/Admin/StorageRecordForm.php",
     "tests/Admin/StorageRecordCardEditorFieldsTest.php",
-    "tests/Integration/SitePageBlocksLanguagesTest.php"
+    "tests/Integration/SitePageBlocksLanguagesTest.php",
+    "src/PackageSchemas/PackageSchemaRights.php",
+    "src/Runtime/StructureRoleOperationHandlers.php",
+    "src/Sites/AccessWorkingSites.php",
+    "src/Sites/OperationSites.php",
+    "src/Sites/SchemaSites.php",
+    "src/Sites/WorkingSites.php",
+    "tests/Unit/RecordsOfSiteTest.php",
+    "tests/Integration/StorageRecordChangeOfSiteTest.php",
+    "tests/Integration/StorageSchemaListScopeMySqlTest.php",
+    "tests/Integration/StorageSchemaListScopeTest.php",
+    "tests/Support/schema-list-scope-cases.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

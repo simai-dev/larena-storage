@@ -72,7 +72,8 @@
 # `storage_record_unknown_field`, `storage_record_field_invalid`,
 # `storage_record_values_invalid`, `request_invalid`; 403
 # `storage_schema_readonly` (a write of a record whose schema's admin screen only
-# reads, T-040); and REST's own 401, 403
+# reads, T-040) and `storage_package_schema_rights_undeclared` (the package that
+# owns the schema has not named the right of the action); and REST's own 401, 403
 # `access_denied`, 422 `request_validation_failed` (with the violated paths) and
 # 429.
 #

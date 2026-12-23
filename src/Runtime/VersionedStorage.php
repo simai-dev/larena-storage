@@ -36,6 +36,7 @@ use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
@@ -301,6 +302,17 @@ final readonly class VersionedStorage implements VersionedStorageContract
         return $this->metrics->timeWrite('purge', fn (): int => $this->purgeVersions($current, $actor, $correlationId));
     }
 
+    /**
+     * The question every read and write here asks, for a caller that looks a record up by itself before it comes here.
+     *
+     * @param PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE $action
+     * @throws StorageRejected|\Larena\Access\Exceptions\AccessMutationRejected as {@see ShortTokenSchemas::assertReachable()}
+     */
+    public function assertReachable(string $actor, string $schemaId, string $action = PackageSchemaRights::READ): void
+    {
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId, $action);
+    }
+
     public function readAdminVersion(
         StorageRecordVersionRef $ref,
         string $actor,
@@ -392,7 +404,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $this->assertActor($actor);
         $reason = $this->changeReason($reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
-        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId, PackageSchemaRights::CREATE);
         $this->assertDataWrite($schema, $values, StorageDataWrites::CREATE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
@@ -504,7 +516,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.create');
-        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId, PackageSchemaRights::CREATE);
         /** @var array<string, mixed> $lastValues */
         $lastValues = $versions[count($versions) - 1];
         $this->assertDataWrite($schema, $lastValues, StorageDataWrites::CREATE);
@@ -665,7 +677,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId, PackageSchemaRights::CHANGE);
         $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
 
         return $this->writeNextVersion(
@@ -698,7 +710,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $reason = $this->changeReason($reason);
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.' . $operation);
-        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId, PackageSchemaRights::ARCHIVE);
         // Restoring is a change of the record; archiving is not asked: it brings the site back within the limit.
         if ($operation === 'restore') {
             $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
@@ -724,7 +736,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             throw new StorageRejected('storage_record_history_prune_invalid');
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->shortTokenSchemas->assertReachable($actor, $schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId, PackageSchemaRights::CHANGE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         sort($recordIds, SORT_STRING);
 
@@ -873,7 +885,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
             $expected[$ref->recordId] = $ref->revision;
         }
         $this->authorizer->assertAllowed($actor, 'storage.record.purge');
-        $this->shortTokenSchemas->assertReachable($actor, (string) $schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, (string) $schemaId, PackageSchemaRights::ARCHIVE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
         $recordIds = array_map('strval', array_keys($expected));
         sort($recordIds, SORT_STRING);
@@ -1544,7 +1556,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         }
         $this->assertReasonGiven($schema, $reason);
         $this->authorizer->assertAllowed($actor, 'storage.record.update');
-        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId);
+        $this->shortTokenSchemas->assertReachable($actor, $schema->schemaId, PackageSchemaRights::CHANGE);
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {

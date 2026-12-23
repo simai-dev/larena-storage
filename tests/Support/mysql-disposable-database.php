@@ -10,8 +10,9 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * A throwaway MySQL database for an opt-in test, on the local server named by the
- * root's ignored, owner-only .env.auth-mfa-mysql-test. The database name is random
- * and allowlisted, and it is dropped when the test ends, even on failure.
+ * root's ignored, owner-only .env.auth-mfa-mysql-test, or by the same file of another
+ * root (LARENA_STORAGE_MYSQL_ENV_FILE). The database name is random and allowlisted,
+ * and it is dropped when the test ends, even on failure.
  */
 function larena_storage_mysql_expect(bool $condition, string $reason): void
 {
@@ -20,12 +21,19 @@ function larena_storage_mysql_expect(bool $condition, string $reason): void
     }
 }
 
+function larena_storage_mysql_env_file(): string
+{
+    $named = getenv('LARENA_STORAGE_MYSQL_ENV_FILE');
+
+    return is_string($named) && $named !== '' ? $named : dirname(__DIR__, 5) . '/larena/.env.auth-mfa-mysql-test';
+}
+
 /** @return array{host: string, port: int, username: string, password: string} */
 function larena_storage_mysql_credentials(): array
 {
-    $root = dirname(__DIR__, 5) . '/larena';
-    $path = $root . '/.env.auth-mfa-mysql-test';
-    larena_storage_mysql_expect(realpath($path) === $path, 'storage_mysql_env_path_invalid');
+    $path = larena_storage_mysql_env_file();
+    $root = dirname($path);
+    larena_storage_mysql_expect(basename($path) === '.env.auth-mfa-mysql-test' && realpath($path) === $path, 'storage_mysql_env_path_invalid');
     $ignored = proc_close(proc_open(['git', 'check-ignore', '--quiet', '--', '.env.auth-mfa-mysql-test'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root));
     larena_storage_mysql_expect($ignored === 0, 'storage_mysql_env_not_ignored');
     $permissions = fileperms($path);
@@ -57,12 +65,17 @@ function larena_storage_mysql_disposable_database(string $prefix): array
     larena_storage_mysql_expect(preg_match('/^larena_storage_[a-z_]+_test_$/', $prefix) === 1, 'storage_mysql_prefix_invalid');
     $credentials = larena_storage_mysql_credentials();
     $database = $prefix . bin2hex(random_bytes(6));
-    $server = new PDO(
-        sprintf('mysql:host=%s;port=%d;charset=utf8mb4', $credentials['host'], $credentials['port']),
-        $credentials['username'],
-        $credentials['password'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
-    );
+    try {
+        $server = new PDO(
+            sprintf('mysql:host=%s;port=%d;charset=utf8mb4', $credentials['host'], $credentials['port']),
+            $credentials['username'],
+            $credentials['password'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+        );
+    } catch (PDOException $failure) {
+        // The server's own words name the account.
+        throw new RuntimeException('storage_mysql_connection_failed_' . $failure->getCode());
+    }
     $server->exec('CREATE DATABASE `' . $database . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
     $dropped = false;
     $drop = static function () use ($server, $database, &$dropped): void {

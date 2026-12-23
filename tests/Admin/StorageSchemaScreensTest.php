@@ -26,7 +26,11 @@ use Larena\Storage\Admin\StorageSchemaDataviewPort;
 use Larena\Storage\Admin\StorageSchemaPropertyViewPort;
 use Larena\Storage\Admin\StorageSchemaRecords;
 use Larena\Storage\Admin\StorageSchemaScreens;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
+use Larena\Storage\Sites\SchemaSites;
+use Larena\Storage\Sites\WorkingSites;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/bootstrap.php';
@@ -354,6 +358,52 @@ try {
     $listMainWith = $strictList->raise($actor, $scope, 'registration.strict_entity', 'record.mutate', ['record_ids' => [$beta], 'action_id' => 'make_primary',
         'revisions' => [$beta => $revisionNow('registration.strict_entity', $beta)], 'reason' => 'Основное сменилось']);
     storageViewExpect($listMainWith['answer'] === 'applied' && $main($beta), 'with a reason the list makes it main: ' . json_encode($listMainWith));
+
+    // 8. The rights the package names for its schema: until it names one, the list and the card refuse in words.
+    $translator->words['larena-storage::admin.schema_screens.rights_undeclared'] = 'Пакет ещё не назвал право';
+    $registered = $storage->registerSchemaVersion(['schema_id' => 'registration.packaged', 'owner_package' => 'larena/registration', 'fields' => [$field('name', 'string', true)]], null, $actor)->ref;
+    $connection->table('larena_storage_schema_versions')->where('schema_id', 'registration.packaged')->update(['created_by' => 'system:package:larena/registration']);
+    $screens->register(['schema_id' => 'registration.packaged', 'label' => 'Записи пакета', 'fields' => ['name' => 'Название'], 'owner_prefix' => 'packaged:']);
+    $packaged = $storage->create('packaged:1', $registered, ['name' => 'Запись'], $actor)->ref()->recordId;
+    $portsWith = static function (PackageSchemaRights $rights) use ($connection, $screens, $storage, $search, $access, $translator, $lists, $labels, $exceptions): array {
+        $nowhere = new class implements WorkingSites {
+            public function worksIn(string $subjectRef, string $siteRef): bool
+            {
+                return false;
+            }
+
+            public function worksInEverySite(string $subjectRef): bool
+            {
+                return false;
+            }
+        };
+        $asked = new ShortTokenSchemas($connection, null, null, new SchemaSites($connection, $nowhere, static fn (string $scope): ?string => null, static fn (): array => [], $rights, static fn (string $who, string $right): bool => true));
+        $own = new StorageSchemaRecords($screens, $storage, $search, $access, $translator, $asked);
+
+        return [new StorageSchemaDataviewPort($own, $lists, $labels, $translator, $exceptions), new StorageSchemaPropertyViewPort($own, new AdminRecordLayoutStore(\Larena\Setting\Runtime\ViewSettings::on($connection)))];
+    };
+    $refused = ['answer' => 'refused', 'reason' => PackageSchemaRights::UNDECLARED, 'message' => 'Пакет ещё не назвал право'];
+    $same = static fn (array $answer): bool => array_intersect_key($answer, $refused) === $refused;
+    $at = ['collection' => 'registration.packaged', 'record_id' => $packaged];
+    $batch = ['action_id' => 'archive', 'record_ids' => [$packaged], 'revisions' => [$packaged => 1]];
+    [$unnamedList, $unnamedCard] = $portsWith(new PackageSchemaRights());
+    foreach (['query.change' => ['sequence' => 1, 'query' => []], 'view.create_record' => [], 'bulk.apply_selected' => $batch] as $intent => $payload) {
+        $said = $unnamedList->raise($actor, $scope, 'registration.packaged', $intent, $payload);
+        storageViewExpect($same($said), $intent . ' says why: ' . json_encode($said, JSON_UNESCAPED_UNICODE));
+    }
+    $said = $unnamedCard->raise($actor, $scope, 'record.load', $at);
+    storageViewExpect($same($said), 'the card says why: ' . json_encode($said, JSON_UNESCAPED_UNICODE));
+    // Read is named and the archive is not: the record is read, and its archive is refused in words.
+    $named = new PackageSchemaRights();
+    $named->declare('larena/registration', 'registration.packaged', read: 'registration.packaged.read', change: 'registration.packaged.update');
+    [$namedList, $namedCard] = $portsWith($named);
+    $said = $namedList->raise($actor, $scope, 'registration.packaged', 'query.change', ['sequence' => 1, 'query' => []]);
+    storageViewExpect($said['answer'] === 'applied' && $said['data']['total'] === 1 && !in_array('record.delete', $said['data']['records'][0]['actions'], true), 'the named read: ' . json_encode($said));
+    storageViewExpect($namedCard->raise($actor, $scope, 'record.load', $at)['record']['actions'] === ['record.edit'], 'the card offers the edit alone');
+    foreach (['view.create_record' => [], 'bulk.apply_selected' => $batch, 'record.mutate' => $batch] as $intent => $payload) {
+        $said = $namedList->raise($actor, $scope, 'registration.packaged', $intent, $payload);
+        storageViewExpect($same($said), $intent . ' says why: ' . json_encode($said, JSON_UNESCAPED_UNICODE));
+    }
 
     echo "StorageSchemaScreensTest passed.\n";
 } finally {

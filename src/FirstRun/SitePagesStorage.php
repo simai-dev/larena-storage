@@ -13,6 +13,7 @@ use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
 use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Storage\SitePage\SitePageSeo;
+use Larena\Storage\Sites\SchemaSites;
 
 /**
  * The site pages as an ordinary storage (larena-specs docs/architecture/2026-10-29-sites-work-plan.md, step 1.4;
@@ -107,12 +108,16 @@ final readonly class SitePagesStorage
         'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',
     ];
 
-    /** @param Closure(string): string $scopeForActor The scope the person works in, the one the storage section lists. */
+    /**
+     * @param Closure(string): string $scopeForActor The scope the person works in, the one the storage section lists.
+     * @param SchemaSites|null $sites whether a person works in the site of a storage; without it nobody is asked
+     */
     public function __construct(
         private Connection $connection,
         private DatabaseStorageWorkbench $workbench,
         private Closure $scopeForActor,
         private ?Translator $translator = null,
+        private ?SchemaSites $sites = null,
     ) {
     }
 
@@ -156,13 +161,19 @@ final readonly class SitePagesStorage
      * Every storage bound to the pages role with `slug` and `content_mode` localized, and `target` and `order_index`
      * out of the forms (COMPUTED_FIELDS), as a structure version where one is needed. Each storage reports `localized`, `already` or, where the person may not change it, `refused`: a
      * refusal stops nothing, and the command run by someone who may finishes the rest. Without $write it only tells.
+     * A person is told of and changes the storages of the sites they work in; the others are not in the report. Larena's
+     * own actor (`system:`) stands for the installation.
      *
      * @return list<array{schema_id: string, state: string, reason_code?: string}>
      */
     public function localizeAddressFields(string $actor, ?string $correlationId = null, bool $write = true): array
     {
         $report = [];
+        $person = !str_starts_with($actor, 'system:');
         foreach ($this->pageStorages() as $storage) {
+            if ($person && $this->sites !== null && !$this->sites->worksInScope($actor, $storage['scope_ref'])) {
+                continue;
+            }
             try {
                 $structure = $this->workbench->structureForUpgrade($storage['scope_ref'], $storage['structure_id']);
                 $changed = false;

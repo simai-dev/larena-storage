@@ -313,7 +313,7 @@ try {
     $a = $storage->create('le:a', $entities, ['client' => 'c1', 'name' => 'Альфа', 'is_main' => true], $actor)->ref();
     $b = $storage->create('le:b', $entities, ['client' => 'c1', 'name' => 'Бета', 'is_main' => false], $actor)->ref();
     $before = count($audit->reasons('storage.record.updated'));
-    $made = $schemaList->raise($actor, $scope, 'registration.legal_entity', 'record.mutate', ['record_ids' => [$b->recordId], 'action_id' => 'make_primary',
+    $made = $schemaList->raise($actor, StorageSchemaScreens::PAGE_SCOPE, 'registration.legal_entity', 'record.mutate', ['record_ids' => [$b->recordId], 'action_id' => 'make_primary',
         'revisions' => [$b->recordId => $b->revision], 'reason' => 'Сменилось основное']);
     storageViewExpect($made['answer'] === 'applied' && array_slice($audit->reasons('storage.record.updated'), $before) === ['Сменилось основное', 'Сменилось основное'],
         'make_primary from the list: ' . json_encode($made));
@@ -326,12 +326,12 @@ try {
     $c = $storage->create('le:c', $entities, ['client' => 'c2', 'name' => 'Гамма', 'is_main' => false], $actor)->ref();
     $d = $storage->create('le:d', $entities, ['client' => 'c2', 'name' => 'Дельта', 'is_main' => false], $actor)->ref();
     $batch = ['action_id' => 'archive', 'record_ids' => [$c->recordId, $d->recordId], 'revisions' => [$c->recordId => $c->revision, $d->recordId => $d->revision]];
-    $confirm = $schemaList->raise($actor, $scope, 'registration.legal_entity', 'bulk.apply_selected', $batch)['data']['confirm']['digest'];
-    $tooLong = $schemaList->raise($actor, $scope, 'registration.legal_entity', 'bulk.apply_selected', $batch + ['confirm' => $confirm, 'reason' => $long]);
+    $confirm = $schemaList->raise($actor, StorageSchemaScreens::PAGE_SCOPE, 'registration.legal_entity', 'bulk.apply_selected', $batch)['data']['confirm']['digest'];
+    $tooLong = $schemaList->raise($actor, StorageSchemaScreens::PAGE_SCOPE, 'registration.legal_entity', 'bulk.apply_selected', $batch + ['confirm' => $confirm, 'reason' => $long]);
     storageViewExpect($tooLong['answer'] === 'refused' && $tooLong['reason'] === 'storage_record_reason_invalid'
         && !StorageSchemaRecords::archived($records->read('registration.legal_entity', $c->recordId, $actor)), 'a reason too long archives none of the batch');
     $before = count($audit->reasons('storage.record.deleted'));
-    $applied = $schemaList->raise($actor, $scope, 'registration.legal_entity', 'bulk.apply_selected', $batch + ['confirm' => $confirm, 'reason' => 'Ликвидированы']);
+    $applied = $schemaList->raise($actor, StorageSchemaScreens::PAGE_SCOPE, 'registration.legal_entity', 'bulk.apply_selected', $batch + ['confirm' => $confirm, 'reason' => 'Ликвидированы']);
     storageViewExpect($applied === ['answer' => 'applied', 'count' => 2] && array_slice($audit->reasons('storage.record.deleted'), $before) === ['Ликвидированы', 'Ликвидированы'],
         'the batch from a declared schema\'s list: ' . json_encode($applied));
 

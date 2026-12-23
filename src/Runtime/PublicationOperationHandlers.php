@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\PublicationTransition;
 use Larena\Storage\Exceptions\PublicationRejected;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\Sites\OperationSites;
 
 /**
  * The eight publication operations.
@@ -37,6 +38,8 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
         // A person limited to spaces (stage «Э1»): publishes, unpublishes and schedules the pages of their area only,
         // and runs no sweep (it publishes whatever is due, anywhere). Without it nobody is limited.
         private ?SpaceRecordArea $area = null,
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
     )
     {
     }
@@ -135,6 +138,7 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
         $this->assertInArea($descriptor, $context);
 
         return match ($descriptor->name) {
@@ -188,6 +192,7 @@ final readonly class PublicationOperationHandlers implements OperationProposalHa
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
         $this->assertInArea($descriptor, $context);
         $transitions = [
             'storage.publication.publish' => 'publish',

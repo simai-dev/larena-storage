@@ -9,6 +9,7 @@ use Illuminate\Contracts\Translation\Translator;
 use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Admin\Runtime\AdminDataviewCells;
+use Larena\Core\Contracts\ScopeRefResolver;
 use Larena\Property\Contracts\PropertyFieldDefinition;
 use Larena\Property\Contracts\PropertyReferenceLabelResolver;
 use Larena\Property\Contracts\PropertyRenderContext;
@@ -20,6 +21,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
+use Larena\Storage\Sites\SchemaSites;
 use Throwable;
 
 /**
@@ -53,6 +55,8 @@ final readonly class StorageSchemaDataviewPort
         private StorageReferenceLabelResolver $labels,
         private Translator $translator,
         ExceptionHandler $exceptions,
+        private ?SchemaSites $sites = null,
+        private ?ScopeRefResolver $scopes = null,
     ) {
         $this->projector = new PropertyDisplayProjector(PropertyTypeRegistry::builtIns());
         $this->views = new DataviewListIntents($lists, $translator, $exceptions,
@@ -75,6 +79,10 @@ final readonly class StorageSchemaDataviewPort
         if (!$this->records->declared($schemaId)) {
             return ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];
         }
+        if (!$this->takesScope($actor, $scope)) {
+            return ['answer' => 'refused', 'reason' => 'access_denied']
+                + ($intent === 'query.change' && is_int($payload['sequence'] ?? null) ? ['sequence' => $payload['sequence']] : []);
+        }
         if ($intent === 'query.change') {
             $sequence = $payload['sequence'] ?? null;
 
@@ -84,7 +92,7 @@ final readonly class StorageSchemaDataviewPort
         try {
             $this->records->structure($scope, $schemaId, $actor);
         } catch (Throwable) {
-            return ['answer' => 'refused', 'reason' => 'access_denied'];
+            return $this->records->undeclared($actor, 'storage.record.list', $schemaId) ?? ['answer' => 'refused', 'reason' => 'access_denied'];
         }
         // A `readonly` screen's records are only read here (T-040): its writes are refused before anything is looked up.
         if (in_array($intent, ['bulk.apply_selected', 'record.mutate'], true) && $this->records->readonly($schemaId)) {
@@ -100,9 +108,26 @@ final readonly class StorageSchemaDataviewPort
             'preferences.save' => $this->views->preferences($actor, $scope, $schemaId, $payload),
             'view.save_shared' => $this->views->view($actor, $scope, $schemaId, 'view.save', ['target' => 'shared'] + $payload),
             'view.create_record' => is_string($this->records->screen($schemaId)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $schemaId)
-                ? ['answer' => 'applied'] : ['answer' => 'unavailable', 'reason' => 'record_create_unavailable'],
+                ? ['answer' => 'applied']
+                : $this->records->undeclared($actor, 'storage.record.create', $schemaId) ?? ['answer' => 'unavailable', 'reason' => 'record_create_unavailable'],
             default => ['answer' => 'unavailable', 'reason' => 'capability-not-provided'],
         };
+    }
+
+    /**
+     * The scope a page names: a site the person works in, or the packages' own page name, which is no site's
+     * ({@see StorageSchemaScreens::PAGE_SCOPE}). A name core does not know is no scope.
+     */
+    private function takesScope(string $actor, string $scope): bool
+    {
+        if (preg_match(StorageSchemaScreens::SCOPE_NAME, $scope) !== 1) {
+            return false;
+        }
+        if ($this->scopes?->resolve($scope) === null) {
+            return $scope === StorageSchemaScreens::PAGE_SCOPE;
+        }
+
+        return $this->sites === null || $this->sites->worksInScope($actor, $scope);
     }
 
     /**
@@ -139,7 +164,7 @@ final readonly class StorageSchemaDataviewPort
         try {
             $structure = $this->records->structure($scope, $schemaId, $actor);
         } catch (Throwable) {
-            return ['answer' => 'refused', 'reason' => 'access_denied'] + $echoSequence;
+            return ($this->records->undeclared($actor, 'storage.record.list', $schemaId) ?? ['answer' => 'refused', 'reason' => 'access_denied']) + $echoSequence;
         }
         $fields = $structure->fields;
         // The toolbar's filters in Storage's shape, each checked against its field's operators; one that does not fit
@@ -281,7 +306,7 @@ final readonly class StorageSchemaDataviewPort
     private function archiveSelected(string $actor, string $schemaId, array $payload): array
     {
         if (!$this->records->may($actor, 'storage.record.delete', $schemaId)) {
-            return ['answer' => 'refused', 'reason' => 'bulk_archive_denied'];
+            return $this->records->undeclared($actor, 'storage.record.delete', $schemaId) ?? ['answer' => 'refused', 'reason' => 'bulk_archive_denied'];
         }
         $ids = $payload['record_ids'] ?? null;
         $revisions = $payload['revisions'] ?? null;
@@ -353,7 +378,13 @@ final readonly class StorageSchemaDataviewPort
             default => false,
         };
         if (!$allowed) {
-            return ['answer' => 'refused', 'reason' => 'action_denied'];
+            $undeclared = $active ? match ($action) {
+                'edit', 'make_primary', 'record.make_primary' => $this->records->undeclared($actor, 'storage.record.update', $schemaId),
+                'delete', 'archive' => $this->records->undeclared($actor, 'storage.record.delete', $schemaId),
+                default => null,
+            } : null;
+
+            return $undeclared ?? ['answer' => 'refused', 'reason' => 'action_denied'];
         }
         $reason = DataviewListIntents::changeReason($payload);
         if ($reason === false) {

@@ -637,7 +637,7 @@ try {
     $schemaLabels = static fn (): StorageReferenceLabelResolver => new StorageReferenceLabelResolver($scopes, $access,
         new AdministratorLabelReader(new PersistentAdminIdentityStore($connection), $access), $inspector, new StorageRecordReferences($workbench, $schemaRecords));
     $schemaLists = new DataviewListPreferences($access, $workbench, new PersistentSettingRuntime($values, $connection), $values, ViewConfigStore::on($connection), $schemaRecords);
-    $askSchema = static fn (string $who, int $perPage): array => (new StorageSchemaDataviewPort($schemaRecords, $schemaLists, $schemaLabels(), $translator, $exceptions))
+    $askSchema = static fn (string $who, int $perPage): array => (new StorageSchemaDataviewPort($schemaRecords, $schemaLists, $schemaLabels(), $translator, $exceptions, scopes: $access))
         ->raise($who, $scope, 'catalog.bundle_item', 'query.change', ['sequence' => 1, 'query' => ['page' => 1, 'per_page' => $perPage]]);
     // The first list of a schema builds its list table, and so do the first reads of its targets; that is not what an answer costs.
     $askSchema($actor, 30);

@@ -556,8 +556,15 @@ value stays the sign with `present: false`.
   and lists answer as before. The package writes such records itself.
   `readonly` is a property of the admin screen: without larena/admin no screen is
   declared, and REST writes are limited by the Access rights alone.
+- 403 `storage_package_schema_rights_undeclared` — the package that owns the schema
+  has not named the right this action takes (`PackageSchemaRights::declare()`,
+  `docs/developer/runtime.md`): until it does, only a person who works in every
+  site has it. With the right named and not held, `access_denied`.
 - 404: `storage_schema_unknown`, `storage_record_unknown` (a record of another
-  schema among them).
+  schema among them). A person who works in one site works with the records of
+  that site: another site's schema or record is not there for them.
+- 409 `storage_working_site_unavailable` — larena/access is older than this
+  Storage and does not say where a person works (`Larena\Access\Contracts\WorkingSite`).
 - 409 of the list, history, archive and restore: `storage_record_search_not_ready`,
   `storage_record_already_archived`, `storage_record_not_archived`,
   `storage_record_transition_unavailable`.
