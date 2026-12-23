@@ -231,6 +231,10 @@ try {
         === ['answer' => 'applied', 'count' => 1], 'archived');
     storageViewExpect($query()['data']['total'] === 4 && $query(['include_archived' => true])['data']['total'] === 5, 'the archived record leaves the list');
 
+    // A record that is not there is said in words, not by the reason's code alone.
+    $gone = $raise('registration.client', 'record.open', ['record_ids' => ['record-' . str_repeat('0', 32)]]);
+    storageViewExpect([$gone['reason'], $gone['message'] ?? null] === ['record_unknown', $translator->get('larena-storage::admin.section.record_unknown')], json_encode($gone));
+
     // 4. «Сделать основным» as a row action of the legal entities listed under the client.
     $under = $query(['filters' => ['client' => ['operator' => 'in', 'values' => [$client]]]], 'registration.legal_entity');
     $byId = array_column($under['data']['records'], null, 'id');

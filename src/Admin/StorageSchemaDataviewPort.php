@@ -393,7 +393,7 @@ final readonly class StorageSchemaDataviewPort
         $id = $ids[0];
         $version = $this->readOrNull($schemaId, $id, $actor);
         if ($version === null) {
-            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+            return ['answer' => 'refused', 'reason' => 'record_unknown', 'message' => $this->translator->get('larena-storage::admin.section.record_unknown')];
         }
         $action = $intent === 'record.open' ? 'view' : ($payload['action_id'] ?? null);
         $active = !StorageSchemaRecords::archived($version);

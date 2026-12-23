@@ -15,6 +15,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\HtmlString;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageSitePackImports;
 use Larena\Admin\Runtime\AdminElement;
 use Larena\Admin\Runtime\AdminElementDocumentRenderer;
@@ -383,7 +384,7 @@ final readonly class StorageSitePackImportController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('larena_admin_storage_sitepack_actor_missing');
+            throw new StorageSignedOut();
         }
 
         return $actor;

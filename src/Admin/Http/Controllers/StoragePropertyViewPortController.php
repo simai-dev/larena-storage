@@ -8,8 +8,8 @@ use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Larena\Admin\Contracts\PropertyViewHostPortGateway;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StoragePropertyViewPort;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Throwable;
 
 /** The Framework property view of a Storage section record (simai.property-view-port 1.0.0). */
@@ -27,7 +27,7 @@ final readonly class StoragePropertyViewPortController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('storage_property_port_actor_missing');
+            throw new StorageSignedOut();
         }
         $scope = $request->input('scope_ref');
         $intent = $request->input('intent');

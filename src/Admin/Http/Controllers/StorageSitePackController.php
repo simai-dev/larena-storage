@@ -11,6 +11,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Redirector;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageSitePackExports;
 use Larena\Storage\Admin\Runtime\StorageSitePackPanel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -167,7 +168,7 @@ final readonly class StorageSitePackController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('larena_admin_storage_sitepack_actor_missing');
+            throw new StorageSignedOut();
         }
 
         return $actor;

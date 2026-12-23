@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin\Http\Controllers;
 
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Container\Container;
@@ -1781,7 +1782,8 @@ final readonly class StorageSectionController
             'query.change' => $this->schemaQuery($selected, $payload, $configure, $migrate),
             // The field's name opens it in the record panel; the page opens the panel once the port says so.
             'record.open' => $this->schemaField($selected, (string) ((is_array($payload['record_ids'] ?? null) ? $payload['record_ids'] : [])[0] ?? '')) !== null
-                ? self::portAnswer(['answer' => 'applied']) : self::portAnswer(['answer' => 'refused', 'reason' => 'record_unknown']),
+                ? self::portAnswer(['answer' => 'applied']) : self::portAnswer(['answer' => 'refused', 'reason' => 'record_unknown',
+                    'message' => $this->translator->get('larena-storage::admin.section.field_unknown')]),
             'record.reorder' => $configure ? $this->schemaReorder($request, $selected, $payload) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
             'record.set' => $configure ? $this->schemaSet($request, $selected, $payload, $migrate) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
             'record.mutate' => $migrate ? $this->schemaRemove($request, $selected, $payload) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
@@ -2497,7 +2499,7 @@ final readonly class StorageSectionController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('larena_admin_storage_section_actor_missing');
+            throw new StorageSignedOut();
         }
 
         return $actor;

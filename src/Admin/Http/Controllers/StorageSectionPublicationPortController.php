@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin\Http\Controllers;
 
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Http\JsonResponse;
@@ -12,7 +13,6 @@ use Illuminate\Routing\Router;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Admin\StorageSectionPublicationActions;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Throwable;
 
 /**
@@ -67,7 +67,7 @@ final readonly class StorageSectionPublicationPortController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('storage_publication_port_actor_missing');
+            throw new StorageSignedOut();
         }
         $intent = $request->json('intent');
         $payload = $request->json('payload');

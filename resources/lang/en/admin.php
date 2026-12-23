@@ -890,6 +890,10 @@ return [
             'axis' => 'Records',
             'note' => 'How many records were added to this storage each day. Archived records count too; records deleted for good do not. Days follow the site\'s time (:zone).',
         ],
+        // A row of the list, or a field of the storage, that is not there or is not this person's.
+        'record_unknown' => 'There is no such record, or it is not available to you. Refresh the list.',
+        'field_unknown' => 'The storage no longer has this field. Refresh the page.',
+        'signed_out' => 'You are not signed in to the admin. Sign in and try again.',
         // The list refuses a longer search with these words instead of a bare refusal.
         'search_too_long' => 'Search is limited to :max characters. Shorten the query.',
         // What the list says about its sort (StorageSortHint): a large list sorted by a field without an index of its own,

@@ -627,7 +627,7 @@ final readonly class StorageWorkbenchDataviewPort
         try {
             $record = $this->storage->readRecord($scope, $structureId, $id, $actor);
         } catch (Throwable) {
-            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+            return ['answer' => 'refused', 'reason' => 'record_unknown', 'message' => $this->translator->get('larena-storage::admin.section.record_unknown')];
         }
         $action = $intent === 'record.open' ? 'view' : ($payload['action_id'] ?? null);
         $permissions = is_array($base['permissions'] ?? null) ? $base['permissions'] : [];

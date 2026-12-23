@@ -890,6 +890,10 @@ return [
             'axis' => 'Записей',
             'note' => 'Сколько записей добавили в это хранилище за каждый день. Архивные записи тоже считаются, удалённые насовсем — нет. Дни — по времени сайта (:zone).',
         ],
+        // A row of the list, or a field of the storage, that is not there or is not this person's.
+        'record_unknown' => 'Такой записи нет, или она вам недоступна. Обновите список.',
+        'field_unknown' => 'Такого поля в хранилище уже нет. Обновите страницу.',
+        'signed_out' => 'Вы не вошли в админку. Войдите и повторите.',
         // The list refuses a longer search with these words instead of a bare refusal.
         'search_too_long' => 'Поиск не длиннее :max символов. Сократите запрос.',
         // What the list says about its sort (StorageSortHint): a large list sorted by a field without an index of its own,
