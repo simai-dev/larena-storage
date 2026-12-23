@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Larena\Storage\Admin\Http\Controllers;
 
 use Illuminate\Contracts\Config\Repository as Config;
+use Illuminate\Contracts\Translation\Translator;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Routing\Redirector;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -14,7 +18,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 /**
  * A storage's records as CSV (owner decision 2026-10-19: export now, import later): the records the list shows,
  * with its search, filters and sort, in the columns the person sees. The rows come through the list's own port,
- * so the rights, the scope and the filters are the list's; at most EXPORT_LIMIT rows.
+ * so the rights, the scope and the filters are the list's. The file holds every record the list finds or is not made:
+ * past EXPORT_LIMIT records, and for a query that cannot be read whole, the person is told so on the list.
  */
 final readonly class StorageWorkbenchExportController
 {
@@ -22,25 +27,31 @@ final readonly class StorageWorkbenchExportController
 
     private const EXPORT_LIMIT = 10_000;
 
-    public function __construct(private StorageWorkbenchDataviewPort $port, private Config $config) {}
+    public const MAX_QUERY_BYTES = 65_536;
 
-    public function __invoke(Request $request, string $structure): StreamedResponse
+    public function __construct(private StorageWorkbenchDataviewPort $port, private Config $config, private Redirector $redirector, private Translator $translator) {}
+
+    public function __invoke(Request $request, string $structure): StreamedResponse|RedirectResponse|JsonResponse
     {
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (! is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
             throw new AccessDeniedHttpException('storage_export_actor_missing');
         }
-        $scope = $request->query('scope_ref');
+        $scope = $request->input('scope_ref');
         if (! is_string($scope) || preg_match('/^scope:[a-z][a-z0-9_.:-]{0,184}$/D', $scope) !== 1
             || preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/D', $structure) !== 1) {
             throw new HttpException(422, 'storage_export_request_invalid');
         }
-        $query = $this->query($request->query('query'));
+        if (! self::readable($request->input('query'))) {
+            return $this->refused($request, $structure, 'export_query_unreadable');
+        }
+        $query = $this->query($request->input('query'));
 
+        $limit = max(1, (int) $this->config->get('larena-admin.storage_section.export_rows', self::EXPORT_LIMIT));
         $columns = null;
         $rows = [];
-        for ($page = 1; count($rows) < self::EXPORT_LIMIT; $page++) {
+        for ($page = 1; count($rows) <= $limit; $page++) {
             // The export only pages on: no count, and the end is the first short page.
             $answer = $this->port->raise($actor, $scope, $structure, 'query.change', ['sequence' => $page,
                 'query' => $query + ['page' => $page, 'per_page' => self::PAGE, 'count' => 'skip']]);
@@ -62,7 +73,10 @@ final readonly class StorageWorkbenchExportController
                 break;
             }
         }
-        $rows = array_slice($rows, 0, self::EXPORT_LIMIT);
+        // More than the file holds: a part of the list would look like all of it.
+        if (count($rows) > $limit) {
+            return $this->refused($request, $structure, 'export_too_many', $limit);
+        }
         // In the order the person arranged; a choice is written as the label they see, not its stored value.
         usort($columns, static fn (array $a, array $b): int => ($a['order'] ?? 0) <=> ($b['order'] ?? 0));
         $labels = [];
@@ -97,14 +111,38 @@ final readonly class StorageWorkbenchExportController
         ]);
     }
 
+    /** Whether the list's query can be read whole: none at all is the whole list, one cut or broken is not. */
+    public static function readable(mixed $raw): bool
+    {
+        if ($raw === null || $raw === '') {
+            return true;
+        }
+        $query = is_string($raw) && strlen($raw) <= self::MAX_QUERY_BYTES ? json_decode($raw, true) : null;
+
+        // A search longer than the list takes (100 signs) would be cut and find other records.
+        return is_array($query) && (! is_string($query['search'] ?? null) || mb_strlen($query['search']) <= 100);
+    }
+
+    /** Back on the list, with the reason in words; the list's state after «#» is the browser's to keep. */
+    private function refused(Request $request, string $structure, string $key, int $limit = self::EXPORT_LIMIT): RedirectResponse|JsonResponse
+    {
+        $words = (string) $this->translator->get('larena-storage::admin.section.jobs.'.$key, ['max' => number_format($limit, 0, '', "\u{00A0}")]);
+        if ($request->expectsJson()) {
+            return new JsonResponse(['message' => $words, 'reason' => 'storage_'.$key], 422);
+        }
+
+        return $this->redirector->to('/'.trim((string) $this->config->get('larena-admin.storage_section.uri', 'admin/storage'), '/').'/'.rawurlencode($structure))
+            ->with('error', $words);
+    }
+
     /** @return array{search:string,filters:array<string,mixed>,sort:list<array<string,string>>} the list's query, as the page sent it */
     private function query(mixed $raw): array
     {
-        $query = is_string($raw) && strlen($raw) <= 65_536 ? json_decode($raw, true) : null;
+        $query = is_string($raw) ? json_decode($raw, true) : null;
         $query = is_array($query) ? $query : [];
 
         return [
-            'search' => is_string($query['search'] ?? null) ? mb_substr($query['search'], 0, 200) : '',
+            'search' => is_string($query['search'] ?? null) ? $query['search'] : '',
             'filters' => is_array($query['filters'] ?? null) && ! array_is_list($query['filters']) ? $query['filters'] : [],
             'sort' => is_array($query['sort'] ?? null) && array_is_list($query['sort']) ? array_slice(array_values(array_filter($query['sort'], 'is_array')), 0, 3) : [],
         ];

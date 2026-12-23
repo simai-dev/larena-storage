@@ -313,13 +313,13 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             : null;
     }
 
-    /** «Show all» of a related group: the related schema's page, its pointing field filtered to the record. */
+    /** «Show all» of a related group: the related schema's page, its pointing field filtered to the record after «#». */
     protected function relatedListHref(string $collection, string $field, string $recordId): ?string
     {
         $page = $this->records->declared($collection) ? $this->records->screen($collection)['page'] : null;
 
         return is_string($page) && preg_match('/^record-[0-9a-f]{32}$/', $recordId) === 1
-            ? $page.'?'.http_build_query(['filters' => self::relatedListFilters($field, $recordId)], '', '&', PHP_QUERY_RFC3986)
+            ? $page.'#'.http_build_query(['list_filter' => self::relatedListFilters($field, $recordId)], '', '&', PHP_QUERY_RFC3986)
             : null;
     }
 

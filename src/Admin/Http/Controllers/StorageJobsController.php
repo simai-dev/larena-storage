@@ -39,8 +39,6 @@ use Throwable;
  */
 final readonly class StorageJobsController
 {
-    private const MAX_QUERY_BYTES = 65_536;
-
     public function __construct(
         private ConfigRepository $config,
         private ViewFactory $views,
@@ -51,12 +49,16 @@ final readonly class StorageJobsController
     ) {
     }
 
-    public function index(Request $request, string $structure): View|Response
+    public function index(Request $request, string $structure): View|Response|RedirectResponse
     {
         $state = $this->state($request, $structure);
+        // A query that cannot be read whole is not taken for «every record».
+        if (!StorageWorkbenchExportController::readable($request->input('query'))) {
+            return $this->redirector->to($this->sectionPath().'/'.rawurlencode($structure))->with('error', $this->copy('export_query_unreadable'));
+        }
         $jobs = $this->jobs();
-        $query = $request->query('query');
-        $query = is_string($query) && strlen($query) <= self::MAX_QUERY_BYTES ? $query : '';
+        $query = $request->input('query');
+        $query = is_string($query) ? $query : '';
         $narrowed = $this->narrowed($query);
         $token = $request->hasSession() ? (string) $request->session()->token() : '';
         $listed = $jobs === null ? [] : $jobs->jobs($this->actor($request), $structure);
@@ -107,8 +109,11 @@ final readonly class StorageJobsController
             return $back->withErrors(['storage' => $this->copy('unavailable')]);
         }
         $raw = $request->input('query');
+        if (!StorageWorkbenchExportController::readable($raw)) {
+            return $back->withErrors(['storage' => $this->copy('export_query_unreadable')]);
+        }
         try {
-            $query = StorageCsvExportRows::query(is_string($raw) && strlen($raw) <= self::MAX_QUERY_BYTES ? $raw : '',
+            $query = StorageCsvExportRows::query(is_string($raw) ? $raw : '',
                 StorageCsvExportRows::shownKeys($state['fields']));
         } catch (InvalidArgumentException) {
             return $back->withErrors(['storage' => $this->copy('export_query_refused')]);
