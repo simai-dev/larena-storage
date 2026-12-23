@@ -540,11 +540,14 @@ final class StoragePropertyViewPort extends PropertyViewPort
         return $groups;
     }
 
-    /** «Show all» of a related group: the storage's own list, the pointing field filtered to the record. */
+    /**
+     * «Show all» of a related group: the storage's own list, the pointing field filtered to the record; the filter stands
+     * after «#», as every list of the admin keeps it, out of the server's log.
+     */
     protected function relatedListHref(string $collection, string $field, string $recordId): ?string
     {
         return preg_match('/^workbench\.[a-z][a-z0-9_.:-]{0,109}$/', $collection) === 1 && preg_match('/^record-[0-9a-f]{32}$/', $recordId) === 1
-            ? '/admin/storage/'.rawurlencode($collection).'?'.http_build_query(['filters' => self::relatedListFilters($field, $recordId)], '', '&', PHP_QUERY_RFC3986)
+            ? '/admin/storage/'.rawurlencode($collection).'#'.http_build_query(['list_filter' => self::relatedListFilters($field, $recordId)], '', '&', PHP_QUERY_RFC3986)
             : null;
     }
 

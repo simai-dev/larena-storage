@@ -198,6 +198,8 @@ return [
             'export_start' => 'Export CSV',
             'export_queued' => 'The export is queued. When it is done, «Download» appears here.',
             'export_query_refused' => 'This search or filter cannot be exported in the background (for example «today» or «this week»). Remove it or choose dates.',
+            'export_query_unreadable' => 'Nothing was exported: the search and the filter of the list could not be read whole. Choose fewer values and try again.',
+            'export_too_many' => 'Nothing was exported: the list finds more than :max records. Narrow the search or the filter, or choose «Export CSV in the background».',
             'start_refused' => 'The job could not be queued. Try again.',
             'unavailable' => 'Background jobs are unavailable: the queue is not installed.',
             'progress_rows' => ':done of :total rows',

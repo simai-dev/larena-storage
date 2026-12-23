@@ -63,7 +63,7 @@ final readonly class StorageRecordsSearchSource implements AdminSearchSource
             $group['more'] = [
                 'text' => (string) $this->translator->get('larena-admin::admin.search.all_results'),
                 'href' => $this->url->route('larena.admin.storage.records', ['structure' => array_key_first($structures)], false)
-                    .'?'.http_build_query(['search' => $query->text], '', '&', PHP_QUERY_RFC3986),
+                    .'#'.http_build_query(['list_search' => $query->text], '', '&', PHP_QUERY_RFC3986),
             ];
         }
 

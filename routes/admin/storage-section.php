@@ -72,7 +72,8 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
             // progress, «Применить» of a checked import, retry, cancel, an export of the list by the queue and its
             // download, to the person who started it only.
             $job = '[a-f0-9]{32}';
-            Route::get('/{structure}/jobs', [StorageJobsController::class, 'index'])->where('structure', $structure)->name('jobs');
+            // The list sends its query to the page in the body (POST): what was searched for stays out of the address and the log.
+            Route::match(['GET', 'POST'], '/{structure}/jobs', [StorageJobsController::class, 'index'])->where('structure', $structure)->name('jobs');
             Route::post('/{structure}/jobs/export', [StorageJobsController::class, 'export'])->where('structure', $structure)->name('jobs.export');
             Route::post('/{structure}/jobs/{job}/apply', [StorageJobsController::class, 'apply'])->where(['structure' => $structure, 'job' => $job])->name('jobs.apply')->middleware($write);
             Route::post('/{structure}/jobs/{job}/retry', [StorageJobsController::class, 'retry'])->where(['structure' => $structure, 'job' => $job])->name('jobs.retry');
@@ -92,8 +93,9 @@ if ((bool) config('larena-admin.storage_section.enabled', false)) {
             // The storage's settings as lists (owner decision 2026-10-16): its fields as records of a host port.
             Route::post('/{structure}/schema-port', [StorageSectionController::class, 'schemaPort'])->where('structure', $structure)->name('schema-port');
         });
-    // A storage's records as CSV, as the list shows them; the list's own port checks rights and scope.
-    Route::get(trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/{structure}/export.csv',
+    // A storage's records as CSV, as the list shows them; the list's own port checks rights and scope. The list sends its
+    // search and filters in the body (POST); an address with them (GET) still answers.
+    Route::match(['GET', 'POST'], trim((string) config('larena-admin.storage_section.uri', 'admin/storage'), '/').'/{structure}/export.csv',
         StorageWorkbenchExportController::class)
         ->middleware((array) config('larena-admin.storage_section.middleware', ['web', 'access:admin.frontend.read']))
         ->where('structure', 'workbench\.[a-z][a-z0-9_.:-]{0,109}')

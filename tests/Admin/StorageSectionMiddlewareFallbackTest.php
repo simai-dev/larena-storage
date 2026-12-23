@@ -46,6 +46,8 @@ $full = $routes->getByName('larena.storage-section.property-port')->gatherMiddle
 assert($full === ['web', 'access:admin.frontend.read'], json_encode($full));
 $export = $routes->getByName('larena.storage-section.export');
 assert($export !== null && $export->uri() === 'admin/storage/{structure}/export.csv');
+// The list's search and filters come in the body, out of the address and the web server's log.
+assert(in_array('POST', $export->methods(), true));
 assert($export->gatherMiddleware() === $full, 'the CSV export keeps the full set: ' . json_encode($export->gatherMiddleware()));
 foreach (['larena.storage-section.port', 'larena.storage-section.document-port', 'larena.storage-section.document-media',
     'larena.admin.workbench.index', 'larena.storage-workbench.port'] as $name) {
