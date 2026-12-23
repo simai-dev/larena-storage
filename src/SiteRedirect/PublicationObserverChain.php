@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Larena\Storage\SiteRedirect;
 
+use Illuminate\Database\ConnectionInterface;
 use Larena\Storage\Contracts\PublicationObserver;
 use Larena\Storage\Contracts\PublicationState;
+use Larena\Storage\Runtime\StorageTransaction;
 use Throwable;
 
 /**
@@ -14,8 +16,11 @@ use Throwable;
  */
 final readonly class PublicationObserverChain implements PublicationObserver
 {
-    /** @param list<PublicationObserver> $observers */
-    public function __construct(private array $observers)
+    /**
+     * @param list<PublicationObserver> $observers
+     * @param ConnectionInterface|null $connection the publication's: within a larger transaction a failure that ended it is thrown on
+     */
+    public function __construct(private array $observers, private ?ConnectionInterface $connection = null)
     {
     }
 
@@ -24,7 +29,10 @@ final readonly class PublicationObserverChain implements PublicationObserver
         foreach ($this->observers as $observer) {
             try {
                 $observer->publicationChanged($state, $projectionVersion);
-            } catch (Throwable) {
+            } catch (Throwable $failure) {
+                if ($this->connection !== null) {
+                    StorageTransaction::assertStands($this->connection, $failure);
+                }
                 // An observer decides nothing; what it keeps heals on its own rebuild.
             }
         }

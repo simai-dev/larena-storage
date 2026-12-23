@@ -21,6 +21,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\Sites\SchemaSites;
 use Throwable;
 
@@ -539,12 +540,16 @@ final readonly class StorageSchemaDataviewPort
     private function write(callable $write): ?array
     {
         try {
-            $write();
+            StorageTransaction::told(static fn (): mixed => $write());
 
             return null;
         } catch (StorageConflict $conflict) {
             return ['answer' => 'conflict', 'reason' => $conflict->reasonCode === 'storage_record_revision_conflict' ? 'revision_conflict' : $conflict->reasonCode];
         } catch (StorageRejected $rejected) {
+            $this->records->assertWriteStands($rejected);
+            if ($rejected->reasonCode === StorageTransaction::BUSY) {
+                return $this->records->relatedRefusal(StorageTransaction::BUSY);
+            }
             // A schema that needs a reason for each change (`reason_required`): the list asks the person for one.
             return $rejected->reasonCode === 'storage_record_reason_required'
                 ? ['answer' => 'refused', 'reason' => 'reason_required', 'message' => $this->translator->get('larena-storage::admin.schema_screens.reason_required')]

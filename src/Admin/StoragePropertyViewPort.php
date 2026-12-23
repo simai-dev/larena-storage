@@ -16,6 +16,7 @@ use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecordCard;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Runtime\StorageTransaction;
 use Throwable;
 
 /**
@@ -595,6 +596,12 @@ final class StoragePropertyViewPort extends PropertyViewPort
     {
         if ($reason === StorageSectionGateway::FIELD_VALUE_INVALID) {
             return $this->fieldReasonMessage('');
+        }
+        if ($reason === StorageTransaction::BUSY) {
+            $container = \Illuminate\Container\Container::getInstance();
+            $text = $container->bound('translator') ? $container->make('translator')->get('larena-storage::admin.record_busy') : null;
+
+            return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : null;
         }
         if ($reason === StoragePublishOnSave::REFUSED) {
             $container = \Illuminate\Container\Container::getInstance();

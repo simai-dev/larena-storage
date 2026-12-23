@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use PDO;
 use stdClass;
 use Throwable;
@@ -71,7 +72,7 @@ final class StorageViewCounter
             $row = $connection->selectOne($sql, $capped->getBindings());
             $counted = $row instanceof stdClass ? (int) $row->aggregate : 0;
         } catch (QueryException $exception) {
-            if (!$mysql || !self::timedOut($exception)) {
+            if (!$mysql || !DatabaseFailure::isTimeout($exception)) {
                 throw $exception;
             }
             $counted = null;
@@ -148,7 +149,7 @@ final class StorageViewCounter
 
             return $rows;
         } catch (QueryException $exception) {
-            if (!$mysql || !self::timedOut($exception)) {
+            if (!$mysql || !DatabaseFailure::isTimeout($exception)) {
                 throw $exception;
             }
 
@@ -169,16 +170,5 @@ final class StorageViewCounter
         }
 
         return $this->mariaDb;
-    }
-
-    // MySQL 3024 (maximum statement execution time exceeded), MariaDB 1969 (query execution was interrupted).
-    private static function timedOut(QueryException $exception): bool
-    {
-        $code = $exception->errorInfo[1] ?? null;
-        $message = strtolower($exception->getMessage());
-
-        return in_array($code, [3024, 1969], true)
-            || str_contains($message, 'maximum statement execution time exceeded')
-            || str_contains($message, 'max_statement_time exceeded');
     }
 }

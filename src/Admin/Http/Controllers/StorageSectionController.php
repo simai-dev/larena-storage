@@ -1581,7 +1581,7 @@ final readonly class StorageSectionController
                     'conflict' => $reason === 'storage_workbench_revision_conflict']);
         }
 
-        $text = (string) $this->translator->get('larena-storage::admin.section.'.$key);
+        $text = (string) $this->translator->get($reason === StorageSectionGateway::RECORD_BUSY ? 'larena-storage::admin.record_busy' : 'larena-storage::admin.section.'.$key);
         // The site's data rules refused it (larena/licensing): a removed addon, the plan's limit, a function not licensed.
         if (is_array($receipt['data_refusal'] ?? null) && $status !== 'denied') {
             $text = StorageSectionGateway::dataRefusalWords($this->translator, $receipt['data_refusal']);

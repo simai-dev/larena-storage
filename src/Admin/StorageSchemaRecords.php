@@ -20,6 +20,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\Runtime\RecordWriteRules;
+use Larena\Storage\Runtime\StorageTransaction;
 use stdClass;
 use Throwable;
 
@@ -171,7 +172,7 @@ final readonly class StorageSchemaRecords
      */
     public function underOwner(string $ownerSchema, string $ownerId, string $actor, callable $write): mixed
     {
-        return $this->storage->connection()->transaction(function () use ($ownerSchema, $ownerId, $actor, $write): mixed {
+        return StorageTransaction::run($this->storage->connection(), function () use ($ownerSchema, $ownerId, $actor, $write): mixed {
             $this->storage->connection()->table('larena_storage_records')->where('schema_id', $ownerSchema)
                 ->where('record_id', $ownerId)->lockForUpdate()->first(['record_id']);
             $owner = $this->read($ownerSchema, $ownerId, $actor);
@@ -184,6 +185,12 @@ final readonly class StorageSchemaRecords
 
             return $write();
         });
+    }
+
+    /** Asked before a refused write is answered: inside underOwner() a failure that ended its transaction is thrown on. */
+    public function assertWriteStands(Throwable $failure): void
+    {
+        StorageTransaction::assertStands($this->storage->connection(), $failure);
     }
 
     /**
@@ -208,6 +215,9 @@ final readonly class StorageSchemaRecords
             'storage_record_primary_invalid' => 'already_primary',
             default => null,
         };
+        if ($reason === StorageTransaction::BUSY) {
+            return $this->words('larena-storage::admin.record_busy');
+        }
         if ($key !== null) {
             return $this->words('larena-storage::admin.schema_screens.related.'.$key);
         }
@@ -481,7 +491,7 @@ final readonly class StorageSchemaRecords
      */
     public function archiveAll(array $versions, string $actor, ?string $reason = null): void
     {
-        $this->storage->connection()->transaction(function () use ($versions, $actor, $reason): void {
+        StorageTransaction::run($this->storage->connection(), function () use ($versions, $actor, $reason): void {
             foreach ($versions as $version) {
                 $this->archive($version, $actor, $reason);
             }

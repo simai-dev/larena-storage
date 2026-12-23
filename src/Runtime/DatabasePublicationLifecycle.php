@@ -605,7 +605,8 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
                     $result,
                     ProjectionVersion::of($this->connection, $schemaId, $recordId, $scopeRef, $locale),
                 );
-            } catch (\Throwable) {
+            } catch (\Throwable $failure) {
+                StorageTransaction::assertStands($this->connection, $failure);
             }
         }
 

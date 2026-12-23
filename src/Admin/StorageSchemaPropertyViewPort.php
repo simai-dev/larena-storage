@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\StorageWriteResult;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\Runtime\StorageTransaction;
 use Throwable;
 
 /**
@@ -125,6 +126,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             return ['answer' => 'refused', 'reason' => 'reason_invalid'];
         }
         $receipt = $this->receipt(fn () => $this->records->makePrimary($version, $actor, $reason));
+        if (($receipt['reason_code'] ?? null) === StorageTransaction::BUSY) {
+            return $this->records->relatedRefusal(StorageTransaction::BUSY);
+        }
         if (($receipt['status'] ?? null) !== 'ok') {
             return ($receipt['reason_code'] ?? null) === $this->conflictReason()
                 ? ['answer' => 'conflict', 'reason' => 'revision_moved']
@@ -382,7 +386,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     /** Storage's refusal of an empty required field, and of a change of an archived record, in the section's words. */
     protected function reasonMessage(string $reason): ?string
     {
-        if (in_array($reason, [StorageSchemaRecords::OWNER_UNKNOWN, StorageSchemaRecords::OWNER_ARCHIVED], true)) {
+        if (in_array($reason, [StorageSchemaRecords::OWNER_UNKNOWN, StorageSchemaRecords::OWNER_ARCHIVED, StorageTransaction::BUSY], true)) {
             return $this->records->relatedWords($reason);
         }
         $key = match ($reason) {
@@ -407,7 +411,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     private function receipt(callable $write): array
     {
         try {
-            $write();
+            StorageTransaction::told(static fn (): mixed => $write());
 
             return ['status' => 'ok'];
         } catch (StorageConflict $conflict) {

@@ -35,6 +35,7 @@ use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Presets\StoragePresets;
 use Larena\Storage\Runtime\RecordWriteRules;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use RuntimeException;
 use Throwable;
@@ -102,6 +103,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     public const ENCRYPTION_STARTED = 'storage_field_encryption_started';
     /** The structure-descriptor flag Storage asks for to switch encryption off a field with values. */
     public const ENCRYPTION_DISABLE_CONFIRMED = 'encryption_disable_confirmed';
+    /** Another change holds the record: nothing is written, the page says to repeat. */
+    public const RECORD_BUSY = StorageTransaction::BUSY;
     /** Storage refuses a structure change or archiving while a field change runs. */
     public const FIELD_CHANGE_RUNNING = 'storage_workbench_field_change_running';
     /** A saved structure change that goes on in the background (a large storage's field change). */
@@ -411,7 +414,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             $this->authorizer->assertAllowed($actor, 'admin.frontend.read');
             $scopeRef = $this->scope($actor, $requestedScope);
             $this->assertDataWrite($actor, $scopeRef, $action, $payload);
-            $redirect = match ($action) {
+            $run = fn (): array => match ($action) {
                 'structure.create' => $this->createStructure($actor, $scopeRef, $payload),
                 'structure.create_preset' => $this->createPreset($actor, $scopeRef, $payload),
                 'structure.unbind_role' => $this->unbindRole($actor, $scopeRef, $payload),
@@ -436,6 +439,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 'structure.encryption_retry' => $this->retryEncryptionRun($actor, $scopeRef, $payload),
                 default => throw new InvalidArgumentException('storage_workbench_action_unknown'),
             };
+            // A record someone else is changing now is said as that; what a storage's settings answer stays theirs.
+            $redirect = str_starts_with($action, 'record.') ? StorageTransaction::told($run) : $run();
 
             // A field change that checks every record of a large storage goes on in the background, and so does an
             // encryption run that seals, opens or re-seals the stored values.
@@ -466,6 +471,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 $exception->reasonCode === self::FIELD_CHANGE_RUNNING => self::FIELD_CHANGE_RUNNING,
                 // A cancel that came after the change ended: the page says it is already over.
                 $exception->reasonCode === self::FIELD_CHANGE_NOT_RUNNING => self::FIELD_CHANGE_NOT_RUNNING,
+                $exception->reasonCode === StorageTransaction::BUSY => StorageTransaction::BUSY,
                 // A list still being built (a permanent deletion checks the storages that point here): wait a few minutes.
                 $exception->reasonCode === self::VIEW_NOT_READY => self::VIEW_NOT_READY,
                 in_array($exception->reasonCode, self::FIELD_OPTION_REASONS, true) => $exception->reasonCode,

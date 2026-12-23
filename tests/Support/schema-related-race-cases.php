@@ -11,8 +11,10 @@ use Larena\Setting\Runtime\ViewSettings;
 use Larena\Storage\Admin\StorageSchemaPropertyViewPort;
 use Larena\Storage\Admin\StorageSchemaRecords;
 use Larena\Storage\Admin\StorageSchemaScreens;
+use Larena\Storage\Contracts\StorageRecordVersion;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\VersionedStorage;
 use Larena\Storage\View\StorageViewDdl;
@@ -275,6 +277,60 @@ function schemaRelatedRaceCases(Closure $connect, Closure $ddl, bool $rowLocks, 
     $written = $of($owner);
     storageViewExpect($written === [] || $said[1] !== 'archived' || $order((string) array_key_first($written)) < $order($owner), 'the archive went past an entity being written');
     storageViewExpect(!$rowLocks || ($said === ['written', 'archived'] && count($written) === 1), 'the archive waited: ' . implode(', ', $said));
+
+    // 5. The main entity archived, or restored from the archive, while another is made the main one: never two in force, and
+    //    whoever was second is told so in words. Then the other is made the main one, archived former or not.
+    $mains = static fn (array $entities): array => array_keys(array_filter($entities,
+        static fn (StorageRecordVersion $entity): bool => $entity->values['is_main'] === true && !StorageSchemaRecords::archived($entity)));
+    $told = ['refused:storage_record_revision_conflict', 'refused:storage_record_primary_conflict', 'refused:storage_record_primary_taken'];
+    foreach (['archived', 'restored'] as $moved) {
+        for ($round = 0; $round < $rounds; $round++) {
+            $owner = $client();
+            $main = $storage->create('legal-entity:' . bin2hex(random_bytes(8)), $entities, ['client' => $owner, 'name' => 'Прежнее', 'is_main' => true], SCHEMA_RACE_ACTOR)->ref()->recordId;
+            $other = $storage->create('legal-entity:' . bin2hex(random_bytes(8)), $entities, ['client' => $owner, 'name' => 'Новое', 'is_main' => false], SCHEMA_RACE_ACTOR)->ref()->recordId;
+            if ($moved === 'restored') {
+                $records->archive($records->read(SCHEMA_RACE_ENTITY, $main, SCHEMA_RACE_ACTOR), SCHEMA_RACE_ACTOR);
+            }
+            // Half of the rounds name the main one until now, half ask as the card does, which looks for it itself.
+            $named = $round % 2 === 0;
+            $said = $race([
+                static function (array $of) use ($main, $entities, $moved): string {
+                    $now = $of['records']->read(SCHEMA_RACE_ENTITY, $main, SCHEMA_RACE_ACTOR);
+                    try {
+                        $of['storage']->transition($now->ownerRef, $now->ref, $entities, $now->values, $moved === 'archived' ? 'delete' : 'restore', SCHEMA_RACE_ACTOR);
+                    } catch (StorageValuesRejected $refused) {
+                        return 'refused:storage_record_' . $refused->violations[0]['rule'];
+                    }
+
+                    return $moved;
+                },
+                static function (array $of) use ($main, $other, $entities, $named): string {
+                    $to = $of['records']->read(SCHEMA_RACE_ENTITY, $other, SCHEMA_RACE_ACTOR);
+                    if ($named) {
+                        $of['storage']->switchPrimary($entities, 'is_main', $of['records']->read(SCHEMA_RACE_ENTITY, $main, SCHEMA_RACE_ACTOR)->ref, $to->ref, SCHEMA_RACE_ACTOR);
+                    } else {
+                        $of['records']->makePrimary($to, SCHEMA_RACE_ACTOR);
+                    }
+
+                    return 'switched';
+                },
+            ]);
+            $what = $moved . ($named ? ' and named: ' : ' and asked from the card: ') . implode(' + ', $said);
+            $seen[$what] = ($seen[$what] ?? 0) + 1;
+            $after = $of($owner);
+            storageViewExpect(count($mains($after)) <= 1, 'two main ones: ' . $what);
+            storageViewExpect(($after[$other]->values['is_main'] === true) === ($said[1] === 'switched')
+                && StorageSchemaRecords::archived($after[$main]) === (($said[0] === 'archived') || ($moved === 'restored' && $said[0] !== 'restored')), 'the rows are what each was told: ' . $what);
+            storageViewExpect(!$rowLocks || $said[0] === $moved || $said[1] === 'switched', 'one of the two is written: ' . $what);
+            storageViewExpect(!$rowLocks || array_diff($said, [$moved, 'switched'], $told) === [], 'said in words: ' . $what);
+            if ($said[1] !== 'switched') {
+                $records->makePrimary($after[$other], SCHEMA_RACE_ACTOR);
+            }
+            $last = $of($owner);
+            storageViewExpect($mains($last) === [$other], 'the other is the main one in the end: ' . $what);
+            storageViewExpect(StorageSchemaRecords::archived($last[$main]) === StorageSchemaRecords::archived($after[$main]), 'the switch moved the former one out of the archive: ' . $what);
+        }
+    }
     ksort($seen);
 
     return implode("\n", array_map(static fn (string $what, int $times): string => '  ' . $times . ' x ' . $what, array_keys($seen), $seen));

@@ -238,7 +238,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             ? fn (): array => $this->transition($descriptor, $context)
             : fn (): array => $this->write($descriptor, $context);
 
-        return $this->database === null ? $write() : $this->database->transaction($write);
+        return $this->database === null ? $write() : StorageTransaction::run($this->database, $write);
     }
 
     /**

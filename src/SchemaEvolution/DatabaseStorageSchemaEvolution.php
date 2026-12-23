@@ -24,6 +24,7 @@ use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\StorageSecurityEvent;
 use Larena\Storage\Contracts\StorageSecurityEventSink;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -201,6 +202,10 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             $this->emitRejected($actor, $source->schemaId, $source->version, $correlationId, $exception->reasonCode);
             throw $exception;
         } catch (QueryException $exception) {
+            if (!DatabaseFailure::isConstraint($exception) && !DatabaseFailure::isBusy($exception)) {
+                $this->emitRejected($actor, $source->schemaId, $source->version, $correlationId, 'storage_persistence_failed');
+                throw StoragePersistenceFailed::from($exception);
+            }
             $this->emitRejected($actor, $source->schemaId, $source->version, $correlationId, 'storage_schema_migration_conflict');
             throw new StorageConflict('storage_schema_migration_conflict');
         } catch (Throwable $exception) {
@@ -538,6 +543,10 @@ final readonly class DatabaseStorageSchemaEvolution implements StorageSchemaEvol
             $this->emitRejected($actor, 'unknown', 0, $correlationId, $exception->reasonCode, $safePlanRef);
             throw $exception;
         } catch (QueryException $exception) {
+            if (!DatabaseFailure::isConstraint($exception) && !DatabaseFailure::isBusy($exception)) {
+                $this->emitRejected($actor, 'unknown', 0, $correlationId, 'storage_persistence_failed', $safePlanRef);
+                throw StoragePersistenceFailed::from($exception);
+            }
             $this->emitRejected($actor, 'unknown', 0, $correlationId, 'storage_schema_migration_conflict', $safePlanRef);
             throw new StorageConflict('storage_schema_migration_conflict');
         } catch (Throwable $exception) {

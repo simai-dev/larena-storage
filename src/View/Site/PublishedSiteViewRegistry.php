@@ -8,6 +8,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\View\StorageViewLayout;
 use Larena\Storage\View\StorageViewWriter;
@@ -171,7 +172,7 @@ final class PublishedSiteViewRegistry
                 ]);
             });
         } catch (QueryException $failure) {
-            if (!self::isUniqueViolation($failure)) {
+            if (!DatabaseFailure::isUnique($failure)) {
                 throw $failure;
             }
         }
@@ -258,7 +259,7 @@ final class PublishedSiteViewRegistry
             });
             $created = true;
         } catch (QueryException $failure) {
-            if (!self::isUniqueViolation($failure)) {
+            if (!DatabaseFailure::isUnique($failure)) {
                 throw $failure;
             }
         }
@@ -568,12 +569,5 @@ final class PublishedSiteViewRegistry
             $row->build_run_ref === null ? null : (string) $row->build_run_ref,
             $row->built_at === null ? null : (string) $row->built_at,
         );
-    }
-
-    private static function isUniqueViolation(QueryException $failure): bool
-    {
-        $message = strtolower($failure->getMessage());
-
-        return str_contains($message, 'unique') || str_contains($message, 'duplicate') || str_contains($message, '1062');
     }
 }

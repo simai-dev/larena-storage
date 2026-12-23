@@ -47,6 +47,7 @@ use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Contracts\StructureRoleRecordValidator;
 use Larena\Storage\Contracts\StructureRoleRecordWrite;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -447,7 +448,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception) || $this->isLockConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception) || DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -809,7 +810,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception)) {
                 throw new StorageConflict('storage_workbench_structure_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -988,7 +989,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
+            if (DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_field_change_interrupted');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -1057,7 +1058,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             }
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
+            if (DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict(StorageFieldEncryptionRunner::REASON_INTERRUPTED);
             }
             throw StoragePersistenceFailed::from($exception);
@@ -1107,7 +1108,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (Throwable $exception) {
-            if ($exception instanceof QueryException && $this->isLockConflict($exception)) {
+            if ($exception instanceof QueryException && DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -1540,7 +1541,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception) || $this->isLockConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception) || DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -2099,7 +2100,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $this->area->assertStorageOpen($actor, $structure->schema->schemaId);
         }
         if ($limited || $this->roleRecordChecks($structure, $scopeRef, null, $values, $actor, $correlationId) !== []) {
-            return $this->database->transaction(function () use ($structure, $scopeRef, $values, $actor, $correlationId): StorageWorkbenchRecord {
+            return StorageTransaction::run($this->database, function () use ($structure, $scopeRef, $values, $actor, $correlationId): StorageWorkbenchRecord {
                 // Again inside the transaction: the role's checks read the other records under it.
                 $checks = $this->roleRecordChecks($structure, $scopeRef, null, $values, $actor, $correlationId);
                 if ($checks !== []) {
@@ -2231,7 +2232,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $this->assertUserValues($written);
         }
 
-        return $this->database->transaction(function () use (
+        return $this->recordTransaction(function () use (
             $scopeRef,
             $structureId,
             $recordId,
@@ -2243,6 +2244,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
             // Before the record is looked up: the answer is the same whatever its revision and values are.
             $this->storage->assertReachable($actor, $structure->schema->schemaId, PackageSchemaRights::CHANGE);
+            // Values made of the stored ones are not known before the record is locked: of those, its owner only.
+            $this->lockReferences($structure, $recordId, $expectedRevision, is_array($written) ? $written : null);
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
             if ($current->revision !== $expectedRevision) {
                 throw new StorageConflict('storage_workbench_record_revision_conflict');
@@ -2305,8 +2308,11 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             throw new StorageRejected('storage_workbench_record_language_empty');
         }
 
-        return $this->database->transaction(function () use ($scopeRef, $structureId, $recordId, $expectedRevision, $locale, $main, $values, $actor, $correlationId): StorageWorkbenchRecord {
+        return $this->recordTransaction(function () use ($scopeRef, $structureId, $recordId, $expectedRevision, $locale, $main, $values, $actor, $correlationId): StorageWorkbenchRecord {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
+            if ($main) {
+                $this->lockReferences($structure, $recordId, $expectedRevision, $values);
+            }
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
             if ($current->revision !== $expectedRevision) {
                 throw new StorageConflict('storage_workbench_record_revision_conflict');
@@ -2421,7 +2427,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertStructureId($structureId);
         $this->assertScope($actor, 'storage.workbench.record.archive', $scopeRef, self::RECORD_RESOURCE);
 
-        return $this->database->transaction(function () use (
+        return $this->recordTransaction(function () use (
             $scopeRef,
             $structureId,
             $recordId,
@@ -2475,7 +2481,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->assertStructureId($structureId);
         $this->assertScope($actor, 'storage.workbench.record.restore', $scopeRef, self::RECORD_RESOURCE);
 
-        return $this->database->transaction(function () use (
+        return $this->recordTransaction(function () use (
             $scopeRef,
             $structureId,
             $recordId,
@@ -2485,6 +2491,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $reason,
         ): StorageWorkbenchRecord {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
+            $this->lockReferences($structure, $recordId, $expectedRevision, null);
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
             if ($current->revision !== $expectedRevision) {
                 throw new StorageConflict('storage_workbench_record_revision_conflict');
@@ -2533,7 +2540,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         ksort($expectedRevisions, SORT_STRING);
         $this->assertScope($actor, 'storage.workbench.record.bulk_archive', $scopeRef, self::RECORD_RESOURCE);
 
-        return $this->database->transaction(function () use (
+        return $this->recordTransaction(function () use (
             $scopeRef,
             $structureId,
             $expectedRevisions,
@@ -2694,7 +2701,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
+            if (DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -2816,7 +2823,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
+            if (DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -3073,7 +3080,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
+            if (DatabaseFailure::isBusy($exception)) {
                 throw new StorageConflict('storage_workbench_structure_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -4739,7 +4746,43 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         }
         try {
             $this->storage->pruneHistory($structure->schema->schemaId, $recordIds, $structure->historyKeep, $actor, $correlationId);
-        } catch (Throwable) {
+        } catch (Throwable $failure) {
+            StorageTransaction::assertStands($this->database, $failure);
+        }
+    }
+
+    /**
+     * The records a change names are locked before the record itself, in the order every write keeps
+     * (RecordWriteRules::targetsBefore()). $values null: the record's own are written again.
+     *
+     * @param array<string, mixed>|null $values
+     */
+    private function lockReferences(StorageWorkbenchStructure $structure, string $recordId, int $revision, #[\SensitiveParameter] ?array $values): void
+    {
+        $this->storage->lockReferenceTargets($structure->schema, $structure->fields,
+            new StorageRecordVersionRef($structure->schema->schemaId, $recordId, $revision), $values, $structure->structureId);
+    }
+
+    /**
+     * A change of a record in one transaction. Two records written towards each other at the same time may each wait for
+     * the other: the database stops one, and that one is told what a change that came second is told.
+     *
+     * @template T
+     * @param Closure(): T $change
+     * @return T
+     */
+    private function recordTransaction(Closure $change): mixed
+    {
+        try {
+            return StorageTransaction::run($this->database, $change);
+        } catch (QueryException $exception) {
+            // Within a larger transaction it is that one which ended, not this change that came second.
+            if ($this->database->transactionLevel() === 0 && DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_workbench_record_revision_conflict', $exception);
+            }
+            throw $exception;
+        } finally {
+            $this->storage->forgetReferenceTargets();
         }
     }
 
@@ -5161,20 +5204,6 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     private function canonicalJson(mixed $value): string
     {
         return $this->normalizer->canonicalJson($value);
-    }
-
-    private function isConstraintConflict(QueryException $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'unique') || str_contains($message, 'duplicate') || str_contains($message, 'constraint');
-    }
-
-    private function isLockConflict(QueryException $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'database is locked') || str_contains($message, 'deadlock') || str_contains($message, 'lock wait timeout');
     }
 
     // A connection that cannot describe its schema is treated as having every

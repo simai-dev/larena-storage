@@ -22,6 +22,7 @@ use Larena\Storage\Board\StorageBoardWindow;
 use Larena\Storage\Contracts\StorageWorkbenchBoard;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Ui\Frontend\FrameworkPortEdition;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
@@ -543,7 +544,7 @@ final readonly class StorageWorkbenchDataviewPort
             'denied' => ['answer' => 'refused', 'reason' => 'bulk_archive_denied'],
             'rejected' => ($receipt['reason_code'] ?? null) === 'storage_workbench_revision_conflict'
                 ? ['answer' => 'conflict', 'reason' => 'count_changed']
-                : ['answer' => 'refused', 'reason' => $receipt['reason_code'] ?? 'bulk_archive_rejected'],
+                : $this->rejection($receipt, 'bulk_archive_rejected'),
             default => ['answer' => 'unavailable', 'reason' => 'bulk_archive_unavailable'],
         };
     }
@@ -606,7 +607,7 @@ final readonly class StorageWorkbenchDataviewPort
             'denied' => ['answer' => 'refused', 'reason' => 'bulk_archive_denied'],
             'rejected' => ($receipt['reason_code'] ?? null) === 'storage_workbench_revision_conflict'
                 ? ['answer' => 'conflict', 'reason' => 'revision_conflict']
-                : ['answer' => 'refused', 'reason' => $receipt['reason_code'] ?? 'bulk_archive_rejected'],
+                : $this->rejection($receipt, 'bulk_archive_rejected'),
             default => ['answer' => 'unavailable', 'reason' => 'bulk_archive_unavailable'],
         };
     }
@@ -665,8 +666,21 @@ final readonly class StorageWorkbenchDataviewPort
             'denied' => ['answer' => 'refused', 'reason' => 'action_denied'],
             'rejected' => ($receipt['reason_code'] ?? null) === 'storage_workbench_revision_conflict'
                 ? ['answer' => 'conflict', 'reason' => 'revision_conflict']
-                : ['answer' => 'refused', 'reason' => $receipt['reason_code'] ?? 'record_rejected'],
+                : $this->rejection($receipt, 'record_rejected'),
             default => ['answer' => 'unavailable', 'reason' => 'record_unavailable'],
         };
+    }
+
+    /**
+     * A write the section refused; one that another change held back says so.
+     *
+     * @param array<string,mixed> $receipt @return array<string,mixed>
+     */
+    private function rejection(array $receipt, string $otherwise): array
+    {
+        $reason = $receipt['reason_code'] ?? $otherwise;
+
+        return ['answer' => 'refused', 'reason' => $reason]
+            + ($reason === StorageTransaction::BUSY ? ['message' => $this->translator->get('larena-storage::admin.record_busy')] : []);
     }
 }

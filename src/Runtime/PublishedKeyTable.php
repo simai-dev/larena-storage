@@ -7,6 +7,7 @@ namespace Larena\Storage\Runtime;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
+use Larena\Storage\Exceptions\DatabaseFailure;
 
 /**
  * The published-key table and the state of its sets.
@@ -293,7 +294,7 @@ final class PublishedKeyTable
                 ]);
             });
         } catch (QueryException $failure) {
-            if (self::isUniqueViolation($failure)) {
+            if (DatabaseFailure::isUnique($failure)) {
                 return false;
             }
 
@@ -335,15 +336,6 @@ final class PublishedKeyTable
             ->where('scope_ref', $scopeRef)
             ->where('locale', $locale)
             ->where('key_field', $keyField);
-    }
-
-    private static function isUniqueViolation(QueryException $failure): bool
-    {
-        $message = strtolower($failure->getMessage());
-
-        return str_contains($message, 'unique')
-            || str_contains($message, 'duplicate')
-            || str_contains($message, '1062');
     }
 
     private function now(): string

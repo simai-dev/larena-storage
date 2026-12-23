@@ -55,6 +55,8 @@ final readonly class SiteLanguageScheme implements SiteLanguageStructure
         if ($wanted !== $own) {
             $cache = ($this->cache)();
             $pages = $cache->all($siteRef, $main);
+            // In one order whether the map is kept or built now: a person confirms the same samples they were shown.
+            asort($pages, SORT_STRING);
             foreach ($this->languages->languages($siteRef) as $language) {
                 if ($language === $main) {
                     continue;
@@ -79,13 +81,18 @@ final readonly class SiteLanguageScheme implements SiteLanguageStructure
 
     public function apply(string $siteRef, string $scheme, bool $mainInFolder, string $actor, Closure $settings): void
     {
-        $this->tree->connection()->transaction(function () use ($siteRef, $mainInFolder, $actor, $settings): void {
+        $database = $this->tree->connection();
+        $database->transaction(function () use ($database, $siteRef, $mainInFolder, $actor, $settings): void {
             $moved = $mainInFolder !== $this->languages->mainInFolder($siteRef);
             if ($moved) {
                 $this->moveMainLanguage($siteRef, $this->languages->main($siteRef), $mainInFolder, $actor);
             }
             $settings();
-            ($this->cache)()->forget($siteRef);
+            // Once the change is visible to every request: a map built before that would keep the old structure. Rolled
+            // back, the addresses stay as they are kept.
+            $database->afterCommit(function () use ($siteRef): void {
+                ($this->cache)()->forget($siteRef);
+            });
             if ($moved) {
                 $this->tellAddressesChanged($siteRef);
             }

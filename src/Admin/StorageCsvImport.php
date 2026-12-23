@@ -12,10 +12,13 @@ use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageConflict;
+use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Runtime\RecordWriteRules;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Property\Runtime\PropertyTypeRegistry;
 use Closure;
@@ -220,7 +223,7 @@ final readonly class StorageCsvImport
         try {
             // The whole file or nothing: a record the plan's limit does not take refuses the import before anything stays.
             $create = $this->creationCheck($scope, $structureId, $actor, $plan['counts']['update'] > 0);
-            $this->database->transaction(function () use ($plan, $scope, $structureId, $actor, $create): void {
+            StorageTransaction::run($this->database, function () use ($plan, $scope, $structureId, $actor, $create): void {
                 foreach ($plan['rows'] as $row) {
                     if ($row['action'] === 'create') {
                         $create();
@@ -245,7 +248,9 @@ final readonly class StorageCsvImport
      * One chunk of a planned import, inside the caller's transaction. Each row is written on its own savepoint:
      * a row Storage refuses is reported by its line and the others are kept. A row that changes a record which
      * already holds the planned values (the chunk was written before) counts as written, not as an error.
-     * Anything else (the database itself failing) is thrown, so the caller's transaction writes nothing.
+     * Anything else (the database itself failing: a deadlock, a wait for a lock that ran out, a lost connection) is
+     * thrown, so the caller's transaction writes nothing and the chunk is written again; only a value the database
+     * itself does not take is the row's own refusal.
      *
      * @param list<array{line: int, action: string, record_id: ?string, revision: ?int, values: array<string, mixed>}> $rows
      * @return array{create: int, update: int, errors: list<array{line: int, column: string, reason: string}>}
@@ -257,7 +262,7 @@ final readonly class StorageCsvImport
         $create = $this->creationCheck($scope, $structureId, $actor, false);
         foreach ($rows as $row) {
             try {
-                $this->database->transaction(function () use ($row, $scope, $structureId, $actor, $create): void {
+                StorageTransaction::run($this->database, function () use ($row, $scope, $structureId, $actor, $create): void {
                     if ($row['action'] === 'create') {
                         $create();
                         $this->workbench->createRecord($scope, $structureId, $row['values'], $actor);
@@ -270,6 +275,8 @@ final readonly class StorageCsvImport
                 $current = null;
                 try {
                     $current = is_string($row['record_id']) ? $this->workbench->readRecord($scope, $structureId, $row['record_id'], $actor) : null;
+                } catch (StoragePersistenceFailed $failure) {
+                    throw $failure;
                 } catch (StorageRejected) {
                 }
                 if ($current !== null && self::same($current, $row['values'])) {
@@ -277,7 +284,10 @@ final readonly class StorageCsvImport
                 } else {
                     $written['errors'][] = ['line' => $row['line'], 'column' => 'ID', 'reason' => 'changed_meanwhile'];
                 }
-            } catch (StorageRejected|InvalidArgumentException) {
+            } catch (StorageRejected|InvalidArgumentException $refused) {
+                if ($refused instanceof StoragePersistenceFailed && !DatabaseFailure::isData($refused)) {
+                    throw $refused;
+                }
                 $written['errors'][] = ['line' => $row['line'], 'column' => '', 'reason' => 'write_refused'];
             } catch (RuntimeException $exception) {
                 if (StorageDataWrites::refusal($exception) === null) {

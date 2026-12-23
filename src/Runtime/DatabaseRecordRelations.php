@@ -17,6 +17,7 @@ use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Storage\Enums\RelationDeletePolicy;
 use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Enums\RelationStatus;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\RelationRejected;
 use Throwable;
 
@@ -138,7 +139,7 @@ final class DatabaseRecordRelations implements RecordRelations
                 'updated_at' => $now,
             ]));
         } catch (Throwable $failure) {
-            if ($this->isUniqueViolation($failure)) {
+            if (DatabaseFailure::isUnique($failure)) {
                 // Which unique index fired tells the caller what they did.
                 throw new RelationRejected(
                     $descriptor->kind->isTree() && $this->treeEdgeForChild($descriptor->relationKey, $fromRecordId) !== null
@@ -721,15 +722,6 @@ final class DatabaseRecordRelations implements RecordRelations
         if (!$this->connection->getSchemaBuilder()->hasTable(self::TABLE)) {
             throw new RelationRejected('schema_missing', 'The record relations table is not migrated.');
         }
-    }
-
-    private function isUniqueViolation(Throwable $failure): bool
-    {
-        $message = strtolower($failure->getMessage());
-
-        return str_contains($message, 'unique')
-            || str_contains($message, 'duplicate')
-            || str_contains($message, '1062');
     }
 
     private function now(): string
