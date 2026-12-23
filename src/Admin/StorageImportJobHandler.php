@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Closure;
 use Illuminate\Database\ConnectionInterface;
 use JsonException;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
@@ -12,7 +13,9 @@ use Larena\Queue\Contracts\QueueJobHandler;
 use Larena\Queue\Data\QueueExecutionContext;
 use Larena\Queue\Data\QueueJobResult;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\StorageTransaction;
 use RuntimeException;
+use Throwable;
 
 /**
  * `storage.import.apply`: a planned CSV import written by the queue in chunks.
@@ -27,7 +30,10 @@ use RuntimeException;
 final readonly class StorageImportJobHandler implements QueueJobHandler
 {
     public const JOB_TYPE = 'storage.import.apply';
-    public const CHUNK = 200;
+    /** A chunk keeps the records its rows name from being changed until it is written, so it is short: well under a second. */
+    public const CHUNK = 50;
+    /** How many times in a row a chunk that met another write is written before the job is left to the queue. */
+    public const CHUNK_ATTEMPTS = 3;
     /** The job stopped because the site's data rules refuse its writes now (larena/licensing). */
     public const DATA_READ_ONLY = 'storage_import_data_read_only';
 
@@ -97,7 +103,7 @@ final readonly class StorageImportJobHandler implements QueueJobHandler
 
                 return $this->fail($actor, $ref, self::DATA_READ_ONLY, false);
             }
-            $progress = $this->database->transaction(function () use ($rows, $chunk, $progress, $scope, $structureId, $actor, $ref): array {
+            $progress = $this->writtenChunk($context, function () use ($rows, $chunk, $progress, $scope, $structureId, $actor, $ref): array {
                 $written = $this->import->applyRows($scope, $structureId, $rows, $actor);
                 $errors = is_array($progress['errors'] ?? null) ? array_values($progress['errors']) : [];
                 $next = [
@@ -127,6 +133,28 @@ final readonly class StorageImportJobHandler implements QueueJobHandler
             'failed' => self::int($progress['failed'] ?? 0),
             'total' => self::int($progress['total'] ?? 0),
         ]);
+    }
+
+    /**
+     * One chunk with its progress, whole or not at all. A chunk another write stood in the way of (a deadlock, a wait
+     * for a lock that ran out) has written nothing and is written again; after {@see CHUNK_ATTEMPTS} the failure is
+     * the job's, and the queue runs the job again from the last written chunk.
+     *
+     * @param Closure(): array<string, mixed> $write
+     * @return array<string, mixed>
+     */
+    private function writtenChunk(QueueExecutionContext $context, Closure $write): array
+    {
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return StorageTransaction::run($this->database, $write);
+            } catch (Throwable $failure) {
+                if ($attempt >= self::CHUNK_ATTEMPTS || StorageTransaction::lost($failure) === null) {
+                    throw $failure;
+                }
+            }
+            $context->heartbeat();
+        }
     }
 
     /**

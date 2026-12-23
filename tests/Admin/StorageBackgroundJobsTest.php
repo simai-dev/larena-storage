@@ -592,11 +592,11 @@ try {
     $progress = $ledger->progress($admin, $ref);
     background_jobs_assert($progress['phase'] === 'applying' && $progress['done'] === 400 && $progress['offset'] > 0, 'The progress stands after the last committed chunk: '.json_encode($progress));
     $written = $connection->table('test_records')->where('structure_id', 'workbench.people')->count();
-    background_jobs_assert($written === 300 + 400 - 300, 'Two chunks are written: the 300 updates and 100 additions.');
+    background_jobs_assert($written === 300 + 400 - 300, 'Whole chunks are written: the 300 updates and 100 additions.');
     $cancelled = $jobs->jobs($admin, 'workbench.people')[0];
     background_jobs_assert($cancelled['state'] === 'cancelled' && $cancelled['can_retry'] && !$cancelled['can_cancel'] && $cancelled['done'] === 400, 'A cancelled job offers «Повторить».');
 
-    // Retried: it crashes inside its third chunk; the chunk is rolled back with its progress.
+    // Retried: it crashes inside a chunk; the chunk is rolled back with its progress.
     background_jobs_assert($jobs->retry($admin, 'workbench.people', $ref), 'The person retries their job.');
     background_jobs_assert(!$jobs->retry($reader, 'workbench.people', $ref) && !$jobs->cancel($other, 'workbench.people', $ref), 'Another person cannot retry or cancel it.');
     $workbench->creates = 0;
@@ -608,7 +608,7 @@ try {
     $crashed = $worker->runNext('worker-b');
     background_jobs_assert($crashed?->status === JobStatus::Retrying && $crashed->failureReason === 'handler_exception', 'A crash in a chunk is retried by the queue.');
     $progress = $ledger->progress($admin, $ref);
-    background_jobs_assert($progress['done'] === 600 && $connection->table('test_records')->where('structure_id', 'workbench.people')->count() === 300 + 300,
+    background_jobs_assert($progress['done'] === 650 && $connection->table('test_records')->where('structure_id', 'workbench.people')->count() === 300 + 350,
         'The crashed chunk wrote nothing; the chunk before it stays: '.json_encode(['done' => $progress['done']]));
 
     // Resumed: it runs out of its time after a chunk; the queue runs it again from the saved progress.
@@ -621,7 +621,7 @@ try {
     $clock->advance(10);
     $timedOut = $worker->runNext('worker-c');
     background_jobs_assert($timedOut?->status === JobStatus::Retrying && $timedOut->failureReason === 'execution_timed_out', 'Out of time between chunks, the job continues later.');
-    background_jobs_assert($ledger->progress($admin, $ref)['done'] === 800, 'The chunk before the time ran out is kept.');
+    background_jobs_assert($ledger->progress($admin, $ref)['done'] === 700, 'The chunk before the time ran out is kept.');
     $workbench->beforeCreate = null;
     $clock->advance(10);
     $finished = $worker->runNext('worker-d');

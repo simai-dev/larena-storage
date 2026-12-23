@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Contracts\LocalizedValuesBatch;
 use Larena\Storage\Contracts\StorageSecurityEvent;
 use Larena\Storage\Contracts\StorageSecurityEventSink;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\LocalizedValueRejected;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
@@ -494,7 +495,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
                         'created_at' => $now,
                     ]);
                 } catch (Throwable $failure) {
-                    if ($this->isUniqueViolation($failure)) {
+                    if (DatabaseFailure::isUnique($failure)) {
                         // The unique index is what makes the revision immutable, so
                         // this is the guarantee reporting itself rather than a
                         // convenience check.
@@ -965,15 +966,6 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         if (!$this->connection->getSchemaBuilder()->hasTable(self::TABLE)) {
             throw new LocalizedValueRejected('schema_missing', 'The localized values table is not migrated.');
         }
-    }
-
-    private function isUniqueViolation(Throwable $failure): bool
-    {
-        $message = strtolower($failure->getMessage());
-
-        return str_contains($message, 'unique')
-            || str_contains($message, 'duplicate')
-            || str_contains($message, '1062');
     }
 
     private function now(): string

@@ -119,6 +119,14 @@ costs four queries.
 most 500 rows, may be shorter than its limit while a continuation remains (the cursor
 continues after the last row scanned, never revealed), and reports no total.
 
+**The address is kept in logs.** `GET /api/v1/site/list` and `GET /api/v1/site/resolve` take
+their conditions (`filters`, `search`, `key_value`) in the address, which web servers and
+proxies write to their logs. They read public fields of published records only, and they are
+not for looking people up: never put a name, an e-mail, a phone or a tax number there, even
+where such a field is public. There is no anonymous form with the conditions in the body.
+The records of the admin have one: `POST /api/v1/admin/storage/records/query`
+([record REST API](developer/record-rest-api.md)).
+
 The operation is `storage.read.published_list` (anonymous, like the projection); REST
 `GET /api/v1/site/list` takes `target`, `scope_ref`, `locale`, `filters` (a JSON object
 string, at most 8 KB), `search`, `sort` (`field[:asc|:desc]`, comma-separated, at most

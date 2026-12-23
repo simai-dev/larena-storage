@@ -16,7 +16,7 @@ Read from the code: `api.yaml`, `src/Compatibility/Rest/RecordApiHandlers.php`,
 `tests/Integration/RecordRestFieldClearTest.php`,
 `tests/Integration/RecordRestPatchTest.php` (PATCH),
 `tests/Integration/RecordRestRecordsScreenTest.php` (list, history, archive,
-restore).
+restore), `tests/Integration/RecordRestListInBodyTest.php` (the list by POST).
 
 Addresses on the token API: `/api/v1/token/admin/storage/…` with the header
 `Authorization: Bearer <token>`. The same operations answer an administrator's
@@ -34,6 +34,7 @@ Access with the rights each of them needs:
 | `storage.record.update` | PUT `/records/{record_id}` | `storage.record.update` |
 | `storage.record.update` (the same as PUT) | PATCH `/records/{record_id}` | `storage.record.update` |
 | `storage.record.list` | GET `/records` | `storage.record.list` and `storage.record.read` |
+| `storage.record.list` (the same as GET) | POST `/records/query` | `storage.record.list` and `storage.record.read` |
 | `storage.record.history` | GET `/records/{record_id}/history` | `storage.record.history.read` |
 | `storage.record.archive` | POST `/records/{record_id}/archive` | `storage.record.delete` (critical) |
 | `storage.record.unarchive` | POST `/records/{record_id}/restore` | `storage.record.restore` (critical) |
@@ -79,7 +80,8 @@ both shapes.
 
 ## Idempotency (Create, Update, Archive, Restore)
 
-- The header `Idempotency-Key` is required for POST, PUT and PATCH: 8–200 characters,
+- The header `Idempotency-Key` is required for POST, PUT and PATCH (but not for
+  the list by POST `/records/query`, which is a read): 8–200 characters,
   the first a letter or a digit, then letters, digits and `. _ : -`.
 - No header, or one out of form: 422 `request_validation_failed`, with
   `idempotency_key_required` or `idempotency_key_invalid` at the path
@@ -93,7 +95,7 @@ both shapes.
 - The outcome of the first request could not be confirmed: 409
   `idempotency_outcome_unknown` (an operator has to reconcile; do not repeat
   blindly under a new key).
-- A read (GET) needs no key.
+- A read (GET, POST `/records/query`) needs no key.
 
 ## Create — POST /api/v1/token/admin/storage/records → 201
 
@@ -197,6 +199,11 @@ list names the access operation `storage.record.update` for both. The REST
 operation is `storage.record.patch` (`meta.operation`).
 
 ## List — GET /api/v1/token/admin/storage/records → 200
+
+> **The address is kept in web server logs.** To search for a person — a name,
+> an e-mail, a phone, an ИНН — ask by POST `/records/query` with the conditions
+> in the body (see «The Same List with Its Conditions in the Body»). The GET
+> stays for compatibility.
 
 `?schema_id=…` and, all optional: `state` (`active` — the default, `archived` —
 the archive alone, `all`), `search` (a part of the text, any case, 1–200
@@ -360,6 +367,35 @@ filter tells nothing about a schema the caller may not list;
 encrypted field, `storage_field_encrypted_filter_unsupported` at
 `query.filter_field` for an encrypted one.
 
+### The Same List with Its Conditions in the Body — POST /api/v1/token/admin/storage/records/query → 200
+
+```json
+{"schema_id": "server_registration.client", "filter_field": "inn", "filter_value": "7707083893",
+ "sort": "name", "page": 1, "limit": 20}
+```
+
+The parameters are those of the GET, by the same names and with the same
+meaning: `search_fields` and `sort` are comma-separated strings, `ref_records`
+and `also_record_ids` are JSON lists, `page` and `limit` are numbers (or their
+digits as a string). The answer, the pages, the rights, a person's sites and
+spaces, and the refusals are the GET's too; both are counted under one rate
+limit. It is a read: nothing changes and no `Idempotency-Key` is needed. What
+differs:
+
+- a refused condition is named at `body.<parameter>` (`body.filter_value`), not
+  `query.<parameter>`;
+- a condition sent in the address is refused, not read: 422
+  `request_validation_failed`, `schema_unknown_property` at `query.<parameter>`;
+  so is a field of the body the list has not, at `body.<field>`;
+- a body that is no JSON object is 422 `request_json_invalid`, one over 64 KiB
+  is 413 `request_body_too_large`;
+- `meta.operation` is `storage.record.query`; a token that reaches the GET
+  reaches this list;
+- in an administrator's session (`/api/v1/admin/storage/records/query`) the
+  header `X-CSRF-TOKEN` is required, as for every POST.
+
+A condition's value is written neither to Audit nor to a refusal.
+
 ## History — GET /api/v1/token/admin/storage/records/{record_id}/history → 200
 
 `?schema_id=…`, optional `before` (the revision the page starts below; the
@@ -459,7 +495,7 @@ fields named in `details.violations`, never a value.
 | `create_only` | 422 `storage_record_create_only` | set by the create; a PUT or PATCH that does not send the field keeps it; sending another value or none is refused |
 | `required_on_create` | 422 `storage_record_required_on_create` | a new record has a value in the field; the value is replaced, never erased: a PUT or PATCH that does not send the field keeps it, one that sends it empty (`null`, `""`, spaces alone, `[]`) is refused. `false` and `0` are values. A record that has none (it was there before the rule) is changed as any other and stays without it until the field is filled |
 | `unique`, `uniques` | 422 `storage_record_unique_taken` | one record holds a value (a set of values); a record without it holds none; an archived record holds its key unless the rule says `archived: frees`; of two writes at once one wins |
-| `primary` | 422 `storage_record_primary_taken` | at most one main record per group |
+| `primary` | 422 `storage_record_primary_taken` | at most one main record per group; an archived record is no main one, so another may take its place, and then its restore is refused until it is sent without the mark or the group has no main record |
 | a reference | 422 `storage_record_reference_target_unavailable` | asked when the value changes: the record must be in the target structure, in the same scope, not archived |
 | `target_same` | 422 `storage_record_reference_target_foreign` | the target holds the same values in the fields named (a contact's legal entity is one of its own client) |
 | an owner (a field named by a `target_same`) | 422 `storage_record_owner_archived` | while the record it names is archived the record takes no write but its archiving |
@@ -582,6 +618,9 @@ value stays the sign with `present: false`.
   partial update, clearing a field among them): an archived record takes no
   change in any schema; only `unarchive` writes it, and it is changed again
   once restored.
+- 503 `storage_record_busy` — another change holds the record or one it names
+  (POST, PUT, PATCH, archive, unarchive): nothing is written. Send the same
+  request again, with the same `Idempotency-Key`. A stale revision is still 409.
 - 422: `storage_record_reason_required`, `storage_record_reason_invalid`,
   `storage_record_required_field_missing`, `storage_record_unknown_field`,
   `storage_record_field_invalid`, `storage_record_values_invalid`,
@@ -592,7 +631,9 @@ value stays the sign with `present: false`.
   (the parameter in `details.violations`),
   `request_validation_failed` (a request outside the declared schema, or a
   missing or unfit `Idempotency-Key`; the paths are in `details.violations`).
-- 429: `rate_limit_exceeded` (a write: 120 requests a minute, a read: 240), with
+- 413: `request_body_too_large` — the conditions of POST `/records/query` over 64 KiB.
+- 429: `rate_limit_exceeded` (a write: 120 requests a minute, a read: 240; the
+  list by GET and by POST is one count), with
   the header `Retry-After`.
 - 500: `internal_error` — any other failure; the cause is not told.
 

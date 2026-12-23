@@ -94,14 +94,16 @@ interface VersionedStorage
      *
      * The group is the records of the schema whose $groupField holds the same value as $to's (every record of the
      * schema when null). The group's heads are locked for the change, so two switches in one group run one after the
-     * other, and the second sees the first: it must name the new main record as $from. Before writing, the group must
-     * have exactly one main record and it must be $from (none when $from is null), else StorageConflict
-     * storage_record_primary_conflict; $to must be in the group and not the main one already
+     * other, and the second sees the first: it must name the new main record as $from. An archived record is no main one:
+     * before writing, the group must have exactly one main record that is not archived and it must be $from (none when
+     * $from is null), else StorageConflict storage_record_primary_conflict. A main record that is in the archive may be
+     * named as $from too, while the group has no other: it is not written and stays there as it is, mark included. $to
+     * must not be archived (storage_record_archived), must be in the group and not the main one already
      * (storage_record_primary_invalid). A group of more than PRIMARY_GROUP_LIMIT records is refused
      * (storage_record_primary_group_too_large). Needs `storage.record.update`; each write emits
      * `storage.record.updated` with $reason (read as compareAndSwap() reads it), in the same transaction.
      *
-     * @return list<StorageWriteResult> the write of $from (when given), then the write of $to
+     * @return list<StorageWriteResult> the write of $from (when given and not archived), then the write of $to
      */
     public function switchPrimary(
         StorageSchemaVersionRef $schema,

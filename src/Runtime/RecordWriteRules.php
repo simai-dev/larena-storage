@@ -8,9 +8,11 @@ use Closure;
 use Generator;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\Contracts\StorageSchemaVersion;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageRuleViolations;
 use Larena\Storage\Exceptions\StorageValuesRejected;
@@ -57,6 +59,7 @@ use stdClass;
  *   target holds the same values in the fields named (storage_record_reference_target_foreign: a contact names a legal
  *   entity of its own client). A field named by a `target_same` is the record's owner: while the record it names is
  *   archived, the record takes no write but its archiving (storage_record_owner_archived), owner decision В-7 б.
+ *   A reference is checked together with the write: the records named are locked for share until its transaction ends.
  *   The target is a storage of the section (`target_structure_id`) or a package's schema (`target_schema_id`,
  *   Servers' request 2026-12-12): the same schema or one of the same owner package, asked when a schema version is
  *   written (assertSchemaTargets(), storage_schema_record_target_invalid). A record a package schema's reference names
@@ -229,13 +232,19 @@ final class RecordWriteRules
     {
         foreach ($schema->fields as $field) {
             $key = (string) $field['key'];
-            if ((($field['create_only'] ?? false) === true || ($field[self::REQUIRED_ON_CREATE] ?? false) === true)
+            if (self::isKept($field)
                 && !array_key_exists($key, $values) && array_key_exists($key, $previous)) {
                 $values[$key] = $previous[$key];
             }
         }
 
         return $values;
+    }
+
+    /** @param array<string, mixed> $field */
+    private static function isKept(array $field): bool
+    {
+        return ($field['create_only'] ?? false) === true || ($field[self::REQUIRED_ON_CREATE] ?? false) === true;
     }
 
     /**
@@ -384,7 +393,7 @@ final class RecordWriteRules
             try {
                 $database->table(self::KEYS)->insert(['schema_id' => $schemaId, 'rule_key' => $rule, 'key_hash' => $hash, 'record_id' => $recordId]);
             } catch (QueryException $exception) {
-                if (!self::isUniqueViolation($exception)) {
+                if (!DatabaseFailure::isUnique($exception)) {
                     throw $exception;
                 }
                 $holder = $database->table(self::KEYS)->where('schema_id', $schemaId)->where('rule_key', $rule)->where('key_hash', $hash)->value('record_id');
@@ -528,32 +537,15 @@ final class RecordWriteRules
         if ($operation === self::ARCHIVING_OPERATION) {
             return;
         }
-        $owners = [];
-        foreach ($schema->fields as $field) {
-            foreach ($field['target_same'] ?? [] as $same) {
-                $owners[(string) $same] = true;
-            }
+        $references = self::referencesChecked($schema->fields, $previous, $next);
+        if ($references === []) {
+            return;
         }
         $scope = is_string($next[self::SCOPE_FIELD] ?? null) ? $next[self::SCOPE_FIELD] : null;
+        $targets = $this->referenceTargets($database, $references, $scope);
         $violations = [];
-        foreach ($schema->fields as $field) {
-            $key = (string) $field['key'];
-            if (($field['type'] ?? null) !== 'record' || ($field['encrypted'] ?? false) === true) {
-                continue;
-            }
-            $value = $next[$key] ?? null;
-            if (!is_string($value) || $value === '') {
-                continue;
-            }
-            $same = $field['target_same'] ?? [];
-            $changed = $previous === null || ($previous[$key] ?? null) !== $value;
-            foreach ($same as $other) {
-                $changed = $changed || ($previous[$other] ?? null) !== ($next[$other] ?? null);
-            }
-            if (!$changed && !isset($owners[$key])) {
-                continue;
-            }
-            $target = $this->referenceTarget($database, $field, $value, $scope);
+        foreach ($references as $index => ['key' => $key, 'changed' => $changed, 'field' => $field]) {
+            $target = $targets[$index];
             if ($target === null || ($target['archived'] && $changed)) {
                 $violations[] = ['field' => $key, 'rule' => self::REFERENCE_UNAVAILABLE, 'detail' => null];
                 continue;
@@ -563,7 +555,7 @@ final class RecordWriteRules
                 continue;
             }
             if ($changed) {
-                foreach ($same as $other) {
+                foreach ($field['target_same'] ?? [] as $other) {
                     if (($target['values'][$other] ?? null) !== ($next[$other] ?? null)) {
                         $violations[] = ['field' => $key, 'rule' => self::REFERENCE_FOREIGN, 'detail' => (string) $other];
                         continue 2;
@@ -577,21 +569,211 @@ final class RecordWriteRules
     }
 
     /**
-     * The record a reference names, read in the write's transaction: whether it is archived and its values; null when
-     * it is not a record of the target structure (in the same scope, the structure not archived).
+     * The references a write asks about: those it sets or changes, those whose `target_same` fields it changes, and the
+     * record's owner (a field named by a `target_same`).
      *
-     * @param array<string, mixed> $field
-     * @return array{archived: bool, values: array<string, mixed>}|null
+     * @param array<array-key, array<string, mixed>> $fields the schema's
+     * @param array<array-key, mixed>|null $previous
+     * @param array<array-key, mixed> $next
+     * @return list<array{key: string, value: string, changed: bool, field: array<string, mixed>}>
      */
-    private function referenceTarget(ConnectionInterface $database, array $field, string $recordId, ?string $scope): ?array
+    private static function referencesChecked(array $fields, ?array $previous, #[\SensitiveParameter] array $next): array
     {
-        $schemaId = $field['constraints']['target_schema_id'] ?? null;
-        if (is_string($schemaId)) {
-            return preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) === 1 ? self::currentRecord($database, $schemaId, $recordId, $scope) : null;
+        $owners = self::ownerFields($fields);
+        $checked = [];
+        foreach ($fields as $field) {
+            $key = (string) $field['key'];
+            $value = $next[$key] ?? null;
+            if (!self::isReference($field) || !is_string($value) || $value === '') {
+                continue;
+            }
+            $changed = $previous === null || ($previous[$key] ?? null) !== $value;
+            foreach ($field['target_same'] ?? [] as $other) {
+                $changed = $changed || ($previous[$other] ?? null) !== ($next[$other] ?? null);
+            }
+            if ($changed || isset($owners[$key])) {
+                $checked[] = ['key' => $key, 'value' => $value, 'changed' => $changed, 'field' => $field];
+            }
         }
-        $structureId = $field['constraints']['target_structure_id'] ?? null;
-        if (!is_string($structureId) || preg_match('/\Arecord-[0-9a-f]{32}\z/D', $recordId) !== 1
-            || !($this->structuresInstalled ??= $database instanceof Connection && $database->getSchemaBuilder()->hasTable(self::STRUCTURES))) {
+
+        return $checked;
+    }
+
+    /** @param array<string, mixed> $field */
+    private static function isReference(array $field): bool
+    {
+        return ($field['type'] ?? null) === 'record' && ($field['encrypted'] ?? false) !== true;
+    }
+
+    /**
+     * The fields named by a `target_same`: each holds the record's owner.
+     *
+     * @param array<array-key, array<string, mixed>> $fields
+     * @return array<string, true>
+     */
+    private static function ownerFields(array $fields): array
+    {
+        $owners = [];
+        foreach ($fields as $field) {
+            foreach ($field['target_same'] ?? [] as $same) {
+                $owners[(string) $same] = true;
+            }
+        }
+
+        return $owners;
+    }
+
+    /**
+     * Whether a write of these values may ask about a reference at all, told without a query: it sends one, or keeps one
+     * it does not send (keptValues()). $values null: the record's own are written again (a restore), so its owner is asked.
+     *
+     * @param array<array-key, array<string, mixed>> $fields
+     * @param array<array-key, mixed>|null $values
+     */
+    public static function mayAskReferences(array $fields, #[\SensitiveParameter] ?array $values): bool
+    {
+        $owners = $values === null ? self::ownerFields($fields) : [];
+        foreach ($fields as $field) {
+            if (!self::isReference($field)) {
+                continue;
+            }
+            $key = (string) $field['key'];
+            if ($values === null ? isset($owners[$key]) : (array_key_exists($key, $values) ? is_string($values[$key]) && $values[$key] !== '' : self::isKept($field))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The records a change will ask about and that are locked before the record itself: the records of other storages,
+     * and of its own those whose id is before its own. So every write goes the same way — first what a record names, then
+     * the record, and within one storage by the id — and two of them wait for each other in one direction.
+     *
+     * @param array<array-key, mixed> $previous the values of the version changed
+     * @param array<array-key, mixed>|null $values what is written, null when the same
+     * @param string|null $structureId the section's structure the record is of, when it is known
+     * @return list<string>
+     */
+    public static function targetsBefore(StorageSchemaVersion $schema, string $recordId, array $previous, #[\SensitiveParameter] ?array $values, ?string $structureId = null): array
+    {
+        $next = $values === null ? $previous : self::keptValues($schema, $previous, $values);
+        foreach ($schema->fields as $field) {
+            $key = (string) $field['key'];
+            // As the reference's type normalizes it, so that a value sent in another case is not taken for a change.
+            if (self::isReference($field) && is_string($next[$key] ?? null)) {
+                $next[$key] = strtolower($next[$key]);
+            }
+        }
+        $targets = [];
+        foreach (self::referencesChecked($schema->fields, $previous, $next) as ['value' => $target, 'field' => $field]) {
+            $own = ($field['constraints']['target_schema_id'] ?? null) === $schema->ref->schemaId
+                || ($structureId !== null && ($field['constraints']['target_structure_id'] ?? null) === $structureId);
+            if (self::isRecordId($target) && $target !== $recordId && (!$own || strcmp($target, $recordId) < 0)) {
+                $targets[$target] = true;
+            }
+        }
+
+        return array_map('strval', array_keys($targets));
+    }
+
+    /**
+     * Locks the records for share until the write's transaction ends, in the order of their ids: none of them is changed
+     * or archived meanwhile. SQLite has no row locks: there one write goes at a time.
+     *
+     * @param list<string> $recordIds
+     */
+    public static function lockTargets(ConnectionInterface $database, array $recordIds): void
+    {
+        if ($recordIds !== []) {
+            self::byId($database, 'larena_storage_records', 'record_id', $recordIds)->get(['record_id']);
+        }
+    }
+
+    /**
+     * The rows of the records named, locked for share one after another by the primary key, whatever the size of the table
+     * (a scan would lock records nobody named).
+     *
+     * @param list<string> $recordIds
+     */
+    private static function byId(ConnectionInterface $database, string $table, string $column, array $recordIds): Builder
+    {
+        $query = $database->table($table)->whereIn($column, $recordIds)->orderBy($column)->sharedLock();
+        if ($database instanceof Connection && in_array($database->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $query->forceIndex('PRIMARY');
+        }
+
+        return $query;
+    }
+
+    private static function isRecordId(string $value): bool
+    {
+        return preg_match('/\Arecord-[0-9a-f]{32}\z/D', $value) === 1;
+    }
+
+    /**
+     * The records the references name, by the references' order: whether each is archived and its values; null when it is
+     * not a record of the target (in the same scope, the structure not archived).
+     *
+     * They are read together in one query and locked for share in the write's transaction, so what is asked of them here
+     * is still so when the record is written: a change or an archiving of one waits for this write, and this write waits
+     * for one that came first and reads what it wrote.
+     *
+     * The scope is asked of the rows read by their ids, not in the query (security review of 1.7.91: a record without a
+     * scope is of no scope, so it is not the scope's either): it is a value of the record (`larena_scope_ref` in
+     * values_json, of no index), and a record id is one record. A section's storage is also found by its scope.
+     *
+     * @param list<array{key: string, value: string, changed: bool, field: array<string, mixed>}> $references
+     * @return list<array{archived: bool, values: array<string, mixed>}|null>
+     */
+    private function referenceTargets(ConnectionInterface $database, array $references, ?string $scope): array
+    {
+        $schemas = [];
+        $structures = [];
+        $ids = [];
+        foreach ($references as $index => ['value' => $recordId, 'field' => $field]) {
+            $schemas[$index] = null;
+            if (!self::isRecordId($recordId)) {
+                continue;
+            }
+            $schemaId = $field['constraints']['target_schema_id'] ?? null;
+            $structureId = $field['constraints']['target_structure_id'] ?? null;
+            if (is_string($schemaId)) {
+                $schemas[$index] = $schemaId;
+            } elseif (is_string($structureId)) {
+                $structures[$structureId] ??= ['schema' => $this->targetStructureSchema($database, $structureId, $scope)];
+                $schemas[$index] = $structures[$structureId]['schema'];
+            }
+            if ($schemas[$index] !== null) {
+                $ids[$recordId] = true;
+            }
+        }
+        $rows = [];
+        if ($ids !== []) {
+            $found = self::byId($database, 'larena_storage_records as heads', 'heads.record_id', array_map('strval', array_keys($ids)))
+                ->join('larena_storage_record_versions as versions', static function ($join): void {
+                    $join->on('versions.schema_id', '=', 'heads.schema_id')
+                        ->on('versions.record_id', '=', 'heads.record_id')
+                        ->on('versions.revision', '=', 'heads.current_revision');
+                })
+                ->get(['heads.record_id', 'heads.schema_id', 'versions.values_json', 'versions.operation']);
+            foreach ($found as $row) {
+                $rows[(string) $row->record_id] = $row;
+            }
+        }
+        $targets = [];
+        foreach ($references as $index => ['value' => $recordId]) {
+            $targets[] = $schemas[$index] === null ? null : self::targetOf($rows[$recordId] ?? null, $schemas[$index], $scope);
+        }
+
+        return $targets;
+    }
+
+    /** The schema of a section's storage a reference names: null when it is not there, not of the scope or archived. */
+    private function targetStructureSchema(ConnectionInterface $database, string $structureId, ?string $scope): ?string
+    {
+        if (!($this->structuresInstalled ??= $database instanceof Connection && $database->getSchemaBuilder()->hasTable(self::STRUCTURES))) {
             return null;
         }
         $structures = $database->table(self::STRUCTURES)->where('structure_id', $structureId);
@@ -599,36 +781,14 @@ final class RecordWriteRules
             $structures->where('scope_ref', $scope);
         }
         $found = $structures->limit(2)->get(['storage_schema_id', 'archived_at'])->all();
-        if (count($found) !== 1 || $found[0]->archived_at !== null) {
-            return null;
-        }
 
-        return self::currentRecord($database, (string) $found[0]->storage_schema_id, $recordId, $scope);
+        return count($found) === 1 && $found[0]->archived_at === null ? (string) $found[0]->storage_schema_id : null;
     }
 
-    /**
-     * The current version of a record of the schema: whether it is archived and its values; null when there is none,
-     * or when the write has a scope and the record is not of it (security review of 1.7.91: a record without a scope
-     * is of no scope, so it is not the scope's either).
-     *
-     * The scope is asked of the one row read by its id, not in the query: it is a value of the record
-     * (`larena_scope_ref` in values_json, of no index), and a record id is one record, so asking it of that row is the
-     * same filter. A section's storage is also found by its scope (referenceTarget()).
-     *
-     * @return array{archived: bool, values: array<string, mixed>}|null
-     */
-    private static function currentRecord(ConnectionInterface $database, string $schemaId, string $recordId, ?string $scope): ?array
+    /** @return array{archived: bool, values: array<string, mixed>}|null */
+    private static function targetOf(?stdClass $row, string $schemaId, ?string $scope): ?array
     {
-        $row = $database->table('larena_storage_records as heads')
-            ->join('larena_storage_record_versions as versions', static function ($join): void {
-                $join->on('versions.schema_id', '=', 'heads.schema_id')
-                    ->on('versions.record_id', '=', 'heads.record_id')
-                    ->on('versions.revision', '=', 'heads.current_revision');
-            })
-            ->where('heads.schema_id', $schemaId)
-            ->where('heads.record_id', $recordId)
-            ->first(['versions.values_json', 'versions.operation']);
-        if (!$row instanceof stdClass) {
+        if ($row === null || (string) $row->schema_id !== $schemaId) {
             return null;
         }
         $values = json_decode((string) $row->values_json, true, 512, JSON_THROW_ON_ERROR);
@@ -845,14 +1005,5 @@ final class RecordWriteRules
         if (!$this->keysInstalled) {
             throw new StorageRejected(self::KEYS_UNAVAILABLE);
         }
-    }
-
-    private static function isUniqueViolation(QueryException $exception): bool
-    {
-        $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
-        $driver = (int) ($exception->errorInfo[1] ?? 0);
-
-        return $state === '23000' || $state === '23505' || $driver === 1062 || $driver === 19
-            || str_contains(strtolower($exception->getMessage()), 'unique');
     }
 }

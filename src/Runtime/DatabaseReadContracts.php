@@ -23,6 +23,7 @@ use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Enums\FieldVisibility;
 use Larena\Storage\Enums\PublicationStateValue;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\ReadContractRejected;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
@@ -571,7 +572,7 @@ final class DatabaseReadContracts implements ReadContracts, PublishedListReads
         try {
             $count = $this->counter->count($compiled, $query->countMode);
         } catch (Throwable $exception) {
-            throw new ReadContractRejected('site_view_not_ready', 'The list could not be counted: ' . $exception->getMessage());
+            throw new ReadContractRejected('site_view_not_ready', 'The list could not be counted: ' . DatabaseFailure::words($exception));
         }
         // An estimate is never below what the list has already shown.
         $matched = $count['exact'] ? $count['count'] : max($count['count'], $passed + ($more ? 1 : 0));

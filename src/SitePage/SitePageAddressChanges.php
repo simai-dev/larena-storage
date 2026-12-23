@@ -15,10 +15,12 @@ use Larena\Storage\Contracts\PublicationObserver;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Contracts\RecordTreeListener;
 use Larena\Storage\Contracts\SitePageAddressObserver;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\LocalizedValueRejected;
 use Larena\Storage\Exceptions\PublicationRejected;
 use Larena\Storage\Exceptions\RelationRejected;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SiteRedirect\SiteRedirectPath;
 use Larena\Storage\SiteRedirect\SiteRedirects;
 use Psr\Log\LoggerInterface;
@@ -256,7 +258,8 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
                 $redirects->ensure($site, $this->inFolder($site, $locale, $from), $this->inFolder($site, $locale, $to), 301, $match, $this->note(), $actor, $correlationId);
             }
         } catch (Throwable $failure) {
-            $this->log?->warning('site_page_redirect_not_written', ['site' => $site, 'from' => $from, 'to' => $to, 'reason' => $failure->getMessage()]);
+            StorageTransaction::assertStands($this->tree->connection(), $failure);
+            $this->log?->warning('site_page_redirect_not_written', ['site' => $site, 'from' => $from, 'to' => $to, 'reason' => DatabaseFailure::words($failure)]);
         }
     }
 
@@ -278,7 +281,8 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
                 $observer->addressesChanged($site, $locale, $recordIds);
             }
         } catch (Throwable $failure) {
-            $this->log?->warning('site_page_address_observer_failed', ['schema' => $schemaId, 'site' => $site, 'reason' => $failure->getMessage()]);
+            StorageTransaction::assertStands($this->tree->connection(), $failure);
+            $this->log?->warning('site_page_address_observer_failed', ['schema' => $schemaId, 'site' => $site, 'reason' => DatabaseFailure::words($failure)]);
         }
     }
 

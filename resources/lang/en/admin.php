@@ -7,6 +7,8 @@ declare(strict_types=1);
 return [
     'presets' => ['plain' => 'Empty storage', 'materials' => 'Materials with addresses (news, articles)', 'pages' => 'A tree of site pages'],
     'material_fields' => ['slug' => 'Address', 'title' => 'Title', 'description' => 'Description'],
+    // A write another change held back (storage_record_busy): on a card, in a list, on the section's page.
+    'record_busy' => 'Not saved: someone else is changing this record right now. Try again.',
     'section' => [
         'confirm_bulk_publish' => 'Publish the selected records (:count) in :locale?',
         'confirm_bulk_unpublish' => 'Unpublish the selected records (:count) in :locale?',
@@ -986,7 +988,7 @@ return [
             'storage_record_create_only' => 'This field is set when the record is created and cannot be changed or cleared later.',
             'storage_record_required_on_create' => 'This field is required when the record is created. A value it has can be replaced but not cleared.',
             'storage_record_unique_taken' => 'Another record of this storage already has this value.',
-            'storage_record_primary_taken' => 'This group already has a main record. Clear its mark first, or make this record the main one with «Make main».',
+            'storage_record_primary_taken' => 'This group already has a main record. Clear its mark and try again. A record that is not in the archive can also be made the main one with «Make main».',
             'storage_record_reference_target_unavailable' => 'The chosen record does not exist, is archived or belongs to another storage.',
             'storage_record_reference_target_foreign' => 'The chosen record belongs to another owner — choose one of the same owner.',
             'storage_record_owner_archived' => 'The owner record is archived — no changes until it is restored. This record can still be archived.',

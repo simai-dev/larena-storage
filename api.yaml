@@ -24,7 +24,8 @@
 # or several at once with the number of records naming each: `ref_records`) or
 # whose field equals a value (`filter_field`, `filter_value`), with the records of
 # a set of ids joining the search's matches (`also_record_ids`)
-# (`storage.record.list` and `storage.record.read`); the history of a record with
+# (`storage.record.list` and `storage.record.read`), by GET or, with the conditions in the body and so out of web
+# server logs, by POST /records/query; the history of a record with
 # the reason of each version (`storage.record.history.read` alone); archive and
 # restore at the revision read, for a reason that is required
 # (`storage.record.delete`, `storage.record.restore`, both critical). A list and a
@@ -160,7 +161,7 @@ operations:
       version: v1
     docs:
       summary: Resolve a published site record by key
-      description: Returns the published head of one record in a scope and locale, public fields only. Unpublished, archived, unreadable and absent records are the same 404.
+      description: Returns the published head of one record in a scope and locale, public fields only. Unpublished, archived, unreadable and absent records are the same 404. key_field is a public field. The conditions travel in the address, which web servers and proxies keep in their logs; not for looking people up by a name, an e-mail, a phone or a tax number.
       tags: [Site]
 
   - key: storage.read.published_projection
@@ -285,7 +286,7 @@ operations:
       version: v1
     docs:
       summary: List published site records with filters, search and sort
-      description: Returns one page of the published records of a role or structure in a scope and locale, public fields only, filtered, searched and sorted by public fields, with an opaque cursor bound to the query and the scope. An invalid query, or a filter, search or sort on a field that is not public, is 422 invalid_query; a storage too large to list before its site витрина is ready is 503 site_view_not_ready.
+      description: Returns one page of the published records of a role or structure in a scope and locale, public fields only, filtered, searched and sorted by public fields, with an opaque cursor bound to the query and the scope. An invalid query, or a filter, search or sort on a field that is not public, is 422 invalid_query; a storage too large to list before its site витрина is ready is 503 site_view_not_ready. The conditions travel in the address, which web servers and proxies keep in their logs; not for looking people up by a name, an e-mail, a phone or a tax number.
       tags: [Site]
 
   - key: storage.record.create
@@ -369,7 +370,7 @@ operations:
       version: v1
     docs:
       summary: Create a record
-      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). A field sent with no value (null, an empty string or an empty list) is left out of the record; a required one is refused. Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Creates a record of a schema under an owner ref and returns its id, revision 1 and the time it was written. The values are checked against the schema's current version (or the named one, which must be current). A field sent with no value (null, an empty string or an empty list) is left out of the record; a required one is refused. Needs storage.record.create; the Audit event storage.record.created names the caller. Send an Idempotency-Key header. 503 storage_record_busy (send it again). 404 storage_schema_unknown, 409 storage_record_owner_conflict when the owner ref is taken, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.read
@@ -490,7 +491,7 @@ operations:
       version: v1
     docs:
       summary: Update a record
-      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so send every field to keep (PATCH changes some fields only). To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Writes the record's next version when its current revision is still expected_revision, and returns the new revision and its time. The values replace the record's values as a whole - a field that is not sent loses its value - so send every field to keep (PATCH changes some fields only). To clear a field, send it with no value (null, an empty string or an empty list); a required field cannot be cleared. An encrypted field that is not sent, or is sent back as its sign, keeps its value. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 503 storage_record_busy (send it again). 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again), 422 storage_record_reason_required when the schema needs a reason and none is given, 422 when the schema refuses the values, with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.patch
@@ -536,7 +537,7 @@ operations:
       version: v1
     docs:
       summary: Change some fields of a record
-      description: Writes the record's next version when its current revision is still expected_revision, changing only the fields sent - every other field keeps the value of the revision read. A field sent replaces its value as a whole (a list by the list sent); one sent with no value (null, an empty string or an empty list) is cleared, a required one cannot be. An encrypted field not sent, or sent back as its sign, keeps its value. Translations are carried as they are. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), 422 request_invalid when values names no field, storage_record_reason_required when the schema needs a reason and none is given, or the schema's refusal with every refused field in error.details.violations (path body.values.<field key>, code the rule).
+      description: Writes the record's next version when its current revision is still expected_revision, changing only the fields sent - every other field keeps the value of the revision read. A field sent replaces its value as a whole (a list by the list sent); one sent with no value (null, an empty string or an empty list) is cleared, a required one cannot be. An encrypted field not sent, or sent back as its sign, keeps its value. Translations are carried as they are. Needs storage.record.update; the Audit event storage.record.updated names the caller and carries the reason. Send an Idempotency-Key header. 503 storage_record_busy (send it again). 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again), 422 request_invalid when values names no field, storage_record_reason_required when the schema needs a reason and none is given, or the schema's refusal with every refused field in error.details.violations (path body.values.<field key>, code the rule).
       tags: [Storage, Records]
 
   - key: storage.record.list
@@ -556,7 +557,7 @@ operations:
       query:
         type: object
         additionalProperties: false
-        properties:
+        properties: &list_conditions
           schema_id: *schema_id
           # active (the default): the records in use; archived: the archive alone; all: both.
           state: {type: string, enum: [active, archived, all]}
@@ -588,7 +589,7 @@ operations:
       body: *empty_request_object
     response:
       status: 200
-      schema:
+      schema: &record_page
         type: object
         additionalProperties: false
         properties:
@@ -633,6 +634,58 @@ operations:
     docs:
       summary: List the records of a schema
       description: One page of a schema's current records - active (default), archived or all - searched, sorted by up to three keys, by page number with the total; ref_field with ref_record keeps the records whose record@1 field names that record, or with ref_records (1-100 ids) any of them, ref_counts telling how many name each; filter_field with filter_value those whose field equals the value; also_record_ids (1-200 ids) joins those records to the search's matches in one OR (alone without search). Needs storage.record.list and storage.record.read, checked before any filter. 404 storage_schema_unknown; 422 storage_record_list_invalid or storage_record_search_fields_required with the parameter in error.details.violations, storage_field_encrypted_filter_unsupported at query.filter_field; 409 storage_record_search_not_ready while the list table is being built.
+      tags: [Storage, Records]
+
+  # The same list with its conditions in the body: an address is kept in web server logs, a body is not. REST refuses
+  # this contract unless it is the read of the GET above (rights, limits, handler, answer and names of the conditions).
+  - key: storage.record.query
+    method: POST
+    path: /api/v1/admin/storage/records/query
+    read_of: storage.record.list
+    handler:
+      operation_ref: storage.record.list
+    auth:
+      channels: [admin_session]
+    csrf:
+      required: true
+    access:
+      operations: [storage.record.list, storage.record.read]
+    request:
+      path: *empty_request_object
+      # No condition is taken from the address: one sent there is refused.
+      query: *empty_request_object
+      body:
+        type: object
+        additionalProperties: false
+        properties:
+          <<: *list_conditions
+          # A JSON number, or its digits as in the address.
+          page: {type: [integer, string], minimum: 1, maximum: 99999, pattern: '^[1-9][0-9]{0,4}$', maxLength: 5}
+          limit: {type: [integer, string], minimum: 1, maximum: 100, pattern: '^[1-9][0-9]?$|^100$', maxLength: 3}
+        required: [schema_id]
+    response:
+      status: 200
+      schema: *record_page
+    execution:
+      mode: sync
+      timeout_seconds: 30
+      transactional: false
+    idempotency:
+      required: false
+      header: Idempotency-Key
+      ttl_seconds: 86400
+    rate_limit:
+      max_attempts: 240
+      decay_seconds: 60
+    audit:
+      event: storage.record.list
+      summary_fields: [body.schema_id, body.state]
+    lifecycle:
+      state: stable
+      version: v1
+    docs:
+      summary: List the records of a schema, conditions in the body
+      description: The list of GET /api/v1/admin/storage/records with the same conditions sent as a JSON object in the body, so that a searched name, e-mail, phone or tax number stays out of the address and of web server logs. The same rights, limit (one count for both), pages and answer; nothing is changed and no Idempotency-Key is needed. A refused condition is named at body.<parameter> in error.details.violations; a condition sent in the address is 422 request_validation_failed, a body over 64 KiB is 413 request_body_too_large.
       tags: [Storage, Records]
 
   - key: storage.record.history
@@ -769,7 +822,7 @@ operations:
       version: v1
     docs:
       summary: Archive a record
-      description: Moves the record to the archive as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.delete (critical); the Audit event storage.record.deleted names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_already_archived, storage_record_transition_unavailable (a record of an admin storage, archived in its section), 422 storage_record_reason_required or storage_record_reason_invalid.
+      description: Moves the record to the archive as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.delete (critical); the Audit event storage.record.deleted names the caller and carries the reason. Send an Idempotency-Key header. 503 storage_record_busy (send it again). 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_already_archived, storage_record_transition_unavailable (a record of an admin storage, archived in its section), 422 storage_record_reason_required or storage_record_reason_invalid.
       tags: [Storage, Records]
 
   - key: storage.record.unarchive
@@ -801,5 +854,5 @@ operations:
       version: v1
     docs:
       summary: Restore a record from the archive
-      description: Brings an archived record back as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.restore (critical); the Audit event storage.record.restored names the caller and carries the reason. Send an Idempotency-Key header. 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_not_archived, storage_record_transition_unavailable, 422 storage_record_reason_required or storage_record_reason_invalid.
+      description: Brings an archived record back as its next version when its current revision is still expected_revision; its values stay. Needs storage.record.restore (critical); the Audit event storage.record.restored names the caller and carries the reason. Send an Idempotency-Key header. 503 storage_record_busy (send it again). 404 storage_schema_unknown or storage_record_unknown, 409 storage_record_revision_conflict (read again and repeat), storage_record_not_archived, storage_record_transition_unavailable, 422 storage_record_reason_required or storage_record_reason_invalid.
       tags: [Storage, Records]

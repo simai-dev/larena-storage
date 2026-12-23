@@ -22,6 +22,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\Sites\AccessWorkingSites;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
@@ -47,7 +48,8 @@ use Throwable;
  * A refusal keeps Storage's reason code as the error code: 404 for a schema or a record that is not there, 409 for a
  * stale revision, a taken owner ref, a schema version that is no longer current, an archived record that is changed
  * (storage_record_archived: only unarchive writes it) or a record of an archived space, 422 for values the schema refuses
- * and for a reason that is missing or unfit.
+ * and for a reason that is missing or unfit, 503 storage_record_busy when another change holds the record: nothing is
+ * written, and the same request, its Idempotency-Key included, may be sent again.
  *
  * Values the schema refuses are answered with every refused field (`error.details.violations`, REST's FieldViolation):
  * the path is `body.values.<field key>` — the key of the field, not its place in the list of pairs, since a field key
@@ -68,7 +70,8 @@ use Throwable;
  *
  * A list and a history answer values as a read does without `reveal`: an encrypted field is its sign, in every record
  * of a page and in every version of a history (a version's envelope is ciphertext, which never leaves). A refused query
- * names what is wrong in `error.details.violations` (`query.sort`, `query.search_fields`, …).
+ * names what is wrong in `error.details.violations` (`query.sort`, `query.search_fields`, …; `body.sort` for a list
+ * asked with its conditions in the body).
  */
 final class RecordApiHandlers
 {
@@ -85,6 +88,12 @@ final class RecordApiHandlers
     public const READ = RecordOperationHandlers::READ;
 
     public const LIST = RecordOperationHandlers::LIST;
+
+    /**
+     * The list with its conditions in the body (POST): a REST operation of its own that runs the registry list (its
+     * handler reference is LIST), so that what is searched for stays out of the address and of web server logs.
+     */
+    public const QUERY = 'storage.record.query';
 
     public const HISTORY = RecordOperationHandlers::HISTORY;
 
@@ -131,6 +140,8 @@ final class RecordApiHandlers
         AccessWorkingSites::UNAVAILABLE => [409, null],
         DatabaseStorageRecordSearch::NOT_READY => [409, null],
         'storage_record_list_area_too_large' => [422, null],
+        // Another change holds what this one needs: nothing is written, the same request may be sent again.
+        StorageTransaction::BUSY => [503, null],
     ];
 
     /** A refused query of a list or a history => the parameter it names (`error.details.violations`), and the code shown. */
@@ -177,7 +188,8 @@ final class RecordApiHandlers
         );
         $handlers->register(
             self::LIST,
-            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::listRecords($records(), $storage(), $context, $input),
+            // GET and POST …/query share the registry list; REST's descriptor names the endpoint that was called.
+            static fn (array $input, OperationDescriptor $descriptor, OperationContext $context): array => self::listRecords($records(), $storage(), $context, $input, $descriptor->name === self::QUERY ? 'body' : 'query'),
         );
         $handlers->register(
             self::HISTORY,
@@ -201,11 +213,12 @@ final class RecordApiHandlers
      * 1–100 record ids) in the place of `ref_record`: the records naming any of them, with `ref_counts` for each.
      *
      * @param array<string, mixed> $input
+     * @param 'query'|'body' $part where the request carries the conditions
      * @return array<string, mixed>
      */
-    private static function listRecords(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input): array
+    private static function listRecords(RecordOperationHandlers $records, VersionedStorage $storage, OperationContext $context, array $input, string $part): array
     {
-        $query = self::part($input, 'query');
+        $query = self::part($input, $part);
         $schemaId = self::text($query, 'schema_id');
         self::reachable($records, $context, $schemaId);
         $metadata = [
@@ -243,7 +256,7 @@ final class RecordApiHandlers
         $metadata['sort'] = $sort;
         self::schemaVersion($storage, $schemaId, null);
 
-        $page = self::queried(static fn (): array => self::run($records, self::LIST, $context, $metadata));
+        $page = self::queried(static fn (): array => self::run($records, self::LIST, $context, $metadata), $part);
         $listed = [];
         foreach (is_array($page['records'] ?? null) ? $page['records'] : [] as $record) {
             $record['values'] = self::pairs(self::signed($storage, $schemaId, (int) ($record['schema_version'] ?? 0), is_array($record['values'] ?? null) ? $record['values'] : []));
@@ -320,9 +333,10 @@ final class RecordApiHandlers
      * A list's or a history's refusal of its query, with the parameter it names; any other as run() tells it.
      *
      * @param Closure(): array<string, mixed> $call
+     * @param 'query'|'body' $part where the request carried the parameters
      * @return array<string, mixed>
      */
-    private static function queried(Closure $call): array
+    private static function queried(Closure $call, string $part = 'query'): array
     {
         try {
             return $call();
@@ -332,6 +346,7 @@ final class RecordApiHandlers
             if ($path === null) {
                 throw $refusal;
             }
+            $path = $part . substr($path, strlen('query'));
 
             throw new ApiOperationException($code, 422, violations: [new FieldViolation($path, $refusal->reasonCode === $code ? 'invalid' : $refusal->reasonCode)]);
         }
@@ -527,7 +542,7 @@ final class RecordApiHandlers
     private static function guarded(Closure $call): array
     {
         try {
-            return $call();
+            return StorageTransaction::told($call);
         } catch (StorageValuesRejected $refusal) {
             throw new ApiOperationException($refusal->reasonCode, 422, violations: self::violations($refusal));
         } catch (StorageRejected $refusal) {

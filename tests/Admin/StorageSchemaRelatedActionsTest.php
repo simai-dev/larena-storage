@@ -35,6 +35,7 @@ use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/../Support/storage-view-fixture.php';
+require_once __DIR__ . '/../Support/held-record.php';
 
 /*
  * Z-056: what a card's list of related records offers beside opening (StorageSchemaScreens related[].create, .actions), for
@@ -349,6 +350,47 @@ try {
     $asked = $act('make_primary', $second['record_id'], $revision($second['record_id']), $of($fresh));
     $moved = $act('make_primary', $second['record_id'], $revision($second['record_id']), $of($fresh) + ['confirm' => $asked['data']['confirm']['digest'], 'reason' => 'Сменили']);
     storageViewExpect($moved['answer'] === 'applied' && $main($second['record_id']) && !$main($first['record_id']), '«Сделать основным» moves the mark: ' . json_encode($moved, JSON_UNESCAPED_UNICODE));
+
+    // 7. Another change holds a record: nothing is written, and the person is told that, not a code, a conflict or a success.
+    $busy = 'Не сохранено: запись сейчас меняет кто-то ещё. Повторите.';
+    $held = new HeldRecord($connection);
+    $version = 'insert into "larena_storage_record_versions"';
+    $lock = 'select "record_id" from "larena_storage_records" where "schema_id" = ? and "record_id" = ? limit 1';
+    [$old, $new] = [$first['record_id'], $second['record_id']];
+    $state = static fn (): array => [$connection->table('larena_storage_records')->orderBy('record_id')->pluck('current_revision', 'record_id')->all(),
+        $connection->table('larena_storage_record_versions')->count()];
+    $before = $state();
+    $says = static fn (string $what): Closure => static function (array $answer, string $how) use ($what, $busy, $state, $before): void {
+        $said = [$answer['message'] ?? '', ...array_values($answer['errors'] ?? [])];
+        storageViewExpect($answer['answer'] === 'refused' && $answer['reason'] === 'storage_record_busy' && array_filter($said, static fn (string $words): bool => str_ends_with($words, $busy)) !== []
+            && $state() === $before, $what . ', ' . $how . ': ' . json_encode($answer, JSON_UNESCAPED_UNICODE));
+    };
+    // «Сделать основным» in the card's list: the owner is held; the main one is (the first of the two is written already).
+    $primary = static function () use ($act, $of, $fresh, $revision, $old): array {
+        $asked = $act('make_primary', $old, $revision($old), $of($fresh));
+
+        return $act('make_primary', $old, $revision($old), $of($fresh) + ['confirm' => $asked['data']['confirm']['digest'], 'reason' => 'Вернули']);
+    };
+    foreach ([[$lock, 1], [$version, 1], [$version, 2]] as [$query, $nth]) {
+        $held->during($query, $primary, $says('«Сделать основным» from the card\'s list, ' . $query . ' ' . $nth), $nth);
+        storageViewExpect($main($new) && !$main($old), 'the main record until now stays the main one');
+    }
+    $own = static fn (string $intent, array $more): Closure => static fn (): array => $card->raise($actor, $scope, $intent, ['collection' => 'registration.legal_entity', 'record_id' => $old, 'revision' => $revision($old), 'reason' => 'Вернули'] + $more);
+    $held->during($version, $own('record.make_primary', []), $says('«Сделать основным» of the card'), 2);
+    $held->during($version, static fn (): array => $list->raise($actor, $scope, 'registration.legal_entity', 'record.mutate', ['record_ids' => [$old], 'action_id' => 'make_primary',
+        'revisions' => [$old => $revision($old)], 'reason' => 'Вернули']), $says('«Сделать основным» of the list'), 2);
+    storageViewExpect($main($new) && !$main($old), 'and after those too');
+    // The card's save and archive, «Добавить» (the owner held, the record itself), a create of no card, a batch.
+    $held->during($version, $own('record.save', ['values' => ['name' => 'Другое']]), $says('a save'));
+    $held->during($version, $own('record.delete', []), $says('an archive'));
+    $held->during($lock, static fn (): array => $mark('Третье', false), $says('«Добавить», the owner held'));
+    $held->during($version, static fn (): array => $mark('Третье', false), $says('«Добавить»'));
+    $held->during($version, static fn (): array => $card->raise($actor, $scope, 'record.create', ['collection' => 'registration.client', 'values' => ['name' => 'Пятый']]), $says('a create'));
+    $batch = ['action_id' => 'archive', 'record_ids' => [$old, $new], 'revisions' => [$old => $revision($old), $new => $revision($new)], 'reason' => 'Пачка'];
+    $batch['confirm'] = $list->raise($actor, $scope, 'registration.legal_entity', 'bulk.apply_selected', $batch)['data']['confirm']['digest'];
+    $held->during($version, static fn (): array => $list->raise($actor, $scope, 'registration.legal_entity', 'bulk.apply_selected', $batch), $says('a batch, its second record held'), 2);
+    // The same request again is written.
+    storageViewExpect($primary()['answer'] === 'applied' && $main($old) && !$main($new), 'asked again, the record is the main one');
 
     // Both languages have the words.
     $words = array_map(static fn (string $locale): array => (require __DIR__ . '/../../resources/lang/' . $locale . '/admin.php')['schema_screens']['related'], ['ru', 'en']);

@@ -352,7 +352,7 @@ final class StorageServiceProvider extends ServiceProvider
                     $app->bound(PublicationObserver::class) ? $app->make(PublicationObserver::class) : null,
                     $app->make(SiteRedirectInvalidation::class),
                     $app->make(SitePageAddressChanges::class),
-                ]))),
+                ])), $connection),
                 // Every transition is audited, whatever path called it.
                 $app->make(StorageSecurityEventSink::class),
                 // A key the application routes by stays unique among published records; a site page's address, among its siblings.

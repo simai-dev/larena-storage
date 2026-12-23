@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Runtime;
 
+use ArrayObject;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
@@ -31,6 +32,7 @@ use Larena\Storage\Contracts\StorageWriteResult;
 use Larena\Storage\Contracts\VersionedStorage as VersionedStorageContract;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Encryption\StorageFieldSealer;
+use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -68,6 +70,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private SchemaDefinitionNormalizer $normalizer;
     private StorageSecurityEventSink $securityEvents;
     private StorageRecordConverter $converter;
+    /** @var ArrayObject<string, true> the changes whose references the writer has locked already (lockReferenceTargets()) */
+    private ArrayObject $targetsTaken;
 
     public function __construct(
         private ConnectionInterface $database,
@@ -100,6 +104,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         private ?Closure $compositionWrites = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
+        $this->targetsTaken = new ArrayObject();
         $this->securityEvents = $securityEvents instanceof StorageSecurityEventSink
             ? $securityEvents
             : AuditStorageSecurityEventSink::fromObject($securityEvents);
@@ -152,7 +157,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $correlationId = $this->correlationId($correlationId, 'storage-schema');
 
         try {
-            return $this->database->transaction(function () use (
+            return StorageTransaction::write($this->database, function () use (
                 $schemaId,
                 $ownerPackage,
                 $fields,
@@ -211,7 +216,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception)) {
                 throw new StorageConflict('storage_schema_version_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -409,7 +414,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
-            return $this->database->transaction(function () use ($ownerRef, $schema, $values, $actor, $correlationId, $reason): StorageWriteResult {
+            return StorageTransaction::write($this->database, function () use ($ownerRef, $schema, $values, $actor, $correlationId, $reason): StorageWriteResult {
                 $this->rules->assertWritable($schema->schemaId);
                 // A shared lock: writers to one storage run side by side, while a schema
                 // apply (which takes the row for update) waits for them and they for it.
@@ -481,7 +486,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception)) {
                 throw new StorageConflict('storage_record_owner_conflict');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -523,7 +528,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
-            return $this->database->transaction(function () use ($ownerRef, $schema, $givenRecordId, $recordId, $versions, $archived, $actor, $correlationId, $reason): StorageWriteResult {
+            return StorageTransaction::write($this->database, function () use ($ownerRef, $schema, $givenRecordId, $recordId, $versions, $archived, $actor, $correlationId, $reason): StorageWriteResult {
                 $this->rules->assertWritable($schema->schemaId, ...($givenRecordId === null ? [] : [$givenRecordId]));
                 $schemaHead = $this->database->table('larena_storage_schemas')
                     ->where('schema_id', $schema->schemaId)
@@ -625,7 +630,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception)) {
+            if (DatabaseFailure::isConstraint($exception)) {
                 throw new StorageConflict('storage_record_import_id_taken');
             }
             throw StoragePersistenceFailed::from($exception);
@@ -744,7 +749,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         sort($recordIds, SORT_STRING);
 
         try {
-            return $this->database->transaction(function () use ($schemaId, $recordIds, $keep, $actor, $correlationId): int {
+            return StorageTransaction::write($this->database, function () use ($schemaId, $recordIds, $keep, $actor, $correlationId): int {
                 $this->rules->assertWritable($schemaId, ...$recordIds);
                 $removed = 0;
                 $records = 0;
@@ -824,8 +829,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
-                throw new StorageConflict('storage_record_revision_conflict');
+            if (DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict', $exception);
             }
             throw StoragePersistenceFailed::from($exception);
         } catch (Throwable $exception) {
@@ -894,7 +899,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         sort($recordIds, SORT_STRING);
 
         try {
-            return $this->database->transaction(function () use ($schemaId, $expected, $recordIds, $actor, $correlationId): int {
+            return StorageTransaction::write($this->database, function () use ($schemaId, $expected, $recordIds, $actor, $correlationId): int {
                 $this->rules->assertWritable((string) $schemaId, ...$recordIds);
                 // A record a package schema's reference names stays (owner decision on record@1, 2026-10-04).
                 if (RecordWriteRules::referencedFromSchemas($this->database, (string) $schemaId, $recordIds)) {
@@ -990,8 +995,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected|StorageConflict $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isLockConflict($exception)) {
-                throw new StorageConflict('storage_record_revision_conflict');
+            if (DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict', $exception);
             }
             throw StoragePersistenceFailed::from($exception);
         } catch (Throwable $exception) {
@@ -1358,7 +1363,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         ?string $reason = null,
     ): StorageWriteResult {
         try {
-            return $this->database->transaction(fn (): StorageWriteResult => $this->writeNextVersionWithin(
+            return StorageTransaction::write($this->database, fn (): StorageWriteResult => $this->writeNextVersionWithin(
                 $ownerRef,
                 $expected,
                 $schema,
@@ -1371,8 +1376,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception) || $this->isLockConflict($exception)) {
-                throw new StorageConflict('storage_record_revision_conflict');
+            if (DatabaseFailure::isConstraint($exception) || DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict', DatabaseFailure::isBusy($exception) ? $exception : null);
             }
             throw StoragePersistenceFailed::from($exception);
         } catch (Throwable $exception) {
@@ -1408,6 +1413,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     || (int) $schemaHead->current_version !== $schema->version
                     || !hash_equals((string) $schemaHead->current_hash, $schemaVersion->definitionHash)) {
                     throw new StorageRejected('storage_record_schema_not_current');
+                }
+                $taken = $this->targetsTaken->exchangeArray([]);
+                if ($operation !== RecordWriteRules::ARCHIVING_OPERATION && !isset($taken[self::versionKey($expected)])) {
+                    $this->lockTargetsOf($schemaVersion, [[$expected, $operation === 'restore' ? null : $values]]);
                 }
                 $encrypted = StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields);
                 // A schema with rules over the values reads the current ones: what a change keeps, what it may change.
@@ -1537,6 +1546,64 @@ final readonly class VersionedStorage implements VersionedStorageContract
     }
 
     /**
+     * For a writer that locks the record itself before compareAndSwap() or transition() (the workbench): locks what the
+     * change will ask about first (RecordWriteRules::targetsBefore()), in the writer's transaction and before that lock.
+     * Writes nothing and refuses nothing; the write that follows asks its rules as always. A write with no reference to
+     * ask about makes no query.
+     *
+     * @internal
+     * @param array<array-key, array<string, mixed>> $fields the storage's fields, to tell without a query that it has no reference
+     * @param array<array-key, mixed>|null $values what is written; null when the record's own values are
+     */
+    public function lockReferenceTargets(StorageSchemaVersionRef $schema, array $fields, StorageRecordVersionRef $expected, #[\SensitiveParameter] ?array $values, string $structureId): void
+    {
+        if (array_filter($fields, static fn (array $field): bool => ($field['type'] ?? null) === 'record') === []) {
+            return;
+        }
+        $this->lockTargetsOf($this->loadSchemaVersion($schema, 'shared'), [[$expected, $values]], $structureId);
+        $this->targetsTaken->exchangeArray([self::versionKey($expected) => true]);
+    }
+
+    /**
+     * The writer's transaction has ended, and with it the locks it took.
+     *
+     * @internal
+     */
+    public function forgetReferenceTargets(): void
+    {
+        $this->targetsTaken->exchangeArray([]);
+    }
+
+    /**
+     * @param list<array{0: StorageRecordVersionRef, 1: array<array-key, mixed>|null}> $changes the versions changed, each
+     *     with the values written (null: the version's own)
+     */
+    private function lockTargetsOf(StorageSchemaVersion $schema, #[\SensitiveParameter] array $changes, ?string $structureId = null): void
+    {
+        $targets = [];
+        foreach ($changes as [$expected, $values]) {
+            if (!RecordWriteRules::mayAskReferences($schema->fields, $values)) {
+                continue;
+            }
+            // The version the write names never changes its references: the head, once locked, is compared with it.
+            $previous = $this->database->table('larena_storage_record_versions')
+                ->where('schema_id', $expected->schemaId)
+                ->where('record_id', $expected->recordId)
+                ->where('revision', $expected->revision)
+                ->value('values_json');
+            if (is_string($previous)) {
+                array_push($targets, ...RecordWriteRules::targetsBefore($schema, $expected->recordId, $this->normalizer->decodeValues($previous), $values, $structureId));
+            }
+        }
+        RecordWriteRules::lockTargets($this->database, array_values(array_unique($targets)));
+    }
+
+    private static function versionKey(StorageRecordVersionRef $ref): string
+    {
+        return $ref->schemaId . '#' . $ref->recordId . '#' . $ref->revision;
+    }
+
+    /**
      * @return list<StorageWriteResult>
      */
     private function switchPrimaryVersions(
@@ -1564,7 +1631,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
         $correlationId = $this->correlationId($correlationId, 'storage-record');
 
         try {
-            return $this->database->transaction(function () use ($schema, $flagField, $from, $to, $actor, $groupField, $correlationId, $reason): array {
+            return StorageTransaction::write($this->database, function () use ($schema, $flagField, $from, $to, $actor, $groupField, $correlationId, $reason): array {
                 $schemaVersion = $this->loadSchemaVersion($schema, 'shared');
                 $fields = [];
                 foreach ($schemaVersion->fields as $field) {
@@ -1584,6 +1651,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     || ($groupField !== null && (!isset($fields[$groupField]) || in_array($groupField, $encrypted, true)))) {
                     throw new StorageRejected('storage_record_primary_invalid');
                 }
+                // Only the flag changes, so of what the two name only their owner is asked: taken before any record of
+                // the group, as every write takes it.
+                $switched = $from === null ? [$to] : [$from, $to];
+                $this->lockTargetsOf($schemaVersion, array_map(static fn (StorageRecordVersionRef $ref): array => [$ref, null], $switched));
+                $taken = array_fill_keys(array_map(self::versionKey(...), $switched), true);
                 // The new main record's group value, read from its current version under the head's lock.
                 $toHead = $this->database->table('larena_storage_records')
                     ->where('schema_id', $schema->schemaId)
@@ -1612,7 +1684,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     ->orderBy('heads.record_id')
                     ->limit(self::PRIMARY_GROUP_LIMIT + 1)
                     ->lockForUpdate()
-                    ->select(['heads.record_id', 'heads.owner_ref', 'heads.current_revision', 'heads.current_hash', 'versions.schema_version', 'versions.values_json', 'versions.content_hash']);
+                    ->select(['heads.record_id', 'heads.owner_ref', 'heads.current_revision', 'heads.current_hash', 'versions.schema_version', 'versions.operation', 'versions.values_json', 'versions.content_hash']);
                 if ($groupField !== null) {
                     $group->where('versions.values_json->' . $groupField, '=', $groupValue);
                 }
@@ -1623,6 +1695,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 }
                 $members = [];
                 $mains = [];
+                $fromArchived = false;
                 foreach ($rows as $row) {
                     if (!hash_equals((string) $row->content_hash, (string) $row->current_hash)) {
                         throw new StorageRejected('storage_record_head_corrupt');
@@ -1638,8 +1711,14 @@ final readonly class VersionedStorage implements VersionedStorageContract
                         continue;
                     }
                     $members[(string) $row->record_id] = ['row' => $row, 'values' => $values];
-                    if (($values[$flagField] ?? null) === true) {
+                    if (($values[$flagField] ?? null) !== true) {
+                        continue;
+                    }
+                    // An archived record is no main one (as the `primary` rule has it): it takes no place in the group.
+                    if ((string) $row->operation !== RecordWriteRules::ARCHIVING_OPERATION) {
                         $mains[] = (string) $row->record_id;
+                    } elseif ((string) $row->record_id === $from?->recordId) {
+                        $fromArchived = true;
                     }
                 }
                 if (!isset($members[$to->recordId]) || ($from !== null && !isset($members[$from->recordId]))) {
@@ -1650,15 +1729,18 @@ final readonly class VersionedStorage implements VersionedStorageContract
                         throw new StorageConflict('storage_record_revision_conflict');
                     }
                 }
-                if ($mains !== ($from === null ? [] : [$from->recordId])) {
+                // The main one until now, when it is archived, stays as it is: an archived record takes no change.
+                $former = $fromArchived ? null : $from;
+                if ($mains !== ($former === null ? [] : [$former->recordId])) {
                     throw new StorageConflict('storage_record_primary_conflict');
                 }
                 $written = [];
-                foreach ($from === null ? [[$to, true]] : [[$from, false], [$to, true]] as [$expected, $main]) {
+                foreach ($former === null ? [[$to, true]] : [[$former, false], [$to, true]] as [$expected, $main]) {
                     $member = $members[$expected->recordId];
                     $values = $member['values'];
                     $values[$flagField] = $main;
                     $this->assertDataWrite($schema, $values, StorageDataWrites::EDIT);
+                    $this->targetsTaken->exchangeArray($taken);
                     $written[] = $this->writeNextVersionWithin(
                         (string) $member['row']->owner_ref,
                         $expected,
@@ -1676,8 +1758,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (QueryException $exception) {
-            if ($this->isConstraintConflict($exception) || $this->isLockConflict($exception)) {
-                throw new StorageConflict('storage_record_revision_conflict');
+            if (DatabaseFailure::isConstraint($exception) || DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict', DatabaseFailure::isBusy($exception) ? $exception : null);
             }
             throw StoragePersistenceFailed::from($exception);
         } catch (Throwable $exception) {
@@ -2134,20 +2216,6 @@ final readonly class VersionedStorage implements VersionedStorageContract
     private function canonicalJson(mixed $value): string
     {
         return $this->normalizer->canonicalJson($value);
-    }
-
-    private function isConstraintConflict(QueryException $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'unique') || str_contains($message, 'duplicate') || str_contains($message, 'constraint');
-    }
-
-    private function isLockConflict(QueryException $exception): bool
-    {
-        $message = strtolower($exception->getMessage());
-
-        return str_contains($message, 'database is locked') || str_contains($message, 'deadlock') || str_contains($message, 'lock wait timeout');
     }
 
     // A connection that cannot describe its schema is treated as having every

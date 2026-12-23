@@ -32,6 +32,7 @@ use Larena\Storage\SitePage\SpaceRecordArea;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../Support/versioned-storage-fixture.php';
+require_once __DIR__ . '/../Support/held-record.php';
 
 /*
  * A partial update over the record API (PATCH /api/v1/admin/storage/records/{record_id}, T-039): only the fields sent
@@ -158,6 +159,9 @@ try {
                 $payload = ($result->payload ?? []) + ['replayed' => $result->replayed];
             }
         } catch (ApiOperationException $refusal) {
+            // What a log of the refusal would hold.
+            $expect(!str_contains((string) $refusal, 'Sent while held'), 'the refusal repeats a value');
+
             return ['error' => $refusal->errorCode, 'status' => $refusal->httpStatus, 'details' => $refusal->answeredDetails()];
         }
         $replayed = $payload['replayed'] ?? null;
@@ -249,6 +253,29 @@ try {
     $refused($patch($contactId, ['name' => 'Anna'], [], 'service:registration', 'server_registration.contact'), 422, 'storage_record_reason_required', 'a PATCH without the reason the schema needs');
     $reasoned = $patch($contactId, ['name' => 'Anna'], ['reason' => 'Asked by the client'], 'service:registration', 'server_registration.contact');
     $expect(($reasoned['record']['revision'] ?? null) === 2 && $stored($contactId) === ['email' => 'ann@acme.test', 'name' => 'Anna'], 'a PATCH with the reason is written, the other field kept');
+
+    // Another change holds the record: 503 storage_record_busy, nothing is written, and the same request under the same
+    // Idempotency-Key is written when it is sent again.
+    $held = new HeldRecord($connection);
+    $before = $versions();
+    $busy = static fn (string $what): Closure => static function (array $answer, string $how) use ($refused, $expect, $audit, $what): void {
+        $refused($answer, 503, 'storage_record_busy', $what . ', ' . $how, []);
+        $expect(!str_contains(json_encode([$answer, $audit->events], JSON_THROW_ON_ERROR | JSON_PARTIAL_OUTPUT_ON_ERROR), 'Sent while held'), $what . ', ' . $how . ': the answer or Audit repeats a value');
+    };
+    $write = 'insert into "larena_storage_record_versions"';
+    $again = ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => 'server_registration.client', 'expected_revision' => $revision($recordId), 'values' => $pairs(['note' => 'Sent while held'])]];
+    foreach ([null, 'record-patch-busy-0001'] as $key) {
+        $held->during($write, static fn (): array => $call(RecordApiHandlers::PATCH, $again, 'service:registration', $key), $busy('PATCH'));
+        $held->during('update "larena_storage_records"',
+            static fn (): array => $call(RecordApiHandlers::PATCH, $again, 'service:registration', $key), $busy('PATCH, the version written already'));
+        $held->during($write, static fn (): array => $call(RecordApiHandlers::CREATE, ['body' => ['schema_id' => 'server_registration.client', 'owner_ref' => 'client:busy',
+            'values' => $pairs(['name' => 'Sent while held'])]], 'service:registration', $key), $busy('POST'));
+        $held->during($write, static fn (): array => $call(RecordApiHandlers::ARCHIVE, ['path' => ['record_id' => $recordId], 'body' => ['schema_id' => 'server_registration.client',
+            'expected_revision' => $revision($recordId), 'reason' => 'Held']], 'service:registration', $key), $busy('archive'));
+    }
+    $expect($versions() === $before && $stored($recordId) === $kept, 'a busy record: nothing is written');
+    $sent = $call(RecordApiHandlers::PATCH, $again, 'service:registration', 'record-patch-busy-0001');
+    $expect(($sent['replayed'] ?? null) === false && $stored($recordId)['note'] === 'Sent while held', 'the same request again is written: ' . json_encode($sent));
 
     // 6. The same Idempotency-Key and the same request: the same answer, nothing written a second time; another
     //    request under the key is refused.

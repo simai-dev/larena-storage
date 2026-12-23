@@ -27,6 +27,7 @@ use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\RelationPath;
+use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\DocumentPort\DatabaseDocumentPortStore;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\SitePage\SitePageBlocksGuard;
@@ -757,7 +758,8 @@ final class StorageSitePackImporter
                     array_map(static fn (array $relation): string => $relation['relation_key'], $definition->requiredRelations),
                     $definition->lifecycle->value, $this->correlationId);
                 $counts['roles_bound'] = ($counts['roles_bound'] ?? 0) + 1;
-            } catch (Throwable) {
+            } catch (Throwable $failure) {
+                StorageTransaction::assertStands($this->database, $failure);
                 $counts['roles_skipped'] = ($counts['roles_skipped'] ?? 0) + 1;
             }
         }
