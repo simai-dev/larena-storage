@@ -152,6 +152,10 @@ true`.
 > clear the fields it does not show. Use PATCH (below), which changes only the
 > fields sent.
 
+> **Records with `document` or `blocks` fields.** A PUT **clears** what these
+> two fields hold. Update such records with PATCH, which keeps the fields that
+> are not sent.
+
 The one exception: an encrypted field that is not sent keeps its value (see
 «Encrypted Fields»).
 

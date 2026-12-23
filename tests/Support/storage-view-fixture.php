@@ -9,6 +9,7 @@ use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Access\ValueObjects\AccessDecision;
 use Larena\Property\Runtime\PropertyTypeRegistry;
 use Larena\Storage\Contracts\StorageSchemaEvolutionOwnerContext;
+use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
@@ -29,6 +30,8 @@ final readonly class StorageViewFixtureAccess implements ActorOperationAuthorize
 {
     /** A reader may do everything in the scope except change a structure (and with it the views everyone has). */
     public const READER_DENIED = 'storage.workbench.structure.update';
+    /** A reader who may change records and not read them in the section: a role whose rights were chosen one by one. */
+    public const WITHOUT_RECORD_READ = 'actor:admin:without-record-read';
 
     /** @param list<string> $readers other people of the scope */
     public function __construct(private string $actor, private string $scopeRef, private array $readers = [])
@@ -44,7 +47,8 @@ final readonly class StorageViewFixtureAccess implements ActorOperationAuthorize
 
     private function allows(string $actor, string $operation): bool
     {
-        return $actor === $this->actor || (in_array($actor, $this->readers, true) && $operation !== self::READER_DENIED);
+        return $actor === $this->actor || (in_array($actor, $this->readers, true) && $operation !== self::READER_DENIED
+            && ($actor !== self::WITHOUT_RECORD_READ || $operation !== 'storage.workbench.record.read'));
     }
 
     public function supports(string $resourceType, string $operation): bool
@@ -139,12 +143,12 @@ function storageViewInstall(Connection $connection): void
  * @param list<string> $readers other people of the scope, who may not change a structure
  * @return array{workbench: DatabaseStorageWorkbench, storage: VersionedStorage, views: StorageViewSync, evolution: DatabaseStorageSchemaEvolution}
  */
-function storageViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?StorageMetrics $metrics = null, ?Closure $viewBuilds = null, ?Closure $fieldChangeJobs = null, int $inlineFieldChangeLimit = DatabaseStorageWorkbench::INLINE_FIELD_CHANGE_LIMIT, int $inlineViewBuildLimit = DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT, array $readers = []): array
+function storageViewRuntime(Connection $connection, StorageViewDdl $ddl, string $actor, string $scopeRef, ?StorageMetrics $metrics = null, ?Closure $viewBuilds = null, ?Closure $fieldChangeJobs = null, int $inlineFieldChangeLimit = DatabaseStorageWorkbench::INLINE_FIELD_CHANGE_LIMIT, int $inlineViewBuildLimit = DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT, array $readers = [], ?StorageSecurityEventSink $events = null): array
 {
     $metrics ??= new StorageMetrics();
     $properties = PropertyTypeRegistry::builtIns();
     $access = new StorageViewFixtureAccess($actor, $scopeRef, $readers);
-    $events = new NullStorageSecurityEventSink();
+    $events ??= new NullStorageSecurityEventSink();
     $views = new StorageViewSync($connection, new StorageViewRegistry($connection, 0.0), $ddl);
     $cursorKey = 'storage-view-fixture-cursor-key-minimum-32-bytes';
     $storage = new VersionedStorage($connection, $properties, $access, $events, $access, $cursorKey, null, $views, $metrics);

@@ -18,12 +18,14 @@ use Illuminate\Routing\Redirector;
 use Larena\Admin\Contracts\RecordFilterOptionsGateway;
 use Larena\Admin\Contracts\RecordRelationOptionsGateway;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\Admin\StorageEncryptedFields;
 use Larena\Storage\Admin\StorageEncryptionKeyStatus;
 use Larena\Storage\Admin\StorageEncryptionRunState;
 use Larena\Storage\Admin\StorageFieldChangeState;
 use Larena\Storage\Admin\StorageSectionBindings;
 use Larena\Storage\Admin\StorageCreatedChart;
+use Larena\Storage\Admin\StorageRecordForm;
 use Larena\Storage\Admin\StorageRecordsCreatedReader;
 use Larena\Storage\Admin\StorageSectionGateway;
 use Larena\Storage\Admin\StorageSectionPublication;
@@ -434,7 +436,7 @@ final readonly class StorageSectionController
             // On its own page the record names the page; the storage is the line under it.
             // A page document (composition@1) opens in the page editor, one screen per page; «Back to records» stays last.
             'recordPageActions' => $this->dataviews->heading([...($recordPage && $current !== null && $selected !== null
-                ? $this->documentEditorLinks($structure, (string) $current['record_id'], $this->fields($selected, true)) : []),
+                ? $this->documentEditorLinks($request, $structure, (string) $current['record_id'], $this->fields($selected, true)) : []),
                 ['text' => $this->copy('back_to_records'), 'href' => $listPath]])->actions,
             'recordTitle' => $recordPage && $current !== null && $selected !== null ? $this->recordTitle($current, $selected) : null,
             // The heading buttons when no list can be shown here: the same buttons, drawn by the same renderer.
@@ -771,6 +773,11 @@ final readonly class StorageSectionController
                 // editor (a new field there, for a person who may change the structure; its fields otherwise).
                 'structure_href' => $recordsPath.'/settings'.(($permissions['structure.configure'] ?? false) === true && !$structureArchived
                     ? '?record_mode=create#admin-record-editor' : ''),
+                // A page document is shown here and edited in the page editor: its address stands in the card's «⋯» menu
+                // (on the record's own page, among the heading's buttons).
+                ...(!$recordPage && $current !== null && ($links = $this->documentEditorLinks($request, $structure, (string) $current['record_id'], $this->fields($selected, true))) !== []
+                    ? ['menu_links' => array_map(static fn (array $link): array => ['label' => $link['text'], 'href' => $link['href'],
+                        'icon' => 'edit_document', 'window' => 'same'], $links)] : []),
                 // «Настройки полей записи» of the list opens the first record straight in the card's arranging mode.
                 ...($request->query('record_arrange') === '1' && $mode === 'view' ? ['arrange' => true] : []),
             ],
@@ -1458,8 +1465,11 @@ final readonly class StorageSectionController
         if (is_array($payload) && $panelValues !== null) {
             if ($action === 'structure.create') {
                 $payload = [...$payload, ...$panelValues];
-            } elseif (in_array($action, ['record.create', 'record.update'], true)) {
+            } elseif ($action === 'record.create') {
                 $payload['values'] = $panelValues;
+            } elseif ($action === 'record.update') {
+                // A field the write does not name stays: the ones the form showed and got no value for are named empty.
+                $payload['values'] = StorageRecordForm::changes(static fn (string $name): mixed => $request->input($name));
             }
         }
         $valid = is_string($action) && in_array($action, self::ACTIONS, true)
@@ -2093,15 +2103,21 @@ final readonly class StorageSectionController
 
     /**
      * «Редактор страницы» of each page document field (composition@1) of a record: its own page, the Framework's editor.
+     * Offered to whoever may change that page (StorageDocumentEditor::mayEdit), and to nobody else.
      *
      * @param list<array<string, mixed>> $fields
      * @return list<array{text: string, href: string}>
      */
-    private function documentEditorLinks(string $structure, string $recordId, array $fields): array
+    private function documentEditorLinks(Request $request, string $structure, string $recordId, array $fields): array
     {
         $links = [];
+        $editor = null;
         foreach ($fields as $field) {
             if (($field['type'] ?? null) === 'composition' && is_string($field['key'] ?? null) && preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $field['key']) === 1) {
+                $editor ??= $this->container->bound(StorageDocumentEditor::class) ? $this->container->make(StorageDocumentEditor::class) : false;
+                if ($editor === false || !$editor->mayEdit($this->actor($request), $structure, $recordId, $field['key'])) {
+                    continue;
+                }
                 $label = is_string($field['label'] ?? null) && trim($field['label']) !== '' ? $field['label'] : $field['key'];
                 $links[] = ['text' => (string) $this->translator->get('larena-storage::admin.section.document_editor.open', ['field' => $label]),
                     'href' => $this->sectionPath().'/'.rawurlencode($structure).'/'.rawurlencode($recordId).'/document/'.$field['key']];

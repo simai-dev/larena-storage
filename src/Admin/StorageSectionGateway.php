@@ -23,6 +23,7 @@ use Larena\Storage\Contracts\StorageWorkbenchFieldChangeCheck;
 use Larena\Storage\Contracts\StorageWorkbenchHistoryKeepPlan;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
 use Larena\Storage\Contracts\StorageWorkbenchRecordActivity;
+use Larena\Storage\Contracts\StorageWorkbenchRecordChange;
 use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
@@ -119,6 +120,13 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      * section's own reason or Property's), so the record panel says it under that field instead of a general refusal.
      */
     public const FIELD_VALUE_INVALID = 'storage_workbench_field_value_invalid';
+
+    /** The field types only their own editor changes: a page's blocks and an editor's document. The record form shows them. */
+    private const EDITOR_TYPES = ['content', 'composition'];
+
+    /** Why a changed value of such a field is refused here. */
+    private const EDITOR_ONLY = 'storage_workbench_field_editor_only';
+
     /**
      * The field editor's input mistakes the page explains in their own words: a key the section keeps for itself,
      * a «Storage record» field without an active storage of the scope to point at, a maximum length out of range,
@@ -847,11 +855,33 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $structureId = $this->structureId($payload);
         $structure = $this->workbench->readStructure($scopeRef, $structureId, $actor);
         $recordId = $this->recordId($payload['record_id'] ?? null);
-        $values = $this->recordValues($this->keptEncrypted($payload['values'] ?? null, $structure, $scopeRef, $recordId, $actor), $structure, $scopeRef);
         $expected = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
+        $sent = $payload['values'] ?? null;
+        if (self::keepsEncrypted($sent, $structure)) {
+            // The value an encrypted field keeps is the stored one: only for a person who may read the record, as before.
+            $this->workbench->readRecord($scopeRef, $structureId, $recordId, $actor);
+        }
+        // The values are made of the stored ones, which the write reads and locks itself: another revision is a conflict
+        // before any value is looked at, and the write asks no right to read that it did not ask before.
+        $change = fn (array $stored): array => $this->recordValues($this->keptEncrypted($sent, $structure, $stored), $structure, $scopeRef, $stored);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $recordId] + $this->published($actor, $structure, $recordId, $payload,
-            fn (): int => $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $values, $actor)->revision);
+            fn (): int => $this->changeRecord($scopeRef, $structureId, $recordId, $expected, $change, $actor)->revision);
+    }
+
+    /** @param \Closure(array<string, mixed>): array<string, mixed> $change the stored values in, the new ones out */
+    private function changeRecord(string $scopeRef, string $structureId, string $recordId, int $expected, \Closure $change, string $actor): StorageWorkbenchRecord
+    {
+        if ($this->workbench instanceof StorageWorkbenchRecordChange) {
+            return $this->workbench->changeRecord($scopeRef, $structureId, $recordId, $expected, $change, $actor);
+        }
+        // A workbench of another package or a test that does not make them itself.
+        $current = $this->workbench->readRecord($scopeRef, $structureId, $recordId, $actor);
+        if ($current->revision !== $expected) {
+            throw new StorageConflict('storage_workbench_record_revision_conflict');
+        }
+
+        return $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $change($current->values), $actor);
     }
 
     /**
@@ -882,20 +912,15 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      * An encrypted field the write leaves out, or sends empty, keeps the value it has: the section never holds its
      * plaintext, so it sends the stored envelope back, which Storage takes as the unchanged value. An encrypted value
      * is replaced by typing a new one and is never cleared here, as a password is.
+     *
+     * @param array<string, mixed> $stored the record's values the write is made over
      */
-    private function keptEncrypted(mixed $values, StorageWorkbenchStructure $structure, string $scopeRef, string $recordId, string $actor): mixed
+    private function keptEncrypted(mixed $values, StorageWorkbenchStructure $structure, array $stored): mixed
     {
-        $encrypted = StorageEncryptedFields::keys($structure->fields);
-        if ($encrypted === [] || !is_array($values) || array_is_list($values)) {
+        if (!is_array($values)) {
             return $values;
         }
-        $kept = array_filter($encrypted, static fn (string $key): bool => !array_key_exists($key, $values)
-            || $values[$key] === null || $values[$key] === '' || StorageEncryptedFields::isMasked($values[$key]));
-        if ($kept === []) {
-            return $values;
-        }
-        $stored = $this->workbench->readRecord($scopeRef, $structure->structureId, $recordId, $actor)->values;
-        foreach ($kept as $key) {
+        foreach (self::encryptedLeftOut($values, $structure) as $key) {
             unset($values[$key]);
             if (StorageEncryptedFields::isEnvelope($stored[$key] ?? null)) {
                 $values[$key] = $stored[$key];
@@ -903,6 +928,19 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         }
 
         return $values;
+    }
+
+    private static function keepsEncrypted(mixed $values, StorageWorkbenchStructure $structure): bool
+    {
+        return is_array($values) && self::encryptedLeftOut($values, $structure) !== [];
+    }
+
+    /** @param array<array-key, mixed> $values @return list<string> the encrypted fields the write leaves out or sends empty */
+    private static function encryptedLeftOut(array $values, StorageWorkbenchStructure $structure): array
+    {
+        return array_is_list($values) ? [] : array_values(array_filter(StorageEncryptedFields::keys($structure->fields),
+            static fn (string $key): bool => !array_key_exists($key, $values) || $values[$key] === null || $values[$key] === ''
+                || StorageEncryptedFields::isMasked($values[$key])));
     }
 
     /**
@@ -1688,8 +1726,20 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         return ['structure_id' => $structureId, 'label' => $label, 'fields' => $fields];
     }
 
-    /** @return array<string, mixed> */
-    private function recordValues(mixed $values, StorageWorkbenchStructure $structure, string $scopeRef): array
+    /**
+     * A record's values as Storage takes them, each checked by its field.
+     *
+     * Over a stored record ($stored, the values of the revision the write is made over) a value sent as it is stored is
+     * not a change and stays as stored, unchecked: the record card sends the whole record with the changed fields over
+     * it, and a value kept by an import, a package or an editor need not be one the form could type. A field the write
+     * does not name stays as stored, whatever its type; it is emptied only by name, with null, an empty string or an
+     * empty list (a form names the fields it showed: StorageRecordForm). A field only its editor changes (EDITOR_TYPES)
+     * stays when it is sent empty too, and is refused when it is sent changed.
+     *
+     * @param array<string, mixed>|null $stored null for a new record
+     * @return array<string, mixed>
+     */
+    private function recordValues(mixed $values, StorageWorkbenchStructure $structure, string $scopeRef, ?array $stored = null): array
     {
         if (!is_array($values) || array_is_list($values) || count($values) > 100) {
             throw new InvalidArgumentException('storage_workbench_values_invalid');
@@ -1706,7 +1756,19 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         }
         $normalized = [];
         foreach ($fields as $key => $field) {
-            if (!array_key_exists($key, $values) || $values[$key] === '') {
+            $empty = in_array($values[$key] ?? null, $stored === null ? [''] : [null, '', []], true);
+            if ($stored !== null && !StorageEncryptedFields::isEncrypted($field)) {
+                $sent = $values[$key] ?? null;
+                $editor = in_array($field['type'], self::EDITOR_TYPES, true);
+                if (isset($stored[$key]) && (!array_key_exists($key, $values) || self::sameValue($sent, $stored[$key]) || ($editor && $empty))) {
+                    $normalized[$key] = $stored[$key];
+                    continue;
+                }
+                if ($editor && !$empty) {
+                    throw new InvalidArgumentException(self::FIELD_VALUE_INVALID.'|'.$key.'|'.self::EDITOR_ONLY);
+                }
+            }
+            if (!array_key_exists($key, $values) || $empty) {
                 if (($field['required'] ?? false) === true) {
                     throw new InvalidArgumentException(self::FIELD_VALUE_INVALID.'|'.$key.'|storage_workbench_required_field_missing');
                 }
@@ -1732,6 +1794,24 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         ksort($normalized, SORT_STRING);
 
         return $normalized;
+    }
+
+    /** Whether a value sent is the stored one: the same content, whatever order an object's keys came in. */
+    private static function sameValue(mixed $sent, mixed $stored): bool
+    {
+        if (!is_array($sent) || !is_array($stored)) {
+            return $sent === $stored;
+        }
+        if (count($sent) !== count($stored) || array_is_list($sent) !== array_is_list($stored)) {
+            return false;
+        }
+        foreach ($stored as $key => $value) {
+            if (!array_key_exists($key, $sent) || !self::sameValue($sent[$key], $value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -2254,6 +2334,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             (bool) preg_match('/^property_(?:string|text)_max_length$/', $reason) => 'too_long',
             (bool) preg_match('/^property_(?:string|text)_min_length$/', $reason) => 'too_short',
             $reason === 'storage_workbench_text_invalid' => 'text',
+            $reason === self::EDITOR_ONLY => 'editor_only',
             $reason === 'property_date_invalid' => 'date',
             $reason === 'property_datetime_invalid' => 'datetime',
             str_starts_with($reason, 'property_choice'), str_starts_with($reason, 'property_lookup') => 'option',

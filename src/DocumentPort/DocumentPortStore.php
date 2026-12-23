@@ -64,6 +64,12 @@ interface DocumentPortStore
     public function outside(): ?array;
 
     /**
+     * Whether a publication of a draft without a document takes a language's document down: a language is live with a
+     * document and has nothing else to show (publish() takes such a language down).
+     */
+    public function takesDown(): bool;
+
+    /**
      * Publishes a draft revision in these languages as a new publication (the others are taken down); $from names
      * the publication a rollback repeats.
      *

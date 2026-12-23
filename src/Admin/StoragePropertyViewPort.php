@@ -54,6 +54,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @var array{0: string, 1: string, 2: string}|null the record opened last: its collection, its schema and its id */
     private ?array $opened = null;
 
+    /** @var list<string> the fields the save under way carries: the card sends the ones a person changed on it, by key */
+    private array $changed = [];
+
     /** The kinds of change the history names, and the operations of Storage's versions each one covers. */
     public const HISTORY_KINDS = [
         'create' => ['create'],
@@ -70,11 +73,17 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $payload @return array<string,mixed> */
     public function raise(string $actor, string $scope, string $intent, array $payload): array
     {
-        return match ($intent) {
-            'record.history' => $this->history($actor, $scope, $payload),
-            'record.neighbours' => $this->neighbours($actor, $scope, $payload),
-            default => parent::raise($actor, $scope, $intent, $payload),
-        };
+        $this->changed = in_array($intent, ['record.save', 'group.save'], true) && is_array($payload['values'] ?? null)
+            ? array_map('strval', array_keys($payload['values'])) : [];
+        try {
+            return match ($intent) {
+                'record.history' => $this->history($actor, $scope, $payload),
+                'record.neighbours' => $this->neighbours($actor, $scope, $payload),
+                default => parent::raise($actor, $scope, $intent, $payload),
+            };
+        } finally {
+            $this->changed = [];
+        }
     }
 
     /**
@@ -462,6 +471,10 @@ final class StoragePropertyViewPort extends PropertyViewPort
     {
         // The publication line is the panel's own column, read with the record: it is not a value of the record.
         unset($values[StorageSectionPublication::COLUMN]);
+        // The base port gives the record's values with the changed ones over them, and leaves out those the person emptied.
+        // The section keeps a field that is not named, so these are named as emptied, and only these: a field the card did
+        // not send (hidden by its settings or by a condition, read-only, taken out of the view) stays as it is.
+        $values += array_fill_keys(array_diff($this->changed, [StorageSectionPublication::COLUMN]), null);
 
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.update', ['structure_id' => $collection, 'record_id' => $recordId,
             'expected_revision' => $revision, 'values' => $values]);

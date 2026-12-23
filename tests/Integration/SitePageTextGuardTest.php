@@ -6,6 +6,7 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Larena\Core\Contracts\SiteLanguages;
 use Larena\Storage\Contracts\PublicationGuard;
 use Larena\Storage\DocumentPort\DatabaseDocumentPorts;
+use Larena\Storage\DocumentPort\DocumentPort;
 use Larena\Storage\DocumentPort\DocumentPortBinding;
 use Larena\Storage\DocumentPort\DocumentPortReceiptSweep;
 use Larena\Storage\DocumentPort\DocumentPortRights;
@@ -119,11 +120,12 @@ $save = static function (string $record, array $values) use ($ports, $bindingOf,
 
     return $port->send('document.save', ['values' => $values, 'expected_revision' => $port->send('document.load')['data']['revision'], 'client_key' => 'save-' . (++$keys)]);
 };
-$publishFromEditor = static function (string $record) use ($ports, $bindingOf, $actor, &$keys): array {
+$publishFromEditor = static function (string $record, ?array $languages = null) use ($ports, $bindingOf, $actor, &$keys): array {
     $port = $ports->open($bindingOf($record), $actor);
     $loaded = $port->send('document.load');
 
-    return $port->send('document.publish', ['revision' => $loaded['data']['revision'], 'expected_published' => $loaded['data']['published']['id'] ?? null, 'client_key' => 'publish-' . (++$keys)]);
+    return $port->send('document.publish', ['revision' => $loaded['data']['revision'], 'expected_published' => $loaded['data']['published']['id'] ?? null, 'client_key' => 'publish-' . (++$keys)]
+        + ($languages === null ? [] : ['languages' => $languages]));
 };
 $text = '<h2>О компании</h2><p>Мы <strong>строим</strong> дома. <a href="/contacts">Контакты</a></p><ul><li>Раз</li><li>Два</li></ul>';
 
@@ -147,6 +149,38 @@ foreach ([null, 'Новый текст'] as $typed) {
     storageViewExpect($saved['answer'] === 'refused' && $saved['reason'] === 'invalid' && ($said['code'] ?? null) === SitePageBlocksGuard::PORT_CODE_TEXT
         && ($said['reason'] ?? null) === SitePageBlocksGuard::REPLACES_TEXT && $current($page)->revision === $first, 'the save is refused, nothing written: ' . json_encode($saved));
 }
+
+// With no draft at all there is nothing to put out: the publication is refused, says that the text stands in the way, and
+// leaves no publication behind (it answered applied with no language).
+$refused = $publishFromEditor($page);
+$said = $refused['data']['diagnostics'][0] ?? [];
+storageViewExpect($refused['answer'] === 'refused' && $refused['reason'] === 'invalid' && ($said['code'] ?? null) === SitePageBlocksGuard::PORT_CODE_TEXT
+    && ($said['language'] ?? null) === 'ru' && ($said['severity'] ?? null) === 'error', 'nothing to publish over the text: ' . json_encode($refused));
+storageViewExpect($out($page) === $first && $connection->table('larena_storage_document_port_receipts')->whereNotNull('publication_id')->count() === 0, 'the site and the receipts are as they were');
+$blank = $create(['title' => 'Пустая']);
+$refused = $publishFromEditor($blank);
+storageViewExpect($refused['answer'] === 'refused' && ($refused['data']['diagnostics'][0]['code'] ?? null) === DocumentPort::NOTHING_TO_PUBLISH
+    && is_string($refused['data']['diagnostics'][0]['message'] ?? null) && $out($blank) === null, 'a page with nothing in it: ' . json_encode($refused));
+
+// One language is taken off the site by taking its document out of the draft and publishing the draft: the languages left
+// go out, that one goes down. Naming the language whose document is out was and is a refusal, not a way to take it down.
+$live = static fn (string $record, string $locale): bool => $lifecycle->head($schemaId, $record, $site, $locale)?->isPublished() === true;
+$two = $create(['title' => 'Две версии']);
+storageViewExpect($save($two, ['ru' => $document('ru', 'Да'), 'en' => $document('en', 'Yes')])['answer'] === 'applied' && $publishFromEditor($two)['answer'] === 'applied'
+    && $live($two, 'ru') && $live($two, 'en'), 'the page is out in both languages');
+storageViewExpect($save($two, ['en' => null])['answer'] === 'applied' && $live($two, 'en'), 'the English document is out of the draft, the site is as it was');
+$refused = $publishFromEditor($two, ['en']);
+storageViewExpect($refused['answer'] === 'refused' && $refused['reason'] === 'missing-translation' && $live($two, 'en'), 'English named alone: ' . json_encode($refused));
+$made = $publishFromEditor($two);
+storageViewExpect($made['answer'] === 'applied' && $made['data']['publication']['languages'] === ['ru'] && $live($two, 'ru') && !$live($two, 'en'), 'English is taken down: ' . json_encode($made));
+// The only document taken out: nothing goes out and its language still goes down; asked again, there is nothing to do.
+$only = $create(['title' => 'Only English']);
+storageViewExpect($save($only, ['en' => $document('en', 'Yes')])['answer'] === 'applied' && $publishFromEditor($only)['answer'] === 'applied' && $live($only, 'en'), 'the page is out in English alone');
+storageViewExpect($save($only, ['en' => null])['answer'] === 'applied', 'its only document is out of the draft');
+$made = $publishFromEditor($only);
+storageViewExpect($made['answer'] === 'applied' && $made['data']['publication']['languages'] === [] && !$live($only, 'en'), 'its only language is taken down: ' . json_encode($made));
+$refused = $publishFromEditor($only);
+storageViewExpect($refused['answer'] === 'refused' && ($refused['data']['diagnostics'][0]['code'] ?? null) === DocumentPort::NOTHING_TO_PUBLISH, 'and nothing is left to do: ' . json_encode($refused));
 
 // 2. A draft that holds one already (saved before this rule, or written past the editor) goes out by no path: the port,
 //    a direct publication, a schedule when its time comes; empty or not.

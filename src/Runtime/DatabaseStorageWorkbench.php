@@ -90,7 +90,7 @@ use Larena\Storage\View\StorageViewSync;
 use stdClass;
 use Throwable;
 
-final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar, \Larena\Storage\Contracts\StorageWorkbenchRecordBatch
+final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContract, \Larena\Storage\Contracts\StorageWorkbenchChangeReason, StorageWorkbenchEncryption, StorageWorkbenchFieldChangeCheck, StorageWorkbenchHistoryKeepPlan, StorageWorkbenchLanguages, StorageWorkbenchRecordActivity, StorageWorkbenchRecordCard, StorageWorkbenchBoard, StorageWorkbenchCalendar, \Larena\Storage\Contracts\StorageWorkbenchRecordBatch, \Larena\Storage\Contracts\StorageWorkbenchRecordChange
 {
     private const STRUCTURE_RESOURCE = 'storage.workbench.structure';
     private const RECORD_RESOURCE = 'storage.workbench.record';
@@ -2172,20 +2172,47 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         string $actor,
         ?string $correlationId = null,
     ): StorageWorkbenchRecord {
+        return $this->writeRecord($scopeRef, $structureId, $recordId, $expectedRevision, $values, $actor, $correlationId);
+    }
+
+    public function changeRecord(
+        string $scopeRef,
+        string $structureId,
+        string $recordId,
+        int $expectedRevision,
+        Closure $change,
+        string $actor,
+        ?string $correlationId = null,
+    ): StorageWorkbenchRecord {
+        return $this->writeRecord($scopeRef, $structureId, $recordId, $expectedRevision, $change, $actor, $correlationId);
+    }
+
+    /** @param array<string, mixed>|Closure(array<string, mixed>): array<string, mixed> $written the values, or what makes them of the stored ones */
+    private function writeRecord(
+        string $scopeRef,
+        string $structureId,
+        string $recordId,
+        int $expectedRevision,
+        #[\SensitiveParameter] array|Closure $written,
+        string $actor,
+        ?string $correlationId,
+    ): StorageWorkbenchRecord {
         $this->assertRecordId($recordId);
         if ($expectedRevision < 1) {
             throw new InvalidArgumentException('storage_workbench_record_revision_invalid');
         }
         $this->assertStructureId($structureId);
         $this->assertScope($actor, 'storage.workbench.record.update', $scopeRef, self::RECORD_RESOURCE);
-        $this->assertUserValues($values);
+        if (is_array($written)) {
+            $this->assertUserValues($written);
+        }
 
         return $this->database->transaction(function () use (
             $scopeRef,
             $structureId,
             $recordId,
             $expectedRevision,
-            $values,
+            $written,
             $actor,
             $correlationId,
         ): StorageWorkbenchRecord {
@@ -2196,6 +2223,12 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             }
             if ($current->state !== self::STATE_ACTIVE) {
                 throw new StorageRejected('storage_workbench_record_archived');
+            }
+            if (is_array($written)) {
+                $values = $written;
+            } else {
+                $values = $written($current->values);
+                $this->assertUserValues($values);
             }
             $checks = $this->roleRecordChecks($structure, $scopeRef, $recordId, $values, $actor, $correlationId);
             if ($checks !== []) {

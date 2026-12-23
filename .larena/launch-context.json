@@ -599,6 +599,9 @@
     "tests/Integration/SitePageBlocksTranslationTest.php",
     "tests/Integration/DocumentPortPageBlocksDraftTest.php",
     "tests/Integration/SitePageTextGuardTest.php",
+    "src/Contracts/StorageWorkbenchRecordChange.php",
+    "src/Admin/StorageRecordForm.php",
+    "tests/Admin/StorageRecordCardEditorFieldsTest.php",
     "tests/Integration/SitePageBlocksLanguagesTest.php"
   ],
   "forbidden_files": [
