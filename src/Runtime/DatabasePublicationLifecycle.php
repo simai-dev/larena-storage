@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Runtime;
 
 use Illuminate\Database\Connection;
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Audit\PublicationAuditEventCatalog;
 use Larena\Storage\Contracts\LocaleFallbackChain;
 use Larena\Storage\Contracts\PublicationGuard;
@@ -18,6 +19,9 @@ use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Storage\Enums\PublicationStateValue as State;
 use Larena\Storage\Enums\PublicationTransitionValue as Transition;
 use Larena\Storage\Exceptions\PublicationRejected;
+use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\Sites\SchemaSites;
 use Larena\Storage\View\Site\PublishedSiteViewIndex;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
 
@@ -99,7 +103,21 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         // Whether the record takes a write (RecordWriteRules: an archived space): asked before every transition, the
         // sweep's too, whose schedule then stays scheduled until the space is restored.
         private readonly RecordWriteRules $rules = new RecordWriteRules(),
+        // Whose storage and whose site: asked of whoever publishes, whatever path called it. The sweep carries out what was
+        // scheduled and is not asked again.
+        private readonly SchemaSites $sites = new SchemaSites(),
     ) {
+    }
+
+    /** The actor works with the schema's records and in the site they are published in. */
+    private function assertWorksIn(string $actorId, string $schemaId, string $scopeRef): void
+    {
+        try {
+            $this->sites->assertSchema($actorId, $schemaId, PackageSchemaRights::CHANGE);
+            $this->sites->assertScope($actorId, $scopeRef);
+        } catch (StorageRejected|AccessMutationRejected $refused) {
+            throw new PublicationRejected($refused->reasonCode, 'The storage or the site of the publication is not there.');
+        }
     }
 
     /** @phpstan-impure */
@@ -112,6 +130,8 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         string $actorId,
         ?string $correlationId = null,
     ): PublicationState {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+
         return $this->transition(
             Transition::Publish,
             $schemaId,
@@ -134,6 +154,8 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         string $actorId,
         ?string $correlationId = null,
     ): PublicationState {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+
         return $this->transition(
             Transition::Unpublish,
             $schemaId,
@@ -158,6 +180,8 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         string $actorId,
         ?string $correlationId = null,
     ): PublicationState {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+
         return $this->transition(
             Transition::Schedule,
             $schemaId,
@@ -180,6 +204,8 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         string $actorId,
         ?string $correlationId = null,
     ): PublicationState {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+
         return $this->transition(
             Transition::Archive,
             $schemaId,

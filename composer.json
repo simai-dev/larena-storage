@@ -217,6 +217,8 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SitePageAddressCacheBatchTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SpacePublishedReadVisibilityTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SeveralSitesStorageTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordChangeOfSiteTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaListScopeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SiteRedirectsTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SitePageLanguagesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Integration/SpaceRecordAreaTest.php",
@@ -268,6 +270,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RecordRelationsFailsClosedTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RelationDeletePolicyTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RelationTraversalScopeTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RecordsOfSiteTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/RelationIntegrityTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/LocalizedValuesTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/LocaleFallbackTest.php",
@@ -343,6 +346,7 @@
         "test:mysql-view": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageViewMySqlTest.php",
         "test:mysql-record-search": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageRecordSearchMySqlTest.php",
         "test:mysql-package-record-states": "LARENA_STORAGE_VIEW_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StoragePackageRecordStatesMySqlTest.php",
+        "test:mysql-schema-list-scope": "LARENA_STORAGE_SCHEMA_LIST_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageSchemaListScopeMySqlTest.php",
         "test:mysql-workbench-identity-migration": "LARENA_STORAGE_WORKBENCH_MIGRATION_MYSQL_TEST=1 php -d zend.assertions=1 -d assert.exception=1 tests/Integration/StorageWorkbenchIdentityMigrationAtomicityTest.php",
         "test:unit": [
             "@test"

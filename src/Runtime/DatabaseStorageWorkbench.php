@@ -47,7 +47,6 @@ use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Contracts\StructureRoleRecordValidator;
 use Larena\Storage\Contracts\StructureRoleRecordWrite;
-use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -63,6 +62,7 @@ use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Contracts\StorageWorkbenchEncryption;
 use Larena\Storage\Contracts\StorageWorkbenchEncryptionRun;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageFieldChangeRow;
@@ -849,8 +849,9 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     }
 
     /**
-     * The platform's own upgrade of a storage it made (a console command or a first run, never a request): the same safe
-     * change as updateStructure(), on any site, under the actor named for the audit.
+     * The platform's own upgrade of a storage it made: the same safe change as updateStructure(), under the actor named
+     * for the audit. Called by a console command, the first run and the admin's web request. The caller asks for the
+     * right; which sites' storages are upgraded is Storage's own answer (SitePagesStorage::localizeAddressFields()).
      *
      * @param array<string, mixed> $descriptor
      */
@@ -2217,6 +2218,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $correlationId,
         ): StorageWorkbenchRecord {
             $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
+            // Before the record is looked up: the answer is the same whatever its revision and values are.
+            $this->storage->assertReachable($actor, $structure->schema->schemaId, PackageSchemaRights::CHANGE);
             $current = $this->readRecordInternal($structure, $scopeRef, $recordId, $actor, true);
             if ($current->revision !== $expectedRevision) {
                 throw new StorageConflict('storage_workbench_record_revision_conflict');

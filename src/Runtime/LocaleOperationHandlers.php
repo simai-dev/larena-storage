@@ -14,6 +14,7 @@ use Larena\Storage\Contracts\LocalizedValue;
 use Larena\Storage\Contracts\LocaleFallbackResolver;
 use Larena\Storage\Contracts\LocalizedValues;
 use Larena\Storage\Exceptions\LocalizedValueRejected;
+use Larena\Storage\Sites\OperationSites;
 
 /**
  * The five locale operations.
@@ -32,6 +33,8 @@ final readonly class LocaleOperationHandlers implements OperationProposalHandler
     public function __construct(
         private LocalizedValues $values,
         private LocaleFallbackResolver $fallback = new RequestedLocaleOnly(),
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
     ) {
     }
 
@@ -96,6 +99,8 @@ final readonly class LocaleOperationHandlers implements OperationProposalHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.locale.read' => ['values' => $this->flatten($this->values->read(
                 $this->string($context, 'schema_id'),
@@ -147,6 +152,7 @@ final readonly class LocaleOperationHandlers implements OperationProposalHandler
                 sprintf('Operation "%s" has nothing to propose.', $descriptor->name),
             );
         }
+        $this->sites->assert($descriptor, $context);
 
         $localizedFields = $this->stringList($context, 'localized_field_keys');
         $locale = $this->string($context, 'locale');

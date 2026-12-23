@@ -1031,5 +1031,7 @@ return [
         // A change refused for want of a reason (`reason_required`), and an empty required field.
         'reason_required' => 'Say why the record is changed: records of this section do not change without a reason.',
         'required_missing' => 'Fill in the required fields: a value of spaces alone does not count.',
+        // The package that owns the schema has named no right for the action (PackageSchemaRights).
+        'rights_undeclared' => 'The package that owns these records has not named the right for this action yet. Until it does, only a person who works in every site has it. Ask your administrator.',
     ],
 ];

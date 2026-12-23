@@ -80,7 +80,7 @@ $execute = static function (string $actor, string $operation, array $input) use 
         return null;
     };
 $saver = new StoragePublishOnSave($publication, static fn (string $actor, string $operation): bool => $actor === $admin, $execute, $review);
-$queue = new StoragePublicationQueue($connection);
+$queue = new StoragePublicationQueue($connection, static fn (string $site): bool => true);
 // The workbench's own rights are the fixture's administrator's: the write runs as him, the publication as the person.
 $write = static fn (string $actor, string $recordId, string $title) => static fn (): int => $workbench->updateRecord($scope, 'workbench.pages', $recordId,
     $workbench->readRecord($scope, 'workbench.pages', $recordId, $admin)->revision, ['title' => $title, 'slug' => 'about'], $admin)->revision;
@@ -131,6 +131,12 @@ $waiting = $queue->pending(['site:main']);
 assert(count($waiting) === 1 && $waiting[0]['kind'] === StoragePublicationQueue::CHANGED && $waiting[0]['revision'] === 5
     && $waiting[0]['published_revision'] === 4 && $waiting[0]['locale'] === 'ru' && $waiting[0]['changed_by'] === $admin
     && $waiting[0]['title'] === 'Черновик редактора');
+// Only of the sites the person of the request works in, whatever sites are named; asked without an answer, nothing.
+assert((new StoragePublicationQueue($connection))->pending([$waiting[0]['site']]) === []);
+$ofActor = new StoragePublicationQueue($connection, static fn (string $site, ?string $actor): bool => $actor === 'system:scheduler');
+assert($ofActor->count([$waiting[0]['site']]) === 0 && $ofActor->count([$waiting[0]['site']], 'system:scheduler') === 1);
+assert((new StoragePublicationQueue($connection, static fn (string $site): bool => false))->pending([$waiting[0]['site']]) === []);
+assert((new StoragePublicationQueue($connection, static fn (string $site): bool => $site === $waiting[0]['site']))->count([$waiting[0]['site'], 'site:elsewhere']) === 1);
 assert($queue->pending(['site:other']) === []);
 // The editor cannot publish it from the queue; the administrator does.
 assert($saver->publishNow($editor, $schemaId, $page->recordId, 'site:main', 'ru', 5) === 'access_denied');

@@ -703,8 +703,13 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if (!is_string($roleRef) || !is_string($site)) {
             throw new InvalidArgumentException('storage_role_unbind_invalid');
         }
+        $app = \Illuminate\Container\Container::getInstance();
+        // A storage may be bound in several sites: the binding ended is one of a site the person works in.
+        if (preg_match(StorageSchemaScreens::SCOPE_NAME, $site) !== 1 || !$app->make(\Larena\Storage\Sites\SchemaSites::class)->worksInScope($actor, $site)) {
+            throw new StorageRejected('storage_binding_unknown');
+        }
         try {
-            \Illuminate\Container\Container::getInstance()->make(\Larena\Storage\Contracts\StructureRoleRegistry::class)->unbindStructure($roleRef, $schemaId, $site, $actor);
+            $app->make(\Larena\Storage\Contracts\StructureRoleRegistry::class)->unbindStructure($roleRef, $schemaId, $site, $actor);
         } catch (\Larena\Storage\Exceptions\StructureRoleRejected $refused) {
             throw new StorageRejected('storage_'.$refused->reasonCode);
         }

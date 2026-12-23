@@ -13,6 +13,7 @@ use Larena\Property\Runtime\PropertyDisplayProjector;
 use Larena\Storage\Contracts\StorageRecordVersion;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Throwable;
 
 /**
@@ -105,10 +106,10 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         }
         $version = $this->version($actor, $collection, $recordId);
         if ($version === null) {
-            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+            return $this->records->undeclared($actor, 'storage.record.read', $collection) ?? ['answer' => 'refused', 'reason' => 'record_unknown'];
         }
         if (StorageSchemaRecords::archived($version) || !$this->records->may($actor, 'storage.record.update', $collection)) {
-            return ['answer' => 'refused', 'reason' => 'action_denied'];
+            return $this->records->undeclared($actor, 'storage.record.update', $collection) ?? ['answer' => 'refused', 'reason' => 'action_denied'];
         }
         if ($version->ref->revision !== $revision) {
             return ['answer' => 'conflict', 'reason' => 'revision_moved', 'current_revision' => $version->ref->revision];
@@ -146,7 +147,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         } catch (AccessMutationRejected) {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         } catch (Throwable) {
-            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+            return $this->records->undeclared($actor, 'storage.record.read', $collection) ?? ['answer' => 'refused', 'reason' => 'record_unknown'];
         }
         if ($version === null) {
             return ['answer' => 'refused', 'reason' => 'record_unknown'];
@@ -172,7 +173,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         try {
             $structure = $this->records->structure($scope, $collection, $actor);
         } catch (Throwable) {
-            return ['answer' => 'refused', 'reason' => 'access_denied'];
+            return $this->records->undeclared($actor, 'storage.record.list', $collection) ?? ['answer' => 'refused', 'reason' => 'access_denied'];
         }
 
         return [
@@ -335,6 +336,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     protected function reasonMessage(string $reason): ?string
     {
         $key = match ($reason) {
+            PackageSchemaRights::UNDECLARED => 'larena-storage::admin.schema_screens.rights_undeclared',
             'storage_record_required_field_missing' => 'larena-storage::admin.schema_screens.required_missing',
             \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD => 'larena-storage::admin.site_pages.refusals.'.$reason,
             default => in_array($reason, \Larena\Storage\Runtime\RecordWriteRules::REFUSALS, true) ? 'larena-storage::admin.site_pages.refusals.'.$reason : null,

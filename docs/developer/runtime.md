@@ -312,7 +312,9 @@ once) and the records of other storages they point at. Older revisions, logs,
 audit, actor and correlation ids, the reserved fields and the витрины stay. A run
 needs `storage.sitepack.export` and, in the scope, the rights to read the
 structure and list its records; the run and its archive belong to the person who
-started it. It is the durable queue job `storage.sitepack.export`: keyset chunks
+started it. The person's site is larena/access's answer (`WorkingSite::siteOf()`); without
+one an export and an import are refused with `storage_sitepack_site_invalid`, but in an
+installation that has no site yet, where the baseline's site is taken. It is the durable queue job `storage.sitepack.export`: keyset chunks
 of 500 records, each saved with its position (a chunk written but not saved is
 written again at the saved offset), heartbeats between chunks, cancel and retry.
 A field change running refuses the export; a structure that changes under it
@@ -408,3 +410,50 @@ says why, for a picture, embedded code, more than words in a table cell, heading
 marks in a code block, a part with no place in the editor, more than 200 nodes, or when the words of the result differ
 from the words the site shows. Markup the site itself does not show (colours, underline, a first-level heading's level,
 an address its link rule refuses) is not in the draft either; it stays in the record.
+
+## Whose records: the site, and a package's own schemas
+
+`Sites\SchemaSites` answers whether an actor reaches a schema's records, wherever
+they are read or written (`VersionedStorage`, the record search, the schemas'
+screens, the registry operations, REST):
+
+1. a schema a package registered itself (`StoragePackageSchemas`) has no site and
+   takes the rights the package names, see below;
+2. a schema with a storage is of the storage's site, else of the one site its
+   roles are bound in; in an installation of one site every other schema is of
+   that site;
+3. any other schema is for one who works in every site.
+
+Where a person works is larena/access's answer
+(`Larena\Access\Contracts\WorkingSite`, asked through `Sites\WorkingSites`).
+A schema or a record of another site is refused as one that is not there.
+A publication asks of both the schema and the site it is published in, also when
+a package calls `PublicationLifecycle` itself; the scheduled sweep carries out
+what was allowed when it was scheduled.
+
+`Sites\OperationSites::TARGETS` lists what each registry operation names of a
+site. The list is closed: an operation added to `operations.yaml` is refused, and
+the test fails, until it is on the list.
+
+A package names the rights of its own schema in its service provider:
+
+```php
+$this->callAfterResolving(
+    \Larena\Storage\PackageSchemas\PackageSchemaRights::class,
+    static fn ($rights) => $rights->declare(
+        'larena/example',
+        'example.client',
+        read: 'example.clients.read',
+        create: 'example.client.create',
+        change: 'example.client.change',
+        archive: null, // the archive and the restore: not named
+    ),
+);
+```
+
+Storage asks both: its own right (`storage.record.*`) and the named one. A right
+that is not named leaves the action to one who works in every site; others are
+refused with `storage_package_schema_rights_undeclared`, in words on the admin's
+screens of the schema. The page documents
+(`content.block_document`) are one schema of every site: their service asks the
+site by the document.

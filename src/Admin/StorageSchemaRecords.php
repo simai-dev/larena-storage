@@ -17,6 +17,7 @@ use Larena\Storage\Contracts\StorageWriteResult;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use stdClass;
 use Throwable;
@@ -96,7 +97,7 @@ final readonly class StorageSchemaRecords
      */
     public function schemaIdsFor(string $actor): array
     {
-        return array_values(array_filter($this->screens->schemaIds(), fn (string $schemaId): bool => $this->shortTokenSchemas->reaches($actor, $schemaId)));
+        return $this->shortTokenSchemas->reached($actor, $this->screens->schemaIds());
     }
 
     /** @return array<string, mixed> the declaration; StorageRejected storage_schema_screen_unknown for another id */
@@ -135,13 +136,45 @@ final readonly class StorageSchemaRecords
         try {
             $this->authorizer->assertAllowed($actor, $operation);
             if ($schemaId !== null) {
-                $this->shortTokenSchemas->assertReachable($actor, $schemaId);
+                $this->shortTokenSchemas->assertReachable($actor, $schemaId, self::action($operation));
             }
 
             return true;
         } catch (Throwable) {
             return false;
         }
+    }
+
+    /**
+     * The port's refusal, with its words, when the person holds Storage's right of the operation and the package that
+     * owns the schema has not named its own; null when it is not that which refuses them.
+     *
+     * @return array{answer: string, reason: string, message: string}|null
+     */
+    public function undeclared(string $actor, string $operation, string $schemaId): ?array
+    {
+        try {
+            $this->authorizer->assertAllowed($actor, $operation);
+            $this->shortTokenSchemas->assertReachable($actor, $schemaId, self::action($operation));
+        } catch (StorageRejected $refused) {
+            return $refused->reasonCode !== PackageSchemaRights::UNDECLARED ? null
+                : ['answer' => 'refused', 'reason' => $refused->reasonCode, 'message' => $this->words('larena-storage::admin.schema_screens.rights_undeclared')];
+        } catch (Throwable) {
+            return null;
+        }
+
+        return null;
+    }
+
+    /** @return PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE */
+    private static function action(string $operation): string
+    {
+        return match ($operation) {
+            'storage.record.create' => PackageSchemaRights::CREATE,
+            'storage.record.update' => PackageSchemaRights::CHANGE,
+            'storage.record.delete', 'storage.record.restore' => PackageSchemaRights::ARCHIVE,
+            default => PackageSchemaRights::READ,
+        };
     }
 
     /** The schema's current version, read from its head. */

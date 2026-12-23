@@ -7,6 +7,7 @@ namespace Larena\Storage\DocumentPort;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Contracts\QueryScopeProvider;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\Sites\SchemaSites;
 use Throwable;
 
 /**
@@ -27,6 +28,8 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
         private ActorOperationAuthorizer $authorizer,
         // A person limited to spaces publishes the pages of the spaces where a role of theirs holds it (stage «Э1»).
         private ?SpaceRecordArea $area = null,
+        // The site the element is published in is one the person works in, as the publication itself asks.
+        private ?SchemaSites $sites = null,
     ) {
     }
 
@@ -40,7 +43,8 @@ final readonly class AccessDocumentPortRights implements DocumentPortRights
             'save' => $this->inScope($actor, 'storage.workbench.record.update', $binding->scopeRef)
                 && $this->inArea($actor, $binding->recordId, 'storage.workbench.record.update'),
             'publish' => $binding->siteScopeRef !== null && $this->allowed($actor, 'storage.publication.publish')
-                && $this->inArea($actor, $binding->recordId, 'storage.publication.publish'),
+                && $this->inArea($actor, $binding->recordId, 'storage.publication.publish')
+                && ($this->sites === null || $this->sites->worksInScope($actor, $binding->siteScopeRef)),
         ];
     }
 

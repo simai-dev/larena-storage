@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\StructureRole;
 use Larena\Storage\Contracts\StructureRoleRegistry;
 use Larena\Storage\Enums\RoleLifecycle;
 use Larena\Storage\Exceptions\StructureRoleRejected;
+use Larena\Storage\Sites\OperationSites;
 
 /**
  * The five structure role operations.
@@ -25,8 +26,11 @@ use Larena\Storage\Exceptions\StructureRoleRejected;
  */
 final readonly class StructureRoleOperationHandlers implements OperationProposalHandler
 {
-    public function __construct(private StructureRoleRegistry $registry)
-    {
+    public function __construct(
+        private StructureRoleRegistry $registry,
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
+    ) {
     }
 
     /**
@@ -94,6 +98,8 @@ final readonly class StructureRoleOperationHandlers implements OperationProposal
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.role.register' => ['role' => $this->register($context)->toArray()],
             'storage.role.validate_structure' => ['report' => $this->validate($context)->toArray()],
@@ -118,6 +124,8 @@ final readonly class StructureRoleOperationHandlers implements OperationProposal
      */
     public function propose(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
+
         return match ($descriptor->name) {
             'storage.role.register' => [
                 'kind' => 'register_role',

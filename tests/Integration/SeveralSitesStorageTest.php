@@ -27,6 +27,8 @@ use Larena\Storage\Runtime\DatabaseReadContracts;
 use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Storage\SiteRedirect\SiteRedirectRules;
 use Larena\Storage\SiteRedirect\SiteRedirectsStorage;
+use Larena\Storage\Sites\SchemaSites;
+use Larena\Storage\Sites\WorkingSites;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
@@ -38,9 +40,16 @@ require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
 // - a role is read in the scope asked for, never another site's binding; two sites keep one address apart; where a
 //   site has several storages for the role, the choice answers, and a choice bound nowhere is ignored;
 // - a site's page tree carries its domains: off by default, added when asked, a domain another site holds refuses the
-//   plan by name and nothing moves; a pack without domains plans as before; without the right, refused.
+//   plan by name and nothing moves; a pack without domains plans as before; without the right, refused;
+// - the fields the pages' storages lack are added on the sites a person works in, and told of those alone.
 
 const SEVERAL_SITES_ADMIN = 'user:admin_identity:1';
+
+/** One who works in the shop. */
+const SEVERAL_SITES_KEEPER = 'user:admin_identity:2';
+
+/** One who works in no site. */
+const SEVERAL_SITES_SITELESS = 'user:admin_identity:3';
 
 /** @return array{connection: Connection, runtime: array<string, mixed>, scopes: DatabaseScopeRegistry, bindings: DatabaseSiteBindings, starter: StarterSite, pages: SitePagesStorage, new: NewSiteStorages, path: string} */
 function severalSitesInstallation(array $denied = []): array
@@ -72,7 +81,7 @@ function severalSitesInstallation(array $denied = []): array
     ] as $file) {
         (require $file)->up();
     }
-    $runtime = sitePackImportRuntime($connection, new SqliteStorageViewDdl($connection), [SEVERAL_SITES_ADMIN => $denied], [SEVERAL_SITES_ADMIN]);
+    $runtime = sitePackImportRuntime($connection, new SqliteStorageViewDdl($connection), [SEVERAL_SITES_ADMIN => $denied, SEVERAL_SITES_KEEPER => [], SEVERAL_SITES_SITELESS => []], [SEVERAL_SITES_ADMIN]);
     $roles = $runtime['roles'];
     $scopes = new DatabaseScopeRegistry($connection);
     $starter = new StarterSite($connection, $runtime['storage'], $roles, new StarterStructureRoles($roles),
@@ -243,6 +252,56 @@ try {
     $denied['pages']->adopt(SEVERAL_SITES_ADMIN, 'scope:main');
     $refused = severalSitesPlan($denied, $pack, 'scope:main', 'site:main', new StorageSitePackImportOptions(transferDomains: true));
     storageViewExpect($refused->plan?->errorCodes() === ['site_domains_denied'], 'denied: ' . json_encode($refused->plan?->errors));
+
+    // ===== The fields the pages' storages lack, on the sites a person works in. =====
+    $old = severalSitesInstallation();
+    $paths[] = $old['path'];
+    $old['starter']->apply(SEVERAL_SITES_ADMIN, 'Main', 'en');
+    $old['pages']->adopt(SEVERAL_SITES_ADMIN, 'scope:main');
+    severalSitesSite($old, 'shop');
+    $schemas = ['scope:main' => StarterSite::SCHEMA_ID, 'scope:shop' => $old['new']->create('site:shop', 'scope:shop', 'Shop', 'en', SEVERAL_SITES_ADMIN)['schema_id']];
+    $workbench = $old['runtime']['workbench'];
+    foreach (array_keys($schemas) as $scope) {
+        $structure = $workbench->readStructure($scope, SitePagesStorage::STRUCTURE_ID, SEVERAL_SITES_ADMIN);
+        $workbench->migrateStructure($scope, SitePagesStorage::STRUCTURE_ID, $structure->version, ['structure_id' => SitePagesStorage::STRUCTURE_ID, 'label' => $structure->label,
+            'fields' => array_values(array_filter($structure->fields, static fn (array $field): bool => $field['key'] !== SitePagesStorage::STATES_FIELD))], SEVERAL_SITES_ADMIN);
+    }
+    $works = new class implements WorkingSites {
+        public function worksIn(string $subjectRef, string $siteRef): bool
+        {
+            return $subjectRef === SEVERAL_SITES_ADMIN || ($subjectRef === SEVERAL_SITES_KEEPER && $siteRef === 'scope:shop');
+        }
+
+        public function worksInEverySite(string $subjectRef): bool
+        {
+            return $subjectRef === SEVERAL_SITES_ADMIN;
+        }
+    };
+    $pages = new SitePagesStorage($old['connection'], $workbench, static fn (string $actor): string => 'scope:main', null, new SchemaSites(
+        $old['connection'],
+        $works,
+        static fn (string $scopeRef): ?string => in_array($scopeRef, ['scope:main', 'scope:shop'], true) ? $scopeRef : null,
+        static fn (): array => ['scope:main', 'scope:shop'],
+    ));
+    $states = static function (string $actor, bool $write) use ($pages): array {
+        $report = array_column($pages->localizeAddressFields($actor, null, $write), 'state', 'schema_id');
+        ksort($report);
+
+        return $report;
+    };
+    $whole = static function (string $main, string $shop) use ($schemas): array {
+        $report = [$schemas['scope:main'] => $main, $schemas['scope:shop'] => $shop];
+        ksort($report);
+
+        return $report;
+    };
+    $has = static fn (string $scope): bool => in_array(SitePagesStorage::STATES_FIELD,
+        array_column($workbench->readStructure($scope, SitePagesStorage::STRUCTURE_ID, SEVERAL_SITES_ADMIN)->fields, 'key'), true);
+    storageViewExpect($states(SEVERAL_SITES_ADMIN, false) === $whole('localized', 'localized') && $states('system:admin', false) === $whole('localized', 'localized'), 'both storages lack a field');
+    storageViewExpect($states(SEVERAL_SITES_SITELESS, false) === [] && $states(SEVERAL_SITES_SITELESS, true) === [] && !$has('scope:main') && !$has('scope:shop'), 'a person of no site changes nothing');
+    storageViewExpect($states(SEVERAL_SITES_KEEPER, false) === [$schemas['scope:shop'] => 'localized'], 'the shop\'s person is told of the shop');
+    storageViewExpect($states(SEVERAL_SITES_KEEPER, true) === [$schemas['scope:shop'] => 'localized'] && $has('scope:shop') && !$has('scope:main'), 'and changes the shop alone');
+    storageViewExpect($states(SEVERAL_SITES_ADMIN, true) === $whole('localized', 'already') && $has('scope:main'), 'one who works in every site finishes the rest');
 
     fwrite(STDOUT, "SeveralSitesStorageTest passed\n");
 } finally {

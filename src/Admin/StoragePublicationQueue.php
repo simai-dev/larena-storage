@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Closure;
 use Illuminate\Database\Connection;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
 use Larena\Storage\Runtime\DatabaseReadContracts;
@@ -28,21 +29,27 @@ final readonly class StoragePublicationQueue
 
     public const LIMIT = 500;
 
-    public function __construct(private Connection $database)
+    /**
+     * @param (Closure(string, ?string): bool)|null $works whether the actor (none named: the person of the request) works in
+     *     the site; without it, and without an actor, nothing is read
+     */
+    public function __construct(private Connection $database, private ?Closure $works = null)
     {
     }
 
     /**
-     * What waits in these sites, newest first.
+     * What waits in these sites, of those the actor works in, newest first. Called outside a person's request, it names its
+     * actor itself: one of Larena's own ({@see \Larena\Storage\Sites\SchemaSites::INTERNAL}) or a person.
      *
      * @param list<string> $sites
+     * @param string|null $actor none: the person of the request
      * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, title: string}>
      *
      * @phpstan-impure
      */
-    public function pending(array $sites, int $limit = self::LIMIT): array
+    public function pending(array $sites, int $limit = self::LIMIT, ?string $actor = null): array
     {
-        $sites = array_values(array_filter($sites, 'is_string'));
+        $sites = array_values(array_filter($sites, fn (string $site): bool => $this->works !== null && ($this->works)($site, $actor)));
         $schema = $this->database->getSchemaBuilder();
         if ($sites === [] || !$schema->hasTable(DatabasePublicationLifecycle::STATES_TABLE) || !$schema->hasTable(DatabaseReadContracts::RECORDS_TABLE)) {
             return [];
@@ -96,12 +103,13 @@ final readonly class StoragePublicationQueue
      * How many wait in these sites (the menu row's number).
      *
      * @param list<string> $sites
+     * @param string|null $actor none: the person of the request
      *
      * @phpstan-impure
      */
-    public function count(array $sites): int
+    public function count(array $sites, ?string $actor = null): int
     {
-        return count($this->pending($sites));
+        return count($this->pending($sites, actor: $actor));
     }
 
     /**

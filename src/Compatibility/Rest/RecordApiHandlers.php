@@ -21,6 +21,8 @@ use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\Sites\AccessWorkingSites;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\DatabaseStorageRecordSearch;
 use Larena\Storage\Runtime\RecordOperationHandlers;
@@ -123,6 +125,10 @@ final class RecordApiHandlers
         // A list's search (StorageRecordSearch).
         'storage_record_search_schema_unknown' => [404, 'storage_schema_unknown'],
         'storage_schema_unknown' => [404, null],
+        // The package that owns the schema has not named the right this takes: until it does, one who works in every site.
+        PackageSchemaRights::UNDECLARED => [403, null],
+        // Access is older than this Storage: nobody's records until it is brought up.
+        AccessWorkingSites::UNAVAILABLE => [409, null],
         DatabaseStorageRecordSearch::NOT_READY => [409, null],
         'storage_record_list_area_too_large' => [422, null],
     ];
@@ -291,7 +297,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
-        self::reachable($records, $context, $schemaId);
+        self::reachable($records, $context, $schemaId, $operation);
         $expected = $body['expected_revision'] ?? null;
         if (!is_int($expected) || $expected < 1) {
             throw self::invalid();
@@ -374,7 +380,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
-        self::reachable($records, $context, $schemaId);
+        self::reachable($records, $context, $schemaId, 'storage.record.create');
 
         $schemaVersion = self::schemaVersion($storage, $schemaId, $body['schema_version'] ?? null);
 
@@ -399,7 +405,7 @@ final class RecordApiHandlers
     {
         $body = self::part($input, 'body');
         $schemaId = self::text($body, 'schema_id');
-        self::reachable($records, $context, $schemaId);
+        self::reachable($records, $context, $schemaId, 'storage.record.update');
         $recordId = self::text(self::part($input, 'path'), 'record_id');
         $schemaVersion = self::schemaVersion($storage, $schemaId, $body['schema_version'] ?? null);
         $expected = $body['expected_revision'] ?? null;
@@ -489,10 +495,10 @@ final class RecordApiHandlers
      * or a record is looked up (T-039): the answer (403 access_denied) is the same whether the schema or the record is
      * there or not, so a closed schema tells such a caller nothing about what it holds.
      */
-    private static function reachable(RecordOperationHandlers $records, OperationContext $context, string $schemaId): void
+    private static function reachable(RecordOperationHandlers $records, OperationContext $context, string $schemaId, string $operation = RecordOperationHandlers::READ): void
     {
-        self::guarded(static function () use ($records, $context, $schemaId): array {
-            $records->assertSchemaReachable($context->actorId, $schemaId);
+        self::guarded(static function () use ($records, $context, $schemaId, $operation): array {
+            $records->assertSchemaReachable($context->actorId, $schemaId, $operation);
 
             return [];
         });

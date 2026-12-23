@@ -1031,5 +1031,7 @@ return [
         // A change refused for want of a reason (`reason_required`), and an empty required field.
         'reason_required' => 'Укажите причину изменения: без неё записи этого раздела не меняются.',
         'required_missing' => 'Заполните обязательные поля: значение из одних пробелов не считается.',
+        // The package that owns the schema has named no right for the action (PackageSchemaRights).
+        'rights_undeclared' => 'Пакет, которому принадлежат эти записи, ещё не назвал право на это действие. Пока оно доступно только тому, кто работает во всех сайтах. Обратитесь к администратору.',
     ],
 ];

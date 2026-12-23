@@ -16,6 +16,7 @@ use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+use Larena\Storage\Sites\OperationSites;
 
 /**
  * Schema registration, its check and the comparison of a schema with a changed definition as registry operations
@@ -44,6 +45,8 @@ final readonly class SchemaOperationHandlers implements OperationProposalHandler
         private VersionedStorage $storage,
         private StorageSchemaEvolution $evolution,
         PropertyTypeRegistry $propertyTypes,
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
     }
@@ -87,6 +90,8 @@ final readonly class SchemaOperationHandlers implements OperationProposalHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
+
         return match ($descriptor->name) {
             self::REGISTER => $this->register($context),
             self::VALIDATE => $this->validate($context),
@@ -108,6 +113,7 @@ final readonly class SchemaOperationHandlers implements OperationProposalHandler
         if ($descriptor->name !== self::REGISTER) {
             throw new StorageRejected('proposal_unsupported');
         }
+        $this->sites->assert($descriptor, $context);
         $normalized = $this->normalizer->normalize($this->definition($context));
 
         return [

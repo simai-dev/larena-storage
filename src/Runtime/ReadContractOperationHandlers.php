@@ -14,6 +14,7 @@ use Larena\Storage\Contracts\PublishedListReads;
 use Larena\Storage\Contracts\PublishedReadVisibility;
 use Larena\Storage\Contracts\ReadContracts;
 use Larena\Storage\Exceptions\ReadContractRejected;
+use Larena\Storage\Sites\OperationSites;
 
 /**
  * The four read operations.
@@ -31,6 +32,8 @@ final readonly class ReadContractOperationHandlers implements OperationHandler
         private PublishedReadVisibility $visibility = new PublishedRecordsArePublic(),
         // The public lists; the read contracts themselves when they offer them.
         private ?PublishedListReads $lists = null,
+        // A person who works in one site: the operation's targets are of that site.
+        private OperationSites $sites = new OperationSites(),
     ) {
     }
 
@@ -87,6 +90,8 @@ final readonly class ReadContractOperationHandlers implements OperationHandler
      */
     public function handle(OperationDescriptor $descriptor, OperationContext $context): array
     {
+        $this->sites->assert($descriptor, $context);
+
         $target = $this->string($context, 'target');
         $scopeRef = $this->string($context, 'scope_ref');
         $filter = $this->visibility->filterFor($context->actorId, $target, $scopeRef);
