@@ -1,5 +1,6 @@
 # Changelog
 
+- «Текст» и «Блоки», перенесённые в редактор: таблица сохраняет прежний вид, полосы без рамки (`content.table`, `look: stripe`). Тест `SitePageBlocksTranslationTest`.
 - Список схемы пакета принимает область по её точному имени: область установки или имя страницы пакета `scope:site` (`StorageSchemaScreens::PAGE_SCOPE`). «Отвязать от роли» работает с привязкой сайта, где работает человек. Тесты `StorageSchemaListScopeTest` и `StorageSchemaListScopeMySqlTest` (`composer test:mysql-schema-list-scope`; без адреса MySQL отвечает кодом 77 «не запускалось»).
 - `SitePagesStorage::localizeAddressFields()` обновляет структуру страниц на сайтах, где работает человек; остальных в ответе нет. Тест `SeveralSitesStorageTest`.
 - Перенос хранилища (SitePack) узнаёт сайт человека у larena/access (`WorkingSite::siteOf()`), как остальные действия Хранилища; если сайта у человека нет — `storage_sitepack_site_invalid`. Установка без сайтов переносит в исходный сайт, как раньше.
