@@ -23,6 +23,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Contracts\StructureRoleRegistry;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
@@ -133,8 +134,8 @@ final class StorageSitePackPlanner
     }
 
     /**
-     * The write rules the pack's schema line carries (its fields' create_only, unique, target_same; its uniques and
-     * primary), as a structure descriptor's `rules` names them; null when it carries none. The structure the import
+     * The write rules the pack's schema line carries (its fields' create_only, required_on_create, unique, target_same;
+     * its uniques and primary), as a structure descriptor's `rules` names them; null when it carries none. The structure the import
      * makes takes them before its first record (RecordWriteRules).
      *
      * @return array<string, mixed>|null
@@ -147,6 +148,32 @@ final class StorageSitePackPlanner
         $rules = OptionalFieldCompatibilityAnalyzer::rulesOf(['fields' => array_values(array_filter(is_array($schema['fields'] ?? null) ? $schema['fields'] : [], 'is_array'))]
             + array_intersect_key($schema, ['uniques' => true, 'primary' => true]));
         if ($rules['fields'] === []) {
+            unset($rules['fields']);
+        }
+
+        return $rules === [] ? null : $rules;
+    }
+
+    /**
+     * The write rules a new structure takes from the pack: its own, but a field whose encrypted values the pack does
+     * not carry comes without its `required_on_create`, as it comes without its `required` (descriptor()).
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function importedRules(mixed $schema, bool $decrypted): ?array
+    {
+        $rules = self::packRules($schema);
+        foreach (!$decrypted && $rules !== null && is_array($schema) ? $schema['fields'] ?? [] : [] as $field) {
+            if (!is_array($field) || ($field['encrypted'] ?? false) !== true || !is_string($field['key'] ?? null)) {
+                continue;
+            }
+            $key = $field['key'];
+            unset($rules['fields'][$key][RecordWriteRules::REQUIRED_ON_CREATE]);
+            if (($rules['fields'][$key] ?? null) === []) {
+                unset($rules['fields'][$key]);
+            }
+        }
+        if (($rules['fields'] ?? null) === []) {
             unset($rules['fields']);
         }
 
@@ -258,7 +285,12 @@ final class StorageSitePackPlanner
         if ($merge && $schema !== null && self::packRules($structure['schema'] ?? null) !== self::schemaRules($schema)) {
             $this->warning('rules_differ', null);
         }
-        $checked = $this->check($source, $values, $schema, $descriptor, $keyed, $options->keepsPublication());
+        // The fields a new record holds a value in, by the same rules.
+        $rules = $merge ? null : self::importedRules($structure['schema'] ?? null, $source->containsDecryptedValues());
+        $mustHold = $merge ? ($schema === null ? [] : RecordWriteRules::mustHold($schema, null))
+            : array_map('strval', array_keys(array_filter($rules['fields'] ?? [],
+                static fn (mixed $declared): bool => is_array($declared) && ($declared[RecordWriteRules::REQUIRED_ON_CREATE] ?? false) === true)));
+        $checked = $this->check($source, $values, $schema, $descriptor, $keyed, $options->keepsPublication(), $mustHold);
 
         // --- Replay, publication, roles, locales, files. ---
         $replay = $this->replay($source->packageId());
@@ -328,7 +360,7 @@ final class StorageSitePackPlanner
                 'descriptor' => $descriptor,
                 'history_keep' => $plan->structure['history_keep'],
                 'package_id' => $source->packageId(),
-            ] + (!$merge && ($rules = self::packRules($structure['schema'] ?? null)) !== null ? ['rules' => $rules] : [])
+            ] + ($rules !== null ? ['rules' => $rules] : [])
                 + ($domainEntries !== [] ? ['site_bindings' => $domainEntries] : []) + ($merge && $target !== null ? [
                 'merge' => true,
                 'schema_version' => $target['schema']->ref->version,
@@ -898,9 +930,11 @@ final class StorageSitePackPlanner
      * Checks every version as the import will write it.
      *
      * @param array{structure_id: string, label: string, fields: list<array<string, mixed>>} $descriptor
+     * @param list<string> $mustHold the `required_on_create` fields a new record holds a value in: what each record of
+     *        the pack is now is checked, its earlier versions are history
      * @return array{versions: int, localized: int, relations: int, published: int, scheduled: int}
      */
-    private function check(StorageSitePackSource $source, StorageSitePackValues $values, ?StorageSchemaVersion $schema, array $descriptor, ?StorageSchemaVersion $keyed = null, bool $publishes = false): array
+    private function check(StorageSitePackSource $source, StorageSitePackValues $values, ?StorageSchemaVersion $schema, array $descriptor, ?StorageSchemaVersion $keyed = null, bool $publishes = false, array $mustHold = []): array
     {
         // Rule key => key => how many records of the pack hold it (their current version; an archived record by its
         // rule's `archived`): a key two records hold refuses the plan (rule_violated, the rule named) before anything
@@ -922,19 +956,32 @@ final class StorageSitePackPlanner
             foreach ($chunk as $record) {
                 foreach ($record['versions'] as $index => $version) {
                     $counts['versions']++;
+                    $isLast = $index === count($record['versions']) - 1;
                     $rewritten = $values->rewrite($version['values'], $lookup['record'], $this->userLookup(...), $lookup['file'], $this->actor);
                     $this->issues($rewritten['issues']);
                     if ($schema !== null && !$this->hasErrors($rewritten['issues'])) {
                         try {
                             $normalized = $this->normalizer->normalizeValues($schema, $rewritten['values'] + [
                                 'larena_scope_ref' => $this->scopeRef,
-                                'larena_record_state' => $index === count($record['versions']) - 1 ? $record['state'] : 'active',
-                            ]);
-                            if ($keyed !== null && $index === count($record['versions']) - 1) {
+                                'larena_record_state' => $isLast ? $record['state'] : 'active',
+                            ], false, $isLast ? $mustHold : []);
+                            if ($keyed !== null && $isLast) {
                                 foreach (RecordWriteRules::keysOf($keyed, $normalized, $record['state'] === 'archived') as $rule => $key) {
                                     $key = substr($key, 0, 32);
                                     $held[$rule][$key] = ($held[$rule][$key] ?? 0) + 1;
                                 }
+                            }
+                        } catch (StorageValuesRejected $exception) {
+                            $other = null;
+                            foreach ($exception->violations as $violation) {
+                                if ($violation['rule'] === RecordWriteRules::REQUIRED_ON_CREATE) {
+                                    $this->error('required_on_create', $violation['field']);
+                                } else {
+                                    $other ??= 'storage_record_' . $violation['rule'];
+                                }
+                            }
+                            if ($other !== null) {
+                                $this->error('record_invalid', $other);
                             }
                         } catch (StorageRejected $exception) {
                             $this->error('record_invalid', $exception->reasonCode);
@@ -950,6 +997,11 @@ final class StorageSitePackPlanner
                             if ($field === null) {
                                 $this->error('record_invalid', 'storage_sitepack_field_not_localized');
                                 continue;
+                            }
+                            if ($isLast && in_array((string) $fieldKey, $mustHold, true) && SchemaDefinitionNormalizer::isEmptyValue($value)
+                                && !SchemaDefinitionNormalizer::isEmptyValue($rewritten['values'][$fieldKey] ?? null)) {
+                                // A translation that empties the field in its language, as the write refuses it.
+                                $this->error('required_on_create', (string) $fieldKey);
                             }
                             if ($value === null) {
                                 continue;

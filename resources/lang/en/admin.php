@@ -75,6 +75,7 @@ return [
                 'record_archived' => 'The record is archived — restore it first.',
                 'id_repeated' => 'This ID came up already.',
                 'value_required' => 'A required field is empty.',
+                'value_not_cleared' => 'A value the record has can be replaced but not cleared by an empty cell.',
                 'value_not_integer' => 'A whole number is needed.',
                 'value_not_number' => 'A number is needed.',
                 'value_not_boolean' => '«Yes» or «No» is needed.',
@@ -463,6 +464,7 @@ return [
                 'publication_unavailable' => 'Publication is not available on this site — import the records as drafts.',
                 'publication_denied' => 'You may not publish records — import them as drafts.',
                 'rule_violated' => 'Records of the archive break the rule «:subject»: several records hold one value (:count). Fix the data at the source and export again.',
+                'required_on_create' => 'Records without a value in the field “:subject”, which is required on create: :count. Fill it in at the source and export again.',
                 'site_domain_taken' => 'The domain :subject belongs to another site. Remove it there, or import without moving the domains.',
                 'site_domains_invalid' => 'The archive\'s domains do not fit this site: import without moving the domains.',
                 'site_domains_denied' => 'You may not change the sites\' domains: import without moving the domains.',
@@ -645,6 +647,7 @@ return [
         // Why a record's value was refused, said under its field (StorageSectionGateway::valueErrorKey).
         'value_errors' => [
             'required' => 'Fill in this field.',
+            'required_on_create' => 'This field is required when the record is created. A value it has can be replaced but not cleared.',
             'number' => 'A number is needed, such as 100.5 or 100,5.',
             'integer' => 'A whole number is needed.',
             'too_small' => 'The value is below the allowed minimum.',
@@ -977,6 +980,7 @@ return [
         'redirect_note' => 'The page\'s address changed.',
         'refusals' => [
             'storage_record_create_only' => 'This field is set when the record is created and cannot be changed or cleared later.',
+            'storage_record_required_on_create' => 'This field is required when the record is created. A value it has can be replaced but not cleared.',
             'storage_record_unique_taken' => 'Another record of this storage already has this value.',
             'storage_record_primary_taken' => 'This group already has a main record. Clear its mark first, or make this record the main one with «Make main».',
             'storage_record_reference_target_unavailable' => 'The chosen record does not exist, is archived or belongs to another storage.',
@@ -1035,5 +1039,16 @@ return [
         'required_missing' => 'Fill in the required fields: a value of spaces alone does not count.',
         // The package that owns the schema has named no right for the action (PackageSchemaRights).
         'rights_undeclared' => 'The package that owns these records has not named the right for this action yet. Until it does, only a person who works in every site has it. Ask your administrator.',
+        // What is done in a card's list of related records (Z-056).
+        'related' => [
+            'owner_unknown' => 'The record you are working from is no longer available. Open the list again.',
+            'owner_archived' => 'The record you are working from is archived: its related records cannot be added or changed.',
+            'foreign' => 'This record no longer belongs to the open card. The list has been updated.',
+            'not_offered' => 'This action is not available to you here.',
+            'conflict' => 'The record has been changed meanwhile. The list has been updated: check it and try again.',
+            'already_primary' => 'This record is the main one already.',
+            'made_primary' => 'The record is now the main one.',
+            'confirm_primary' => 'Make this record the main one?',
+        ],
     ],
 ];

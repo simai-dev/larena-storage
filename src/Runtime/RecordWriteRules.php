@@ -9,10 +9,12 @@ use Generator;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
+use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageRuleViolations;
 use Larena\Storage\Exceptions\StorageValuesRejected;
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SitePage\SitePageSpaces;
 use stdClass;
 
@@ -38,6 +40,12 @@ use stdClass;
  * the fields (StorageValuesRejected, REST 422), never a value:
  * - `create_only` — the value is set when the record is created and no later write changes it, to another value or to
  *   none (storage_record_create_only). A write that does not send the field keeps it (owner decision В-8 в).
+ * - `required_on_create` — a new record has a value in the field, and no later write leaves the field without one: it
+ *   is replaced, never erased (storage_record_required_on_create). A write that does not send the field keeps it, as
+ *   `create_only`; one that sends it empty is refused. A record without the value (it was there before the rule) is
+ *   written as any other and stays without it until a write fills the field. A field translated is held in each
+ *   language it shows a value in (DatabaseLocalizedValues). The one write that may leave a new record without it is a
+ *   package's transfer of its own records (transfers()).
  * - `unique` / `uniques` — one record of the schema holds a value (a set of values): its key is a row of
  *   larena_storage_record_keys under a unique index of the database, so of two writes at once one wins and the other is
  *   refused (storage_record_unique_taken). A record without the value holds no key; an archived one holds its key
@@ -71,6 +79,7 @@ final class RecordWriteRules
     public const PRIMARY_RULE = ':primary';
 
     public const CREATE_ONLY = 'create_only';
+    public const REQUIRED_ON_CREATE = 'required_on_create';
     public const UNIQUE_TAKEN = 'unique_taken';
     public const PRIMARY_TAKEN = 'primary_taken';
     public const REFERENCE_UNAVAILABLE = 'reference_target_unavailable';
@@ -83,6 +92,7 @@ final class RecordWriteRules
     /** The reason codes of the refusals of the schema's rules, said to a person in the site pages' words. */
     public const REFUSALS = [
         'storage_record_' . self::CREATE_ONLY,
+        'storage_record_' . self::REQUIRED_ON_CREATE,
         'storage_record_' . self::UNIQUE_TAKEN,
         'storage_record_' . self::PRIMARY_TAKEN,
         'storage_record_' . self::REFERENCE_UNAVAILABLE,
@@ -112,8 +122,10 @@ final class RecordWriteRules
     /**
      * @param (Closure(string, string...): ?string)|null $place why the records of a schema lie where nothing is
      *        written (a reason code), null when they do not: the site's spaces (forSpaces()); null takes every place
+     * @param (Closure(StorageSchemaVersion): bool)|null $transfer whether the console command the schema's package named
+     *        for its transfer runs now (PackageSchemaTransfers, transfers()); null is none
      */
-    public function __construct(private readonly ?Closure $place = null)
+    public function __construct(private readonly ?Closure $place = null, private readonly ?Closure $transfer = null)
     {
     }
 
@@ -122,10 +134,22 @@ final class RecordWriteRules
      * counted (SitePageSpaces::whyNotWritable(), asked here and nowhere else).
      *
      * @param Closure(): SitePageSpaces $spaces
+     * @param (Closure(StorageSchemaVersion): bool)|null $transfer as the constructor's
      */
-    public static function forSpaces(Closure $spaces): self
+    public static function forSpaces(Closure $spaces, ?Closure $transfer = null): self
     {
-        return new self(static fn (string $schemaId, string ...$recordIds): ?string => $spaces()->whyNotWritable($schemaId, ...$recordIds));
+        return new self(static fn (string $schemaId, string ...$recordIds): ?string => $spaces()->whyNotWritable($schemaId, ...$recordIds), $transfer);
+    }
+
+    /**
+     * Whether an import of a record (VersionedStorage::importRecord()) is a package's transfer of its own records, which
+     * may bring one without its `required_on_create` values: the console command the package named for the schema runs
+     * (PackageSchemaTransfers), and the schema is no people's storage. Nothing a caller sends, and no right it holds,
+     * makes it one.
+     */
+    public function transfers(StorageSchemaVersion $schema): bool
+    {
+        return $schema->ownerPackage !== StoragePackageSchemas::PEOPLE_STORAGES_OWNER && $this->transfer !== null && ($this->transfer)($schema);
     }
 
     /**
@@ -175,7 +199,8 @@ final class RecordWriteRules
     }
 
     /**
-     * Whether the schema declares a rule asked of its record values: create_only, a key, or a reference to check.
+     * Whether the schema declares a rule asked of its record values: create_only, required_on_create, a key, or a
+     * reference to check.
      */
     public static function governs(StorageSchemaVersion $schema): bool
     {
@@ -183,7 +208,8 @@ final class RecordWriteRules
             return true;
         }
         foreach ($schema->fields as $field) {
-            if (($field['type'] ?? null) === 'record' || ($field['create_only'] ?? false) === true || ($field['unique'] ?? false) === true) {
+            if (($field['type'] ?? null) === 'record' || ($field['create_only'] ?? false) === true
+                || ($field[self::REQUIRED_ON_CREATE] ?? false) === true || ($field['unique'] ?? false) === true) {
                 return true;
             }
         }
@@ -192,7 +218,8 @@ final class RecordWriteRules
     }
 
     /**
-     * The values a change writes: a `create_only` field the write does not send keeps its value (owner decision В-8 в).
+     * The values a change writes: a `create_only` or `required_on_create` field the write does not send keeps its value
+     * (owner decision В-8 в).
      *
      * @param array<string, mixed> $previous the record's current values
      * @param array<array-key, mixed> $values
@@ -202,12 +229,44 @@ final class RecordWriteRules
     {
         foreach ($schema->fields as $field) {
             $key = (string) $field['key'];
-            if (($field['create_only'] ?? false) === true && !array_key_exists($key, $values) && array_key_exists($key, $previous)) {
+            if ((($field['create_only'] ?? false) === true || ($field[self::REQUIRED_ON_CREATE] ?? false) === true)
+                && !array_key_exists($key, $values) && array_key_exists($key, $previous)) {
                 $values[$key] = $previous[$key];
             }
         }
 
         return $values;
+    }
+
+    /**
+     * The `required_on_create` fields of a schema's fields.
+     *
+     * @param array<array-key, array<string, mixed>> $fields
+     * @return list<string>
+     */
+    public static function requiredOnCreate(array $fields): array
+    {
+        $keys = [];
+        foreach ($fields as $field) {
+            if (($field[self::REQUIRED_ON_CREATE] ?? false) === true) {
+                $keys[] = (string) $field['key'];
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * The fields a write must leave with a value (SchemaDefinitionNormalizer::normalizeValues() refuses it otherwise):
+     * every `required_on_create` field of a new record, those that have one now of a record there is.
+     *
+     * @param array<string, mixed>|null $previous the record's current values as stored; null for a new record
+     * @return list<string>
+     */
+    public static function mustHold(StorageSchemaVersion $schema, ?array $previous): array
+    {
+        return array_values(array_filter(self::requiredOnCreate($schema->fields),
+            static fn (string $key): bool => $previous === null || !SchemaDefinitionNormalizer::isEmptyValue($previous[$key] ?? null)));
     }
 
     /**

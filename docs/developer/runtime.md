@@ -457,3 +457,20 @@ refused with `storage_package_schema_rights_undeclared`, in words on the admin's
 screens of the schema. The page documents
 (`content.block_document`) are one schema of every site: their service asks the
 site by the document.
+
+A package that transfers records into its own schema and has some without a
+`required_on_create` value names the console command that does it, by its full
+name:
+
+```php
+$this->callAfterResolving(
+    \Larena\Storage\PackageSchemas\PackageSchemaTransfers::class,
+    static fn ($transfers) => $transfers->declare('larena/example', 'example.client', 'example:clients:transfer'),
+);
+```
+
+`VersionedStorage::importRecord()` takes such a record only while that command is
+the outermost one of a console process. Called from another command, a queue
+worker or a request, it is refused as any other write. In a PHPUnit test Laravel
+sends no command events by itself: use the trait
+`Illuminate\Foundation\Testing\WithConsoleEvents`.

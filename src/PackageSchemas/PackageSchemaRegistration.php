@@ -31,7 +31,8 @@ use stdClass;
  * package actor, with the evolution's Audit events): its records' values are rewritten by the evolution's declared
  * transform, after this class has checked every one of them carries over (see register()). A change of the fields and
  * of the write rules at once (a field retyped to a reference with `target_same`) is two versions, as the evolution
- * takes them: the fields first, under the old rules, then the rules.
+ * takes them: the fields first, under the old rules, then the rules. A field that becomes `required` gives up its
+ * `required_on_create`, and a field the definition leaves out its rules, in a version of their own before them.
  */
 final readonly class PackageSchemaRegistration implements StoragePackageSchemas
 {
@@ -138,6 +139,15 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
         $checked = $this->assertValuesCarryOver($source, $sourceDefinition, $target, $hash);
         $actor = self::ACTOR_PREFIX . $package;
 
+        $freed = $fieldsChange ? $this->withRulesGivenUp($sourceDefinition, $target) : $sourceDefinition;
+        if ($freed !== $sourceDefinition) {
+            $plan = $evolution->plan($source, $freed, $actor);
+            $this->assertPlannedChecked($plan->records, $checked);
+            $source = $evolution->apply($plan->planRef, $plan->planHash, $actor)->target;
+            $sourceDefinition = $freed;
+            $rulesChange = $this->normalizer->canonicalJson(OptionalFieldCompatibilityAnalyzer::rulesOf($sourceDefinition))
+                !== $this->normalizer->canonicalJson(OptionalFieldCompatibilityAnalyzer::rulesOf($target));
+        }
         if ($fieldsChange) {
             $step = $rulesChange ? $this->withRulesOf($target, $sourceDefinition) : $target;
             $plan = $evolution->plan($source, $step, $actor, null, null, null, true);
@@ -394,6 +404,28 @@ final readonly class PackageSchemaRegistration implements StoragePackageSchemas
         }
 
         return $definition + array_intersect_key($source, ['uniques' => true, 'primary' => true]);
+    }
+
+    /**
+     * The source without the rules its fields cannot keep on the way to the target: `required_on_create` on a field the
+     * target makes `required` (the two are not said together), every rule of a field the target leaves out.
+     *
+     * @param array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>} $source
+     * @param array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>, reason_required?: true} $target
+     * @return array{schema_id: string, owner_package: string, fields: list<array<string, mixed>>}
+     */
+    private function withRulesGivenUp(array $source, array $target): array
+    {
+        $kept = array_column($target['fields'], null, 'key');
+        foreach ($source['fields'] as $index => $field) {
+            $next = $kept[(string) $field['key']] ?? null;
+            $given = $next === null
+                ? OptionalFieldCompatibilityAnalyzer::FIELD_RULE_KEYS
+                : (($next['required'] ?? false) === true ? [RecordWriteRules::REQUIRED_ON_CREATE] : []);
+            $source['fields'][$index] = array_diff_key($field, array_flip($given));
+        }
+
+        return $source;
     }
 
     /**

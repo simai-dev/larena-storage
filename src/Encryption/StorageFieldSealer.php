@@ -43,6 +43,7 @@ final readonly class StorageFieldSealer
      * @param array<array-key, mixed> $values the caller's values (plaintext or envelopes for encrypted fields)
      * @param array<string, mixed> $previous the stored values of the record's previous version, whose envelopes an
      *        unchanged value reuses
+     * @param list<string> $mustHold the fields the write must leave with a value (RecordWriteRules::mustHold())
      * @return array<string, mixed>
      * @throws StorageRejected
      */
@@ -52,17 +53,18 @@ final readonly class StorageFieldSealer
         string $recordId,
         #[\SensitiveParameter] array $values,
         array $previous = [],
+        array $mustHold = [],
     ): array {
         $encrypted = StorageEncryptionPolicy::encryptedKeys($schema->fields);
         $sealed = self::envelopeKeys($values);
         if ($encrypted === [] && $sealed === []) {
-            return $normalizer->normalizeValues($schema, $values);
+            return $normalizer->normalizeValues($schema, $values, false, $mustHold);
         }
         $this->keys->assertAvailable();
         // An envelope given for a field that is no longer encrypted (a value read while a decrypt run opens the
         // field, sent back unchanged) is opened too, and stored plain.
         [$plain, $given] = $this->open($schema->ref->schemaId, array_values(array_unique(array_merge($encrypted, $sealed))), $recordId, null, $values);
-        $normalized = $normalizer->normalizeValues($schema, $plain);
+        $normalized = $normalizer->normalizeValues($schema, $plain, false, $mustHold);
 
         return $this->seal($schema->ref->schemaId, $encrypted, $recordId, null, $normalized, $given, $previous);
     }

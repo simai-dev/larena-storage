@@ -5,9 +5,6 @@ declare(strict_types=1);
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Connection;
-use Larena\Core\SitePack\SitePackCatalogEntry;
-use Larena\Core\SitePack\SitePackEnvelope;
-use Larena\Core\SitePack\SitePackPaths;
 use Larena\Storage\Contracts\StorageSitePackRun;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SitePack\StorageSitePackExporter;
@@ -15,6 +12,7 @@ use Larena\Storage\View\SqliteStorageViewDdl;
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
+require_once __DIR__ . '/../Support/sitepack-rewrite.php';
 
 // SitePack and the schema's write rules (T-039 step 1, larena-specs#199): a pack of storages with rules imports into
 // a fresh installation as before the rules — a reference to an archived record (and a record of an archived owner),
@@ -22,37 +20,6 @@ require_once __DIR__ . '/../Support/storage-sitepack-import-fixture.php';
 // references: its records are the history as it was); the records' keys are the source's. A pack whose records would
 // hold one key twice is refused at the plan (rule_violated, the rule named), before anything is written. A merge
 // whose pack rules differ from the target's says so (rules_differ; covered by the planner's code path, not here).
-
-/** Rewrites one artifact of a copy of an archive and signs the copy again (catalog digests, package id, manifest). */
-function rulesPackRewrite(string $archive, string $target, string $path, Closure $edit): void
-{
-    copy($archive, $target);
-    $zip = new ZipArchive();
-    $zip->open($target);
-    $bytes = $edit((string) $zip->getFromName($path));
-    $manifest = json_decode((string) $zip->getFromName(SitePackPaths::MANIFEST), true, 512, JSON_THROW_ON_ERROR);
-    $catalog = json_decode((string) $zip->getFromName(SitePackPaths::CATALOG), true, 512, JSON_THROW_ON_ERROR);
-    $entries = [];
-    foreach ($catalog['artifacts'] as $row) {
-        if ($row['path'] === $path) {
-            $row['size'] = strlen($bytes);
-            $row['digest'] = 'sha256:' . hash('sha256', $bytes);
-            if (isset($row['lines'])) {
-                $row['lines'] = substr_count($bytes, "\n");
-            }
-        }
-        $entries[] = SitePackCatalogEntry::fromArray($row);
-    }
-    $annotations = $manifest['annotations'];
-    $envelope = SitePackEnvelope::build(
-        (string) preg_replace('/\Alarena-(.+)-[0-9a-f]{64}\z/D', '$1', (string) $manifest['package']['id']), (string) $manifest['createdAt'], $manifest['profiles'],
-        (string) $annotations['schema'], (int) $annotations['schema_version'], $annotations, $entries);
-    foreach ([$path => $bytes, SitePackPaths::MANIFEST => $envelope->manifestJson(), SitePackPaths::CATALOG => $envelope->catalogJson()] as $name => $content) {
-        $zip->deleteName($name);
-        $zip->addFromString($name, $content);
-    }
-    $zip->close();
-}
 
 $opened = storageViewQueueOpen();
 $freshPath = tempnam(sys_get_temp_dir(), 'larena-storage-sitepack-rules-fresh-');
@@ -119,7 +86,7 @@ try {
     }
     // A copy of the contacts whose second record holds the first one's email: its plan is refused.
     $duplicate = $scratch . '/duplicate.zip';
-    rulesPackRewrite($packs['workbench.contacts'], $duplicate, 'artifacts/storage/records/workbench.contacts/part-000001.jsonl',
+    sitePackRewrite($packs['workbench.contacts'], $duplicate, 'artifacts/storage/records/workbench.contacts/part-000001.jsonl',
         static fn (string $bytes): string => str_replace('"b@x.test"', '"a@x.test"', $bytes));
 
     // ===== A fresh installation: everything as the pack has it, the keys the source's. =====

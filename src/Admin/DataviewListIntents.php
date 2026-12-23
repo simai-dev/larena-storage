@@ -31,6 +31,8 @@ final readonly class DataviewListIntents
     /**
      * @param Closure(string, string, string): StorageWorkbenchStructure $structure (actor, scope, structure id) the list's structure
      * @param Closure(string, string, string, array<string,mixed>): array<string,mixed> $answer (actor, scope, structure id, query) one answer of the list
+     * @param bool $schemaRecords a list of a package schema's records: its title is the field a record is named by everywhere
+     *                            (StorageRecordReferences::titleField()), a schema need not call it `title`
      */
     /**
      * Why the person changes a record (D-4): the payload's `reason`. A string is passed on as it is and Storage checks
@@ -57,6 +59,7 @@ final readonly class DataviewListIntents
         private ExceptionHandler $exceptions,
         private Closure $structure,
         private Closure $answer,
+        private bool $schemaRecords = false,
     ) {
     }
 
@@ -179,8 +182,9 @@ final readonly class DataviewListIntents
     public function columns(array $fields, array $layout): array
     {
         // An encrypted field shows a mask, so it never titles the list: the record id does.
-        $titleKey = (new DataviewRoleBinder)->bind(DataviewViewType::Table,
-            array_map('strval', array_column(array_filter($fields, static fn (array $field): bool => ($field['encrypted'] ?? false) !== true), 'type', 'key')), ['title' => 'title'])['bindings']['title'] ?? null;
+        $open = array_values(array_filter($fields, static fn (array $field): bool => ($field['encrypted'] ?? false) !== true));
+        $titleKey = $this->schemaRecords ? StorageRecordReferences::titleField($open)
+            : ((new DataviewRoleBinder)->bind(DataviewViewType::Table, array_map('strval', array_column($open, 'type', 'key')), ['title' => 'title'])['bindings']['title'] ?? null);
         $columns = [];
         // On a phone the list is a list of rows (C31, lists study PX-64): the title over a line of the next two fields.
         $supporting = 0;

@@ -687,6 +687,53 @@ try {
     storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, array_key_first($moduleTitles), $noReadContext) === null, 'no label without the right to list records');
     $access->denied[$noPeople] = ['auth.user.read'];
     storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, array_key_first($moduleTitles), $noReadContext) === reset($moduleTitles), 'with the rights back, the label');
+
+    // On a package's own page (`scope:site`, no site's scope) the same labels, by the target schema's own rights: the list
+    // shows the client of a legal entity there too, for one query of the target whatever the number of rows.
+    $page = StorageSchemaScreens::PAGE_SCOPE;
+    for ($n = 30; $n < 55; $n++) {
+        $versioned->create('item:' . $n, $itemSchema, ['note' => 'Позиция ' . $n, 'bundle' => array_keys($bundleLabels)[$n % 2],
+            'module' => array_keys($moduleTitles)[$n % 3], 'hidden' => $hiddenRecord], $actor);
+    }
+    $askPage = static fn (string $who, int $perPage): array => (new StorageSchemaDataviewPort($schemaRecords, $schemaLists, $schemaLabels(), $translator, $exceptions, scopes: $access))
+        ->raise($who, $page, 'catalog.bundle_item', 'query.change', ['sequence' => 1, 'query' => ['page' => 1, 'per_page' => $perPage]]);
+    $askPage($actor, 50);
+    $pageCost = [];
+    foreach ([1, 20, 50] as $perPage) {
+        $access->reset();
+        $answer = $askPage($actor, $perPage);
+        $pageCost[$perPage] = $access->counted();
+        storageViewExpect($answer['answer'] === 'applied' && count($answer['data']['records']) === $perPage, 'the list on a package page: ' . json_encode($answer, JSON_UNESCAPED_UNICODE));
+        foreach ($answer['data']['records'] as $record) {
+            storageViewExpect(in_array($cell($record, 'bundle'), $bundleLabels, true) && in_array($cell($record, 'module'), [...array_values($moduleTitles), 'Старый модуль'], true)
+                && $cell($record, 'hidden') === null, 'the references of a package page by their titles: ' . json_encode($record, JSON_UNESCAPED_UNICODE));
+        }
+    }
+    fwrite(STDERR, 'storage_schema_package_page_asks ' . json_encode(array_map(static fn (array $run): array => array_diff_key($run, ['operations' => true]), $pageCost)) . "\n");
+    storageViewExpect($pageCost[1]['total'] === $pageCost[20]['total'] && $pageCost[20]['total'] === $pageCost[50]['total'],
+        'one, twenty and fifty rows ask the same: ' . json_encode(array_column($pageCost, 'total')));
+    // No right on the target's records: nothing of them is told, by the list or by the card's own cell; no other kind of
+    // reference opens there, and another scope the actor does not work in stays refused.
+    $pageContext = static fn (string $who): PropertyRenderContext => PropertyRenderContext::admin('ru', false, $who, $page);
+    foreach (['storage.record.read', 'storage.record.list'] as $right) {
+        $access->denied[$noPeople] = [$right];
+        $whole = $schemaLabels()->page($itemFields, $rowsOfItems, $pageContext($noPeople));
+        foreach ([$whole, $schemaLabels()] as $resolver) {
+            storageViewExpect($resolver->resolveLabel($moduleField, 1, $rowsOfItems[0]['module'], $pageContext($noPeople)) === null, 'no label on a package page without ' . $right);
+        }
+    }
+    $access->denied[$noPeople] = [];
+    storageViewExpect($schemaLabels()->resolveLabel($moduleField, 1, $rowsOfItems[0]['module'], $pageContext($noPeople)) !== null, 'with the rights, the label on a package page');
+    foreach ([['author', 'user', [], 'user:admin_identity:1'], ['section', 'record', ['target_structure_id' => 'workbench.sections'], $sections[0]],
+        ['document', 'file', [], array_keys($files)[0]]] as [$key, $type, $constraints, $reference]) {
+        $definition = PropertyFieldDefinition::make($key, $type, 'lang:' . $key, $constraints, false);
+        foreach ([$schemaLabels()->page([], [], $pageContext($actor)), $schemaLabels()] as $resolver) {
+            storageViewExpect($refusal(static fn () => $resolver->resolveLabel($definition, 1, $reference, $pageContext($actor))) !== null, 'the scope is still asked for ' . $key);
+        }
+    }
+    $outsideSchema = PropertyRenderContext::admin('ru', false, $outsider, $scope);
+    storageViewExpect($refusal(static fn () => $schemaLabels()->resolveLabel($moduleField, 1, $rowsOfItems[0]['module'], $outsideSchema)) !== null
+        && $schemaLabels()->resolveLabel($moduleField, 1, $rowsOfItems[0]['module'], $pageContext($outsider)) === null, 'nothing for a person outside');
 } finally {
     $capsule->getDatabaseManager()->disconnect();
     @unlink($path);

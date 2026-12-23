@@ -187,6 +187,9 @@ try {
     storageViewExpect(array_column($first['data']['columns'], 'label', 'key') === ['name' => 'Название', 'email' => 'Почта', 'sites' => 'Сайтов'],
         'the declared columns: ' . json_encode(array_column($first['data']['columns'], 'label', 'key')));
     storageViewExpect(array_column($first['data']['columns'], 'sortable', 'key') === ['name' => true, 'email' => false, 'sites' => true], 'the declared sortable fields');
+    // The row on a phone is titled by the record's name, never by whatever column has no place of its own.
+    storageViewExpect(array_column($first['data']['columns'], 'list', 'key') === ['name' => 'title', 'email' => 'supporting', 'sites' => 'supporting']
+        && array_column($first['data']['columns'], 'role', 'key') === ['name' => 'title'], 'the title of a row: ' . json_encode($first['data']['columns']));
     storageViewExpect(!isset($first['data']['records'][0]['display_values']['note']), 'a field the screen does not declare is not shown');
     storageViewExpect($first['data']['capabilities']['saved-views'] === true && $first['data']['capabilities']['bulk-under-filter'] === false, 'capabilities');
     storageViewExpect(array_column($first['data']['row_actions'], 'label', 'id') === ['record.view' => 'Открыть', 'record.edit' => 'Изменить'], 'row actions');
@@ -287,6 +290,22 @@ try {
     storageViewExpect($card->raise($actor, $scope, 'record.make_primary', ['collection' => 'registration.legal_entity', 'record_id' => $alpha, 'revision' => $made['revision'] ?? 0])['answer'] === 'refused',
         'the main one is not made main again');
     storageViewExpect($card->raise($actor, $scope, 'record.history', ['collection' => 'registration.client', 'record_id' => $client])['reason'] === 'not-offered', 'the history is not answered here');
+
+    // The write rule `required_on_create`: the form of a new record marks the field, the card of a record marks it once it
+    // is filled, and the refusal of a value cleared is said under that field.
+    $storage->registerSchemaVersion(['schema_id' => 'registration.contact', 'owner_package' => 'larena/registration',
+        'fields' => [$field('name'), ['required_on_create' => true] + $field('email')]], null, $actor);
+    $screens->register(['schema_id' => 'registration.contact', 'label' => 'Контакты', 'fields' => ['name' => 'Название', 'email' => 'Почта'], 'owner_prefix' => 'contact:']);
+    $held = $records->structure($scope, 'registration.contact', $actor);
+    $marked = static fn (?array $values): bool => array_column($held->formFields($values), 'required', 'key')['email'];
+    storageViewExpect($held->requiredOnCreate === ['email'] && $marked(null) && $marked(['email' => 'a@example.test']) && !$marked([]), 'the form marks the field');
+    $contact = static fn (array $values): array => $card->raise($actor, $scope, 'record.create', ['collection' => 'registration.contact', 'values' => $values]);
+    $said = $contact(['name' => 'Анна', 'email' => '']);
+    storageViewExpect($said['answer'] === 'refused' && isset($said['errors']['email']) && !isset($said['errors']['name']), 'a new record without the value is refused under it: ' . json_encode($said));
+    $made = $contact(['name' => 'Анна', 'email' => 'anna@example.test']);
+    storageViewExpect($made['answer'] === 'applied', 'a full record is created: ' . json_encode($made));
+    $said = $card->raise($actor, $scope, 'record.save', ['collection' => 'registration.contact', 'record_id' => $made['record_id'], 'revision' => 1, 'values' => ['name' => 'Анна Б', 'email' => ' ']]);
+    storageViewExpect($said['answer'] === 'refused' && isset($said['errors']['email']) && !isset($said['errors']['name']), 'the value is not cleared: ' . json_encode($said));
 
     // 6. Rights: a person without storage.record.update and .delete reads only.
     $readOnly = new class($access) implements ActorOperationAuthorizer {

@@ -408,8 +408,8 @@ final class StoragePropertyViewPort extends PropertyViewPort
         $publication = $this->publication?->publication();
 
         return [
-            ['structure_id' => $collection, 'label' => $base['selected_structure']['label'] ?? $collection, 'fields' => $binding === null || $publication === null ? $structure->fields
-                : [...$structure->fields, (new \Larena\Property\Contracts\PropertyField(StorageSectionPublication::COLUMN, 'string', 1,
+            ['structure_id' => $collection, 'label' => $base['selected_structure']['label'] ?? $collection, 'fields' => $binding === null || $publication === null ? $structure->formFields($record->values)
+                : [...$structure->formFields($record->values), (new \Larena\Property\Contracts\PropertyField(StorageSectionPublication::COLUMN, 'string', 1,
                     $publication->word('larena-admin::structure_editors.publication'), readonly: true))->toArray()]],
             ['record_id' => $record->recordId, 'revision' => $record->revision,
                 'values' => $binding === null || $publication === null ? $record->values
@@ -439,7 +439,7 @@ final class StoragePropertyViewPort extends PropertyViewPort
         }
 
         return [
-            ['structure_id' => $collection, 'label' => $base['selected_structure']['label'] ?? $collection, 'fields' => $structure->fields],
+            ['structure_id' => $collection, 'label' => $base['selected_structure']['label'] ?? $collection, 'fields' => $structure->formFields(null)],
             ['creatable' => ($base['selected_structure']['archived'] ?? false) !== true && ($base['permissions']['record.create'] ?? false) === true],
         ];
     }

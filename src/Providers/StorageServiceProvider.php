@@ -66,6 +66,7 @@ use Larena\Access\Contracts\AccessSubjectDirectory;
 use Larena\Access\Contracts\WorkingSite;
 use Larena\Access\Runtime\ScopeMembershipQueryScopeProvider;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\PackageSchemas\PackageSchemaTransfers;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Sites\AccessWorkingSites;
 use Larena\Storage\Sites\OperationSites;
@@ -111,6 +112,7 @@ use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Property\Runtime\PropertyOptionSourceRegistry;
 use Larena\Storage\Runtime\StorageStructureOptionSource;
 use Larena\Storage\Contracts\StorageSchemaEvolution as StorageSchemaEvolutionContract;
+use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Contracts\StorageSecurityEventSink;
 use Larena\Core\Contracts\SiteLanguages;
 use Larena\Core\Contracts\SiteLanguageStructure;
@@ -683,6 +685,8 @@ final class StorageServiceProvider extends ServiceProvider
         ));
         // Which rights the packages' own schemas take: a package's provider names them.
         $this->app->singleton(PackageSchemaRights::class);
+        // The command a package transfers its records into its schema by: its provider names it.
+        $this->app->singleton(PackageSchemaTransfers::class);
         $this->app->singleton(SchemaSites::class, static fn (Application $app): SchemaSites => new SchemaSites(
             $app->make(DatabaseManager::class)->connection(),
             $app->make(WorkingSites::class),
@@ -954,6 +958,7 @@ final class StorageServiceProvider extends ServiceProvider
         // A space set up on a page (access's SpaceSetup, stage «Э1+»): its pages change who reads them, so a search
         // index rewrites them (address epoch up, observer told). Read by name: an access without the event sends none.
         if ($this->app->bound('events')) {
+            $this->app->make(PackageSchemaTransfers::class)->watch($this->app->make('events'));
             $this->app->make('events')->listen('Larena\\Access\\Events\\SpaceCreated', function (object $event): void {
                 $root = $event->rootRecordId ?? null;
                 if (is_string($root) && $root !== '') {
@@ -1498,7 +1503,7 @@ final class StorageServiceProvider extends ServiceProvider
         return RecordWriteRules::forSpaces(static fn (): SitePageSpaces => new SitePageSpaces(
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
-        ));
+        ), static fn (StorageSchemaVersion $schema): bool => $app->runningInConsole() && $app->make(PackageSchemaTransfers::class)->runs($schema));
     }
 
     /**

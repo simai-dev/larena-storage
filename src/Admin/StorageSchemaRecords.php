@@ -19,6 +19,7 @@ use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
+use Larena\Storage\Runtime\RecordWriteRules;
 use stdClass;
 use Throwable;
 
@@ -32,6 +33,12 @@ final readonly class StorageSchemaRecords
 {
     /** The operations that write a record: none is offered or done on the schema of a `readonly` screen (T-040). */
     private const WRITES = ['storage.record.create', 'storage.record.update', 'storage.record.delete', 'storage.record.restore'];
+
+    /** Refusals of what is asked from the card of another record (`related`, Z-056). */
+    public const OWNER_UNKNOWN = 'storage_schema_related_owner_unknown';
+    public const OWNER_ARCHIVED = 'storage_schema_related_owner_archived';
+    public const RELATION_FOREIGN = 'storage_schema_related_foreign';
+    public const RELATION_UNOFFERED = 'storage_schema_related_not_offered';
 
     public function __construct(
         private StorageSchemaScreens $screens,
@@ -87,6 +94,130 @@ final readonly class StorageSchemaRecords
         }
 
         return null;
+    }
+
+    /**
+     * The related list a card of $ownerSchema shows under this group key (StorageSchemaPropertyViewPort::relatedGroupKey()),
+     * as declared; null when it declares none such.
+     *
+     * @return array{schema_id:string,field:string,label?:string,sort?:string,create?:bool,actions?:list<string>}|null
+     */
+    public function related(string $ownerSchema, string $group): ?array
+    {
+        foreach ($this->screens->screen($ownerSchema)['related'] ?? [] as $related) {
+            if ($this->declared($related['schema_id']) && StorageSchemaPropertyViewPort::relatedGroupKey($related['schema_id'], $related['field']) === $group) {
+                return $related;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The card a list or a create is asked from (`related` of the payload: {collection, group, record_id}), checked anew
+     * each time: the owner's schema declares this related list of $schemaId and the person reads the owner now.
+     *
+     * @return array{answer:string,reason:string,message:string}|array{related:array<string,mixed>,owner:StorageRecordVersion}
+     */
+    public function relatedTo(string $schemaId, mixed $sent, string $actor): array
+    {
+        $collection = is_array($sent) ? ($sent['collection'] ?? null) : null;
+        $group = is_array($sent) ? ($sent['group'] ?? null) : null;
+        $recordId = is_array($sent) ? ($sent['record_id'] ?? null) : null;
+        if (!is_string($collection) || !is_string($group) || !is_string($recordId) || preg_match('/\Arecord-[0-9a-f]{32}\z/', $recordId) !== 1) {
+            return $this->relatedRefusal(self::OWNER_UNKNOWN);
+        }
+        $related = $this->related($collection, $group);
+        if ($related === null || $related['schema_id'] !== $schemaId) {
+            return $this->relatedRefusal(self::RELATION_UNOFFERED);
+        }
+        try {
+            $owner = $this->read($collection, $recordId, $actor);
+        } catch (Throwable) {
+            $owner = null;
+        }
+
+        return $owner === null ? $this->relatedRefusal(self::OWNER_UNKNOWN) : ['related' => $related, 'owner' => $owner];
+    }
+
+    /**
+     * What this person may do in a related list beside opening its rows: the declared `create` and `actions`, less what
+     * the related schema or the person's rights do not allow. Whether the owner is archived is the caller's to ask.
+     *
+     * @param array<string,mixed> $related an entry of related()
+     * @return array{create:bool,actions:list<string>}
+     */
+    public function relatedOffers(array $related, string $actor): array
+    {
+        $schemaId = (string) $related['schema_id'];
+        $screen = $this->screen($schemaId);
+        $page = is_string($screen['page']);
+        $declared = $related['actions'] ?? [];
+        $changes = $declared !== [] && $this->may($actor, 'storage.record.update', $schemaId);
+
+        return ['create' => ($related['create'] ?? false) === true && $page && is_string($screen['owner_prefix'])
+                && $this->may($actor, 'storage.record.create', $schemaId),
+            'actions' => $changes ? array_values(array_filter($declared, fn (string $action): bool => match ($action) {
+                'edit' => $page,
+                'make_primary' => $this->primary($schemaId) !== null,
+                default => false,
+            })) : []];
+    }
+
+    /**
+     * Runs a write made from the card of $owner: in one transaction with a read of the owner under its lock, so an owner
+     * archived meanwhile takes no write (StorageRejected storage_schema_related_owner_archived), and neither does one the
+     * person may no longer read (storage_schema_related_owner_unknown).
+     */
+    public function underOwner(string $ownerSchema, string $ownerId, string $actor, callable $write): mixed
+    {
+        return $this->storage->connection()->transaction(function () use ($ownerSchema, $ownerId, $actor, $write): mixed {
+            $this->storage->connection()->table('larena_storage_records')->where('schema_id', $ownerSchema)
+                ->where('record_id', $ownerId)->lockForUpdate()->first(['record_id']);
+            $owner = $this->read($ownerSchema, $ownerId, $actor);
+            if ($owner === null) {
+                throw new StorageRejected(self::OWNER_UNKNOWN);
+            }
+            if (self::archived($owner)) {
+                throw new StorageRejected(self::OWNER_ARCHIVED);
+            }
+
+            return $write();
+        });
+    }
+
+    /**
+     * The port's refusal of something asked from a card, in the person's words.
+     *
+     * @return array{answer:string,reason:string,message:string}
+     */
+    public function relatedRefusal(string $reason): array
+    {
+        return ['answer' => 'refused', 'reason' => $reason, 'message' => $this->relatedWords($reason) ?? $reason];
+    }
+
+    /** The words of a reason of the related lists, or null for another one. */
+    public function relatedWords(string $reason): ?string
+    {
+        $key = match ($reason) {
+            self::OWNER_UNKNOWN => 'owner_unknown',
+            self::OWNER_ARCHIVED => 'owner_archived',
+            self::RELATION_FOREIGN => 'foreign',
+            self::RELATION_UNOFFERED, 'action_denied' => 'not_offered',
+            'revision_conflict' => 'conflict',
+            'storage_record_primary_invalid' => 'already_primary',
+            default => null,
+        };
+        if ($key !== null) {
+            return $this->words('larena-storage::admin.schema_screens.related.'.$key);
+        }
+        if ($reason !== \Larena\Storage\Runtime\RecordWriteRules::ARCHIVED_RECORD && !in_array($reason, \Larena\Storage\Runtime\RecordWriteRules::REFUSALS, true)) {
+            return null;
+        }
+        $refusal = 'larena-storage::admin.site_pages.refusals.'.$reason;
+        $text = $this->words($refusal);
+
+        return $text !== $refusal ? $text : null;
     }
 
     /**
@@ -226,7 +357,8 @@ final readonly class StorageSchemaRecords
         }
 
         return new StorageWorkbenchStructure($schemaId, $scope, $schema->ref->version, $schema->ref, $this->words((string) $screen['label']),
-            $fields, $schema->definitionHash, $schema->createdAt, 'create', $schema->createdBy);
+            $fields, $schema->definitionHash, $schema->createdAt, 'create', $schema->createdBy,
+            requiredOnCreate: RecordWriteRules::requiredOnCreate($schema->fields));
     }
 
     /**

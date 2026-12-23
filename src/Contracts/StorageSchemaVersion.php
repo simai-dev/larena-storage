@@ -9,8 +9,8 @@ final readonly class StorageSchemaVersion
     /**
      * @param list<array<string, mixed>> $fields
      * @param array{uniques?: list<array{key: string, fields: list<string>, archived?: string}>, primary?: array{field: string, group?: list<string>}} $rules
-     *     the definition's write rules over several fields (a field's own — create_only, unique, target_same — are in
-     *     $fields); empty when it declares none
+     *     the definition's write rules over several fields (a field's own — create_only, required_on_create, unique,
+     *     target_same — are in $fields); empty when it declares none
      */
     public function __construct(
         public StorageSchemaVersionRef $ref,

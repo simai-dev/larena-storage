@@ -7,14 +7,14 @@ namespace Larena\Storage\SchemaEvolution;
 final readonly class OptionalFieldCompatibilityAnalyzer
 {
     /**
-     * The class of a change of the write rules alone (a field's create_only, unique, target_same; the schema's uniques,
-     * primary): no record value changes and no version is rewritten; the keys are built over the records as they are,
+     * The class of a change of the write rules alone (a field's create_only, required_on_create, unique, target_same;
+     * the schema's uniques, primary): no record value changes and no version is rewritten; the keys are built over the records as they are,
      * and records that break a rule refuse it (DatabaseStorageSchemaEvolution, RecordWriteRules).
      */
     public const WRITE_RULES = 'write_rules';
 
     /** The write rule keys of a field. */
-    private const FIELD_RULE_KEYS = ['create_only', 'unique', 'target_same'];
+    public const FIELD_RULE_KEYS = ['create_only', 'required_on_create', 'unique', 'target_same'];
 
     public function __construct(private SchemaDefinitionNormalizer $normalizer)
     {
