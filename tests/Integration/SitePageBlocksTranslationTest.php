@@ -81,11 +81,11 @@ storageViewExpect(array_column($nodes, 'type') === ['content.quote', 'content.co
 storageViewExpect(array_column($nodes[0]['slots']['default'], 'type') === ['content.paragraph', 'content.paragraph']
     && $nodes[0]['slots']['default'][0]['data']['content'][0] === ['type' => 'text', 'value' => 'Для кого:', 'marks' => ['strong']], 'the quote holds its paragraphs');
 storageViewExpect($nodes[1]['data']['code'] === "composer quality:full\n  --strict <x>", 'the code keeps its lines and spaces: ' . json_encode($nodes[1]['data']['code']));
-storageViewExpect($nodes[2]['props'] === ['header' => 'row'] && $nodes[2]['data']['rows'] === [
+storageViewExpect($nodes[2]['props'] === ['header' => 'row', 'look' => 'stripe'] && $nodes[2]['data']['rows'] === [
     [[$plain('Метка')], [$plain('Смысл')]],
     [[['type' => 'text', 'value' => 'pro', 'marks' => ['code']]], [$plain('Платный '), ['type' => 'link', 'href' => 'https://simai.ru', 'children' => [$plain('пакет')]]]],
 ], 'the table, its head row first: ' . json_encode($nodes[2], JSON_UNESCAPED_UNICODE));
-storageViewExpect($nodes[3]['props'] === ['header' => 'none'] && $nodes[3]['data']['rows'] === [[[$plain('a')], [$plain('b')]]], 'a table without a head has no head row');
+storageViewExpect($nodes[3]['props'] === ['header' => 'none', 'look' => 'stripe'] && $nodes[3]['data']['rows'] === [[[$plain('a')], [$plain('b')]]], 'a table without a head has no head row');
 storageViewExpect($nodes[4]['data']['content'] === [$plain('Второй блок')], 'the next «Текст» block follows');
 $ids = [];
 array_walk_recursive($nodes, static function (mixed $value, string|int $key) use (&$ids): void {

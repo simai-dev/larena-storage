@@ -421,7 +421,8 @@ final class SitePageBlocksTranslation
             return null;
         }
 
-        return ['id' => $this->id(), 'type' => 'content.table', 'props' => ['header' => $this->header($heads, $head)], 'data' => ['rows' => $rows]];
+        // The look the page had: a table of a text is drawn with stripes and no frame (owner 2026-12-04 and 2026-12-12).
+        return ['id' => $this->id(), 'type' => 'content.table', 'props' => ['header' => $this->header($heads, $head), 'look' => 'stripe'], 'data' => ['rows' => $rows]];
     }
 
     /** @return list<array<string, mixed>> */
