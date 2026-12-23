@@ -490,6 +490,42 @@ try {
     }
     storageViewExpect($store->view($list, ViewConfigLevel::System, 'orders-board')['revision'] === 1, 'the system view keeps its revision');
 
+    // «Сегодня» of a date filter is the day of the site («Общие»), the last moment of it included: 22:30 UTC is the next
+    // day in Moscow. A zone that cannot be read leaves UTC.
+    $visits = $workbench->readStructure($scope, $workbench->createStructure($scope, ['structure_id' => 'workbench.visits', 'label' => 'Visits', 'fields' => [
+        storageViewField('title', 10, 'string', [], true),
+        storageViewField('day', 20, 'date'),
+        storageViewField('at', 30, 'datetime'),
+    ]], $actor)->structureId, $actor);
+    $sites = \Larena\Admin\Settings\AdminSiteSettings::class;
+    $today = static fn (): array => array_column($lists->queryFilters($visits, ['day' => ['operator' => 'today'], 'at' => ['operator' => 'today']]), 'values');
+    $serverZone = date_default_timezone_get();
+    date_default_timezone_set('UTC');
+    \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-12-31 22:30:00', 'UTC'));
+    try {
+        Container::getInstance()->instance($sites, new class { public function timezone(): string { return 'Europe/Moscow'; } });
+        storageViewExpect($today() === [['2027-01-01', '2027-01-01'], ['2027-01-01T00:00:00', '2027-01-01T23:59:59']], 'today in the site zone: ' . json_encode($today()));
+        // The fields of a record hold the site's local time, not UTC («a local date-time is not moved»), so its local day is
+        // what they are compared with: one half an hour past midnight is today, one of three hours before is not.
+        foreach (['before' => '2026-12-31T21:30:00', 'first' => '2027-01-01T00:00:00', 'last' => '2027-01-01T23:59:59', 'after' => '2027-01-02T00:00:00'] as $title => $at) {
+            $workbench->createRecord($scope, $visits->structureId, ['title' => $title, 'day' => substr($at, 0, 10), 'at' => $at], $actor);
+        }
+        foreach (['day', 'at'] as $field) {
+            $found = $workbench->listRecords(new \Larena\Storage\Contracts\StorageWorkbenchRecordQuery($scope, $visits->structureId, $lists->queryFilters($visits, [$field => ['operator' => 'today']])), $actor);
+            $titles = array_map(static fn ($record): string => (string) $record->values['title'], $found->items);
+            sort($titles);
+            storageViewExpect($titles === ['first', 'last'], 'the records of today by ' . $field . ': ' . json_encode($titles));
+        }
+        $month = $lists->queryFilters($visits, ['day' => ['operator' => 'month']])['day']['values'];
+        storageViewExpect($month === ['2027-01-01', '2027-01-31'], 'this month in the site zone: ' . json_encode($month));
+        Container::getInstance()->instance($sites, new class { public function timezone(): string { throw new RuntimeException('settings_down'); } });
+        storageViewExpect($today() === [['2026-12-31', '2026-12-31'], ['2026-12-31T00:00:00', '2026-12-31T23:59:59']], 'today without a zone: ' . json_encode($today()));
+    } finally {
+        \Illuminate\Support\Carbon::setTestNow();
+        date_default_timezone_set($serverZone);
+        Container::getInstance()->forgetInstance($sites);
+    }
+
     echo "StorageViewConfigPortTest passed.\n";
 } finally {
     Facade::clearResolvedInstances();

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Contracts\Translation\Translator;
@@ -95,6 +96,22 @@ try {
     $kolkata = array_column($workbench->recordsCreatedPerDay($scope, $structure->structureId, $actor, 30, '2026-11-08', 'Asia/Kolkata') ?? [], 'created', 'day');
     storageViewExpect(($kolkata['2026-11-02'] ?? null) === 1 && ($kolkata['2026-11-01'] ?? null) === 1, 'the half-hour zone was counted wrong: ' . json_encode($kolkata));
     storageViewRejects(static fn () => $workbench->recordsCreatedPerDay($scope, $structure->structureId, $actor, 30, '2026-11-08', 'Mars/Olympus'), 'storage_workbench_activity_days_invalid');
+
+    // `created_at` is a UTC column: the local midnights are turned to UTC before the database compares them, on both
+    // databases (MySQL's query is recorded without a server, in pretend mode; its column is DATETIME, which the
+    // connection's zone does not touch).
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    (new StorageViewCreatedPerDay())->count($connection, $table, '2026-11-08', 1, 'Europe/Moscow');
+    $asked = $connection->getQueryLog();
+    $connection->disableQueryLog();
+    storageViewExpect(count($asked) === 1 && array_slice($asked[0]['bindings'], -2) === ['2026-11-07 21:00:00', '2026-11-08 21:00:00'],
+        'SQLite compares a local midnight: ' . json_encode($asked));
+    $mysql = new MySqlConnection(new PDO('sqlite::memory:'), 'recorded', '', ['driver' => 'mysql', 'name' => 'mysql']);
+    $asked = $mysql->pretend(static fn () => (new StorageViewCreatedPerDay())->count($mysql, $table, '2026-11-08', 1, 'Europe/Moscow'));
+    storageViewExpect(count($asked) === 1 && str_ends_with($asked[0]['query'],
+        'from `' . $table . "` where state in ('active', 'archived') and created_at >= '2026-11-07 21:00:00' and created_at < '2026-11-08 21:00:00'"),
+        'MySQL compares a local midnight: ' . json_encode($asked));
 
     // The read is one walk of the витрина's (state, created_at) index.
     $plan = $connection->select('explain query plan select sum(case when created_at >= ? and created_at < ? then 1 else 0 end) as d0 from "' . $table

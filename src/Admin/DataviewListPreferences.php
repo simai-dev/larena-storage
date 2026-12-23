@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
@@ -697,6 +698,16 @@ final readonly class DataviewListPreferences
         return DataviewFilterQuery::operators($this->storage->filterOperators());
     }
 
+    /** The site's time zone, in which «сегодня», «неделя» and «месяц» begin; UTC when the admin cannot say. */
+    private function siteTimeZone(): string
+    {
+        try {
+            return Container::getInstance()->make(\Larena\Admin\Settings\AdminSiteSettings::class)->timezone();
+        } catch (Throwable) {
+            return 'UTC';
+        }
+    }
+
     /**
      * Filters from the list toolbar: up to 8 fields, each with one operator. The operators follow the
      * field type; relative date ranges are resolved here, and every value is validated again by Storage.
@@ -721,7 +732,7 @@ final readonly class DataviewListPreferences
                 throw new InvalidArgumentException('dataview_list_filter_invalid');
             }
             if (in_array($operator, ['today', 'week', 'month'], true)) {
-                $today = Date::now()->startOfDay();
+                $today = Date::now($this->siteTimeZone())->startOfDay();
                 [$from, $to] = match ($operator) {
                     'today' => [$today, $today->copy()],
                     'week' => [$today->copy()->startOfWeek(), $today->copy()->endOfWeek()],
