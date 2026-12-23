@@ -134,6 +134,10 @@ interface VersionedStorage
      * storage_record_reason_required (a schema whose changes need a reason, given none), or StorageConflict
      * storage_record_import_id_taken.
      *
+     * The last version holds the schema's `required_on_create` values, as a new record does (StorageValuesRejected
+     * storage_record_required_on_create). Only a package's transfer into its own schema, by the console command it
+     * named (PackageSchemas\PackageSchemaTransfers), brings a record without one; the record then stays without it until a write fills the field.
+     *
      * @param list<array<string, mixed>> $versions the values of each version, oldest first
      */
     public function importRecord(

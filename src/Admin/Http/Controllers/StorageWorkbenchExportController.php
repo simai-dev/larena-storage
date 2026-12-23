@@ -9,10 +9,10 @@ use Illuminate\Contracts\Translation\Translator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Routing\Redirector;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\StreamedResponse;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
@@ -36,7 +36,7 @@ final readonly class StorageWorkbenchExportController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (! is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('storage_export_actor_missing');
+            throw new StorageSignedOut();
         }
         $scope = $request->input('scope_ref');
         if (! is_string($scope) || preg_match('/^scope:[a-z][a-z0-9_.:-]{0,184}$/D', $scope) !== 1

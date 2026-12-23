@@ -50,6 +50,7 @@ use Larena\Storage\Contracts\StructureRoleRecordWrite;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Enums\PublicationStateValue;
 use Larena\Storage\Enums\RoleLifecycle;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
@@ -1292,8 +1293,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
      * @param array<string, mixed> $descriptor
      */
     /**
-     * The storage's write rules a descriptor names (`rules`: `fields` => field key => {create_only, unique,
-     * target_same}, `uniques`, `primary`; RecordWriteRules), taken out of it: they are the schema's, not the
+     * The storage's write rules a descriptor names (`rules`: `fields` => field key => {create_only, required_on_create,
+     * unique, target_same}, `uniques`, `primary`; RecordWriteRules), taken out of it: they are the schema's, not the
      * structure's. Null when it names none: a change keeps the rules the storage has.
      *
      * @param array<string, mixed> $descriptor
@@ -1327,6 +1328,26 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     }
 
     /**
+     * The rules a storage keeps when its fields change: a field that becomes `required` holds a value in every record,
+     * so its `required_on_create` says nothing more and goes.
+     *
+     * @param array<string, mixed> $rules
+     * @param array<array-key, array<string, mixed>> $fields
+     * @return array<string, mixed>
+     */
+    private static function rulesUnder(array $rules, array $fields): array
+    {
+        foreach ($fields as $field) {
+            $key = (string) ($field['key'] ?? '');
+            if (($field['required'] ?? false) === true && isset($rules['fields'][$key][RecordWriteRules::REQUIRED_ON_CREATE])) {
+                unset($rules['fields'][$key][RecordWriteRules::REQUIRED_ON_CREATE]);
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
      * A definition with the write rules given (any it held before replaced); a rule over a field the definition has
      * not is the normalizer's refusal (storage_schema_rule_invalid).
      *
@@ -1343,7 +1364,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $key = (string) $field['key'];
             $known[$key] = true;
             $declared = $byField[$key] ?? [];
-            if (!is_array($declared) || array_diff(array_keys($declared), ['create_only', 'unique', 'target_same']) !== []) {
+            if (!is_array($declared) || array_diff(array_keys($declared), OptionalFieldCompatibilityAnalyzer::FIELD_RULE_KEYS) !== []) {
                 throw new StorageRejected(SchemaDefinitionNormalizer::RULE_INVALID);
             }
             $definition['fields'][$index] = $field + $declared;
@@ -1453,7 +1474,8 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                     ? $this->schemaDefinition($current->schema->schemaId, $normalized['fields'], $current->adopted())
                     : $this->schemaDefinitionForUpdate($currentSchema, $normalized['fields']);
                 // The write rules: the ones given, else the ones the storage has (a rule over a removed field refuses).
-                $candidateDefinition = $this->normalizer->normalize(self::withRules($candidateDefinition, $rules ?? self::rulesOf($currentSchema)));
+                $candidateDefinition = $this->normalizer->normalize(self::withRules($candidateDefinition,
+                    $rules ?? self::rulesUnder(self::rulesOf($currentSchema), $candidateDefinition['fields'])));
                 $rewrite = $this->assertEncryptionChange($currentSchema, $candidateDefinition);
                 $checked = $migrate ? $this->checkedFields($currentSchema, $candidateDefinition) : [];
                 if ($rewrite !== null) {
@@ -1636,6 +1658,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $current->historyKeep,
             recordOwnerPrefix: $current->recordOwnerPrefix,
             recordOwnerField: $current->recordOwnerField,
+            requiredOnCreate: RecordWriteRules::requiredOnCreate($candidateDefinition['fields']),
         ), $viewBuild];
     }
 
@@ -2293,6 +2316,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             }
             // A translation emptied (a null value): the field is not carried on, and the language shows the source text again.
             $written = array_map('strval', array_keys($values));
+            $emptied = $main ? [] : array_map('strval', array_keys(array_filter($values, static fn (mixed $value): bool => $value === null)));
             $values = $main ? $values : array_filter($values, static fn (mixed $value): bool => $value !== null);
             $kept = array_filter($current->values, static fn (string|int $key): bool => !in_array((string) $key, [self::SCOPE_FIELD, self::STATE_FIELD], true), ARRAY_FILTER_USE_KEY);
             if (!$main) {
@@ -2306,6 +2330,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
                     throw new StorageRejected('storage_workbench_record_field_not_localized');
                 }
             }
+            $this->assertTranslationsHeld($structure, $current, $locale, $emptied);
             $checks = $this->roleRecordChecks($structure, $scopeRef, $recordId, $main ? $values + $kept : $values, $actor, $correlationId, $main ? null : $locale);
             $checked = $checks !== [] ? $this->validateRoleRecord($checks) : ($main ? $values + $kept : $values);
             $shared = $main ? $checked : $kept;
@@ -2339,6 +2364,32 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
 
             return $record;
         });
+    }
+
+    /**
+     * A translation taken away shows the source text again. Where the source has none, the field of the language would
+     * be left empty, which a `required_on_create` field that has a value there never is (RecordWriteRules).
+     *
+     * @param list<string> $emptied the fields whose translation the write takes away
+     */
+    private function assertTranslationsHeld(StorageWorkbenchStructure $structure, StorageWorkbenchRecord $current, string $locale, array $emptied): void
+    {
+        $asked = array_filter(array_intersect($emptied, $structure->requiredOnCreate),
+            static fn (string $key): bool => SchemaDefinitionNormalizer::isEmptyValue($current->values[$key] ?? null));
+        $translations = $asked === [] || $this->translations === null ? null : ($this->translations)();
+        if (!$translations instanceof DatabaseLocalizedValues) {
+            return;
+        }
+        $now = $translations->read($structure->schema->schemaId, $current->recordId, $current->revision, $locale);
+        $violations = [];
+        foreach ($asked as $key) {
+            if (!SchemaDefinitionNormalizer::isEmptyValue(isset($now[$key]) ? $now[$key]->value : null)) {
+                $violations[] = ['field' => $key, 'rule' => RecordWriteRules::REQUIRED_ON_CREATE, 'detail' => null];
+            }
+        }
+        if ($violations !== []) {
+            throw new StorageValuesRejected($violations);
+        }
     }
 
     /**
@@ -4377,7 +4428,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             $stored = $field;
             // Encryption may switch too, on a field without values (assertEncryptionChange checks it). The write rules
             // are the schema's, carried by changeStructure().
-            unset($stored['localized'], $stored['encrypted'], $stored['create_only'], $stored['unique'], $stored['target_same']);
+            $stored = array_diff_key($stored, ['localized' => true, 'encrypted' => true], array_flip(OptionalFieldCompatibilityAnalyzer::FIELD_RULE_KEYS));
             $semantic = $this->semanticField($candidate);
             // A required field may stop being required: every stored value still fits.
             if ($semantic['required'] === false) {
@@ -4653,6 +4704,7 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
             isset($head->history_keep) ? (int) $head->history_keep : null,
             recordOwnerPrefix: is_string($head->record_owner_prefix ?? null) ? $head->record_owner_prefix : null,
             recordOwnerField: is_string($head->record_owner_field ?? null) ? $head->record_owner_field : null,
+            requiredOnCreate: RecordWriteRules::requiredOnCreate($schema->fields),
         );
     }
 

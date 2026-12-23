@@ -449,14 +449,15 @@ that was never filled: a read does not return its pair.
 
 ## The schema's write rules
 
-A schema may declare rules over its records' values (`create_only`, `unique` on
-a field, `uniques`, `primary`, `target_same` on a reference). Every write keeps
-them, whoever writes (the admin, this API, imports): the refusal is 422 with the
+A schema may declare rules over its records' values (`create_only`,
+`required_on_create`, `unique` on a field, `uniques`, `primary`, `target_same`
+on a reference). Every write keeps them, whoever writes (the admin, this API, imports): the refusal is 422 with the
 fields named in `details.violations`, never a value.
 
 | Rule | Refusal | Notes |
 | --- | --- | --- |
 | `create_only` | 422 `storage_record_create_only` | set by the create; a PUT or PATCH that does not send the field keeps it; sending another value or none is refused |
+| `required_on_create` | 422 `storage_record_required_on_create` | a new record has a value in the field; the value is replaced, never erased: a PUT or PATCH that does not send the field keeps it, one that sends it empty (`null`, `""`, spaces alone, `[]`) is refused. `false` and `0` are values. A record that has none (it was there before the rule) is changed as any other and stays without it until the field is filled |
 | `unique`, `uniques` | 422 `storage_record_unique_taken` | one record holds a value (a set of values); a record without it holds none; an archived record holds its key unless the rule says `archived: frees`; of two writes at once one wins |
 | `primary` | 422 `storage_record_primary_taken` | at most one main record per group |
 | a reference | 422 `storage_record_reference_target_unavailable` | asked when the value changes: the record must be in the target structure, in the same scope, not archived |

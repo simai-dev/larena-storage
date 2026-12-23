@@ -29,6 +29,9 @@ final readonly class StorageReferenceLabelResolver implements PropertyReferenceL
         if ($context->actorRef === null || $context->scopeRef === null) {
             return null;
         }
+        if ($field->typeKey === 'record' && self::ownPage($context->scopeRef) && is_string($field->constraints['target_schema_id'] ?? null)) {
+            return $this->records->schemaLabel($context->actorRef, $context->scopeRef, $field->constraints['target_schema_id'], $reference);
+        }
         $this->scopes->assertActorScope($context->actorRef, $context->scopeRef);
 
         return match ($field->typeKey) {
@@ -67,6 +70,16 @@ final readonly class StorageReferenceLabelResolver implements PropertyReferenceL
         $page->read($fields, $rows);
 
         return $page;
+    }
+
+    /**
+     * Whether the scope is the packages' own page name, which is no site's ({@see StorageSchemaScreens::PAGE_SCOPE}): there
+     * is no site to ask about, and a reference to a package's schema is labelled by that schema's own rights
+     * ({@see StorageRecordReferences::schemaLabels()}), as its list reads it. Every other reference still asks the scope.
+     */
+    public static function ownPage(string $scopeRef): bool
+    {
+        return $scopeRef === StorageSchemaScreens::PAGE_SCOPE;
     }
 
     /** @internal for {@see StorageReferenceLabelPage}: whether the actor works in the scope; throws when not. */

@@ -21,7 +21,8 @@ use Throwable;
  * {@see StorageReferenceLabelResolver::resolveLabel()} shows: a refusal is raised to every cell it would have been
  * raised to, and a label that is not there stays absent.
  *
- * - the scope: Access's `assertActorScope()`, once;
+ * - the scope: Access's `assertActorScope()`, once; not for a record of a package's schema on a package's own page
+ *   ({@see StorageReferenceLabelResolver::ownPage()}), which has no site;
  * - a person: read once for each different person (the right is asked by Access with each read);
  * - a file: the right to read files once, then each different file once;
  * - a record: the records the rows point at are read together by target structure ({@see StorageRecordReferences::labels()}):
@@ -81,6 +82,15 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
                 }
             }
         }
+        if (StorageReferenceLabelResolver::ownPage($this->scopeRef)) {
+            foreach ($wanted as $target => $references) {
+                [$kind, $id] = explode("\n", (string) $target, 2);
+                if ($kind === 'schema') {
+                    $this->single->recordReferences()->schemaLabels($this->actorRef, $this->scopeRef, $id, array_map('strval', array_keys($references)));
+                    unset($wanted[$target]);
+                }
+            }
+        }
         if ($wanted === [] || !$this->worksInScope()) {
             return;
         }
@@ -102,6 +112,9 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
         if ($context->actorRef !== $this->actorRef || $context->scopeRef !== $this->scopeRef) {
             // Not this answer's actor and scope: asked as a single cell.
             return $this->single->resolveLabel($field, $version, $reference, $context);
+        }
+        if ($field->typeKey === 'record' && StorageReferenceLabelResolver::ownPage($this->scopeRef) && is_string($field->constraints['target_schema_id'] ?? null)) {
+            return $this->single->recordReferences()->schemaLabel($this->actorRef, $this->scopeRef, $field->constraints['target_schema_id'], $reference);
         }
         if (!$this->worksInScope()) {
             throw $this->scopeRefused ?? new \RuntimeException('storage_page_scope_denied');

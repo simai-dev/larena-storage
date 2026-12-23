@@ -14,6 +14,7 @@ use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
+use Larena\Storage\Runtime\RecordWriteRules;
 use Throwable;
 
 final readonly class SchemaDefinitionNormalizer
@@ -42,8 +43,8 @@ final readonly class SchemaDefinitionNormalizer
         // `partial_locales` is optional and kept only when true, so every definition
         // stored before it existed normalizes, and hashes, exactly as before.
         // `reason_required` (every change of a record needs a reason, VersionedStorage::compareAndSwap()) likewise.
-        // The write rules (`uniques`, `primary`, and the fields' `create_only`, `unique`, `target_same`) are kept the
-        // same way: only when declared (RecordWriteRules).
+        // The write rules (`uniques`, `primary`, and the fields' `create_only`, `required_on_create`, `unique`, `target_same`)
+        // are kept the same way: only when declared (RecordWriteRules).
         if (array_values(array_diff($definitionKeys, ['partial_locales', 'reason_required', 'relations', 'uniques', 'primary'])) !== ['fields', 'owner_package', 'schema_id']
             || (array_key_exists('partial_locales', $definition) && !is_bool($definition['partial_locales']))
             || (array_key_exists('reason_required', $definition) && !is_bool($definition['reason_required']))) {
@@ -73,7 +74,7 @@ final readonly class SchemaDefinitionNormalizer
                 throw new StorageRejected('storage_schema_field_invalid');
             }
             $fieldKeys = array_keys($field);
-            $unknownFieldKeys = array_diff($fieldKeys, ['key', 'type', 'type_version', 'required', 'visibility', 'constraints', 'localized', 'encrypted', 'create_only', 'unique', 'target_same']);
+            $unknownFieldKeys = array_diff($fieldKeys, ['key', 'type', 'type_version', 'required', 'visibility', 'constraints', 'localized', 'encrypted', 'create_only', RecordWriteRules::REQUIRED_ON_CREATE, 'unique', 'target_same']);
             if ($unknownFieldKeys !== []
                 || !array_key_exists('key', $field)
                 || !array_key_exists('type', $field)
@@ -98,6 +99,7 @@ final readonly class SchemaDefinitionNormalizer
                 || (array_key_exists('localized', $field) && !is_bool($field['localized']))
                 || (array_key_exists('encrypted', $field) && !is_bool($field['encrypted']))
                 || (array_key_exists('create_only', $field) && !is_bool($field['create_only']))
+                || (array_key_exists(RecordWriteRules::REQUIRED_ON_CREATE, $field) && !is_bool($field[RecordWriteRules::REQUIRED_ON_CREATE]))
                 || (array_key_exists('unique', $field) && !is_bool($field['unique']))
                 || $this->propertyTypes->resolve($type, $typeVersion) === null) {
                 throw new StorageRejected('storage_schema_field_invalid');
@@ -152,6 +154,7 @@ final readonly class SchemaDefinitionNormalizer
                 + ($encrypted ? ['encrypted' => true] : [])
                 // The field's write rules, each kept only when declared (RecordWriteRules).
                 + (($field['create_only'] ?? false) === true ? ['create_only' => true] : [])
+                + (($field[RecordWriteRules::REQUIRED_ON_CREATE] ?? false) === true ? [RecordWriteRules::REQUIRED_ON_CREATE => true] : [])
                 + (($field['unique'] ?? false) === true ? ['unique' => true] : [])
                 + (array_key_exists('target_same', $field) ? self::targetSame($field['target_same'], $type) : []);
         }
@@ -197,7 +200,8 @@ final readonly class SchemaDefinitionNormalizer
      * docs/architecture/storage-write-rules-in-schema-design-2026-12-08.md §2): a rule's field exists, is neither encrypted
      * nor localized and holds one value (a string, number, date, flag, choice or reference: not a list, rows or a
      * file); `primary.field` is a flag that is not `create_only`, its group one field or none; a field's `unique` and a `uniques` rule do not share a
-     * name; `target_same` names other fields of the schema. Each refusal is storage_schema_rule_invalid.
+     * name; `target_same` names other fields of the schema; `required_on_create` is not said of a `required` field, whose records all hold a
+     * value already. Each refusal is storage_schema_rule_invalid.
      *
      * @param list<array<string, mixed>> $fields
      * @return array{0: list<array{key: string, fields: list<string>, archived?: string}>, 1: array{field: string, group?: list<string>}|null}
@@ -227,6 +231,9 @@ final readonly class SchemaDefinitionNormalizer
                 $names[$key] = true;
             }
             if (($field['create_only'] ?? false) === true && ($field['encrypted'] ?? false) === true) {
+                throw new StorageRejected(self::RULE_INVALID);
+            }
+            if (($field[RecordWriteRules::REQUIRED_ON_CREATE] ?? false) === true && ($field['required'] ?? false) === true) {
                 throw new StorageRejected(self::RULE_INVALID);
             }
             foreach ($field['target_same'] ?? [] as $same) {
@@ -336,9 +343,11 @@ final readonly class SchemaDefinitionNormalizer
      * refused field is named with its rule.
      *
      * @param array<array-key, mixed> $values
+     * @param list<string> $mustHold the fields this write must leave with a value (RecordWriteRules::mustHold()); one
+     *        without is refused as storage_record_required_on_create
      * @return array<string, mixed>
      */
-    public function normalizeValues(StorageSchemaVersion $schema, #[\SensitiveParameter] array $values, bool $sealedAsStored = false): array
+    public function normalizeValues(StorageSchemaVersion $schema, #[\SensitiveParameter] array $values, bool $sealedAsStored = false, array $mustHold = []): array
     {
         if ($values !== [] && array_is_list($values)) {
             throw new StorageRejected('storage_record_values_invalid');
@@ -379,6 +388,8 @@ final readonly class SchemaDefinitionNormalizer
             if (!array_key_exists($key, $values)) {
                 if (($field['required'] ?? false) === true) {
                     $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::REQUIRED_FIELD_MISSING, 'detail' => null];
+                } elseif (in_array($key, $mustHold, true)) {
+                    $violations[] = ['field' => $key, 'rule' => RecordWriteRules::REQUIRED_ON_CREATE, 'detail' => null];
                 }
                 continue;
             }
@@ -409,6 +420,10 @@ final readonly class SchemaDefinitionNormalizer
                 : self::isEmptyValue($result->normalizedValue);
             if ($empty && ($field['required'] ?? false) === true) {
                 $violations[] = ['field' => $key, 'rule' => StorageValuesRejected::REQUIRED_FIELD_MISSING, 'detail' => null];
+                continue;
+            }
+            if ($empty && in_array($key, $mustHold, true)) {
+                $violations[] = ['field' => $key, 'rule' => RecordWriteRules::REQUIRED_ON_CREATE, 'detail' => null];
                 continue;
             }
             if ($empty && !$sealedAsStored) {

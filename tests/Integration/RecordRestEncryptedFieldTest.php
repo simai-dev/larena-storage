@@ -70,7 +70,7 @@ try {
         storageEncryptionField('notes', 50, 'text', [], false, ['encrypted' => true, 'searchable' => false]),
     ]], $admin);
     $schemaId = $structure->schema->schemaId;
-    $secrets = ['passport' => $marker . '-P', 'salary' => 4200];
+    $secrets = ['passport' => $marker . '-P', 'salary' => 420017935];
     $ada = $workbench->createRecord($scope, 'workbench.people', ['title' => 'Ada', 'memo' => 'Plain memo'] + $secrets, $admin);
     $recordId = $ada->recordId;
     $grace = $workbench->createRecord($scope, 'workbench.people', ['title' => 'Grace', 'passport' => $marker . '-G'], $admin);
@@ -152,9 +152,9 @@ try {
     $audited = count($events->of(StorageFieldReveal::EVENT));
     [, $shown, $json] = $read('passport');
     $expect($shown['passport'] === $secrets['passport'] && $shown['salary'] === $sign(true) && $shown['notes'] === $sign(false), 'the named field is revealed, the others stay signs');
-    $expect(!str_contains($json, StorageFieldEnvelope::MARKER) && !str_contains($json, '4200'), 'a reveal answers nothing it was not asked');
+    $expect(!str_contains($json, StorageFieldEnvelope::MARKER) && !str_contains($json, '420017935'), 'a reveal answers nothing it was not asked');
     [, $shown] = $read('passport,salary,notes');
-    $expect($shown['passport'] === $secrets['passport'] && $shown['salary'] === 4200 && $shown['notes'] === $sign(false), 'several fields are revealed; one without a value stays a sign');
+    $expect($shown['passport'] === $secrets['passport'] && $shown['salary'] === 420017935 && $shown['notes'] === $sign(false), 'several fields are revealed; one without a value stays a sign');
     $revealed = $events->of(StorageFieldReveal::EVENT);
     $expect(count($revealed) === $audited + 2 && $revealed[$audited]->actor === $admin && $revealed[$audited]->payload['revealed_fields'] === ['passport']
         && $revealed[$audited + 1]->payload['revealed_fields'] === ['passport', 'salary'] && !str_contains((string) json_encode($revealed[$audited + 1]->payload), $marker),
@@ -301,10 +301,10 @@ try {
     $patch = static fn (array $values): array => $call(RecordApiHandlers::PATCH, ['path' => ['record_id' => $recordId], 'body' => [
         'schema_id' => $schemaId, 'expected_revision' => $read()[0], 'values' => $pairs($values),
     ]]);
-    $update(['title' => 'Ada', 'passport' => $secrets['passport'], 'salary' => 4200, 'notes' => $sign(true)] + array_diff_key($read()[1], ['memo' => 1]));
+    $update(['title' => 'Ada', 'passport' => $secrets['passport'], 'salary' => 420017935, 'notes' => $sign(true)] + array_diff_key($read()[1], ['memo' => 1]));
     $before = $stored();
     $plainBefore = $plainOf();
-    $expect(StorageFieldEnvelope::isEnvelope($before['passport'] ?? null) && ($plainBefore['salary'] ?? null) === 4200, 'the record holds its secrets before the partial updates');
+    $expect(StorageFieldEnvelope::isEnvelope($before['passport'] ?? null) && ($plainBefore['salary'] ?? null) === 420017935, 'the record holds its secrets before the partial updates');
     $patched = $patch(['title' => 'Ada Byron']);
     $after = $stored();
     $expect(isset($patched['record']['revision']) && $after['title'] === 'Ada Byron' && $after['passport'] === $before['passport'] && $after['salary'] === $before['salary']

@@ -6,12 +6,12 @@ namespace Larena\Storage\Admin\Http\Controllers;
 
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Container\Container;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageSchemaDataviewPort;
 use Larena\Storage\Admin\StorageSchemaScreens;
 use Larena\Storage\Admin\StorageWorkbenchDataviewPort;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Throwable;
 
 final readonly class StorageWorkbenchDataviewPortController
@@ -31,7 +31,7 @@ final readonly class StorageWorkbenchDataviewPortController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('storage_workbench_port_actor_missing');
+            throw new StorageSignedOut();
         }
         $scope = $request->input('scope_ref');
         $structureId = $request->input('structure_id');

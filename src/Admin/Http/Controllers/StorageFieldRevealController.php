@@ -7,9 +7,9 @@ namespace Larena\Storage\Admin\Http\Controllers;
 use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageEncryptedFieldReveal;
 use Larena\Storage\Admin\StorageEncryptedFields;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * «Показать» of an encrypted field in the record panel (POST /admin/storage/{structure}/reveal, JSON {record_id,
@@ -27,7 +27,7 @@ final readonly class StorageFieldRevealController
         $attribute = (string) $this->config->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor');
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('storage_field_reveal_actor_missing');
+            throw new StorageSignedOut();
         }
         $recordId = $request->input('record_id');
         $field = $request->input('field');

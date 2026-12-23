@@ -25,7 +25,9 @@ namespace Larena\Storage\Contracts;
  * imports it again), structure_id_taken, structure_invalid, record_invalid, record_duplicate,
  * reference_required_unresolved, user_required_missing, file_required_missing, files_unavailable,
  * localized_unavailable, publication_unavailable, publication_denied, rule_violated (two records of the pack would
- * hold one key of a write rule of the schema they are written under; the subject names the rule), and for a pack of the site pages (a structure
+ * hold one key of a write rule of the schema they are written under; the subject names the rule),
+ * required_on_create (records whose current version has no value in a field the schema requires on create; the subject names
+ * the field), and for a pack of the site pages (a structure
  * that adopted its schema, imported into the target's adopted one): storage_sitepack_site_pages_not_empty (the target
  * has pages other than the untouched starter Home page, which is replaced), storage_sitepack_site_pages_fields_missing,
  * storage_sitepack_site_pages_not_adopted (both: run larena:storage:adopt-site-pages),

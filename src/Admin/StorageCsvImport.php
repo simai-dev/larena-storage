@@ -15,6 +15,8 @@ use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\RecordWriteRules;
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Property\Runtime\PropertyTypeRegistry;
 use Closure;
 use InvalidArgumentException;
@@ -348,7 +350,8 @@ final readonly class StorageCsvImport
         };
         $fields = [];
         foreach ($structure->fields as $field) {
-            $fields[(string) $field['key']] = $field;
+            $key = (string) $field['key'];
+            $fields[$key] = $field + (in_array($key, $structure->requiredOnCreate, true) ? [RecordWriteRules::REQUIRED_ON_CREATE => true] : []);
         }
         $columns = [];
         $idColumn = null;
@@ -656,6 +659,11 @@ final readonly class StorageCsvImport
         foreach ($fields as $key => $field) {
             if (($field['required'] ?? false) === true && !array_key_exists($key, $values)) {
                 $rowErrors[] = ['line' => $line, 'column' => (string) ($field['label'] ?? $key), 'reason' => 'value_required'];
+            } elseif (($field[RecordWriteRules::REQUIRED_ON_CREATE] ?? false) === true && !array_key_exists($key, $values)
+                && ($current === null || !SchemaDefinitionNormalizer::isEmptyValue($current->values[$key] ?? null))) {
+                // A new record needs the value; the one a record has is replaced, not cleared by an empty cell.
+                $rowErrors[] = ['line' => $line, 'column' => (string) ($field['label'] ?? $key),
+                    'reason' => $current === null ? 'value_required' : 'value_not_cleared'];
             }
         }
         $action = $current === null ? 'create' : (self::same($current, $values) ? 'same' : 'update');

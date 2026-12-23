@@ -11,6 +11,7 @@ use Larena\Admin\Runtime\PropertyViewPort;
 use Larena\Property\Contracts\PropertyReferenceLabelResolver;
 use Larena\Property\Runtime\PropertyDisplayProjector;
 use Larena\Storage\Contracts\StorageRecordVersion;
+use Larena\Storage\Contracts\StorageWriteResult;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
@@ -37,6 +38,11 @@ use Throwable;
  * A schema whose screen only reads (`readonly`, T-040): the card is neither editable nor deletable, nothing is created,
  * and a save, an archive, a create or «Сделать основным» is refused (`storage_schema_readonly`) whatever the person's
  * rights. A screen's `layout` is the card's package arrangement (defaultLayout()).
+ *
+ * A related list may offer «Добавить», «Изменить» and «Сделать основным» (`related[].create`, `related[].actions`,
+ * Z-056): named here for the person's rights and only while the open record is not archived. A create asked from a card
+ * (relatedCreate()) fills the pointing field with that card's record, whatever the page sends, and is written in one
+ * transaction with a read of it under its lock.
  *
  * Rights are Storage's: storage.record.read to read, .update to edit, .create to create, .delete to archive,
  * storage.record.history.read for the history.
@@ -155,7 +161,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         $active = !StorageSchemaRecords::archived($version);
 
         return [
-            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
+            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->formFields($version->values)],
             ['record_id' => $version->ref->recordId, 'revision' => $version->ref->revision,
                 'values' => array_intersect_key($version->values, array_flip(array_column($structure->fields, 'key'))),
                 'editable' => $active && $this->records->may($actor, 'storage.record.update', $collection),
@@ -177,7 +183,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         }
 
         return [
-            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->fields],
+            ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->formFields(null)],
             ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $collection)],
         ];
     }
@@ -189,8 +195,10 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             return ['status' => 'rejected', 'reason_code' => StorageSchemaScreens::READONLY];
         }
         $created = null;
-        $receipt = $this->receipt(function () use ($collection, $values, $actor, &$created): void {
-            $created = $this->records->create($collection, $values, $actor);
+        $owner = $this->relatedOwner();
+        $receipt = $this->receipt(function () use ($collection, $values, $actor, $owner, &$created): void {
+            $write = fn (): StorageWriteResult => $this->records->create($collection, $values, $actor);
+            $created = $owner === null ? $write() : $this->records->underOwner($owner['collection'], $owner['record_id'], $actor, $write);
         });
 
         return $created === null ? $receipt : $receipt + ['redirect' => ['record_id' => $created->ref()->recordId]];
@@ -254,21 +262,60 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
      * The declared related lists: the records of another declared schema whose field holds this record's id, each
      * listed by that schema's data view port.
      *
-     * @return list<array{key:string,label:string,structure_id:string,field:string,port:string}>
+     * @return list<array{key:string,label:string,structure_id:string,field:string,port:string,linked:bool,create?:bool,actions?:list<string>}>
      */
     protected function relatedGroups(string $actor, string $scope, string $collection, string $recordId): array
     {
         $groups = [];
+        $open = null;
         foreach ($this->records->declared($collection) ? $this->records->screen($collection)['related'] : [] as $related) {
             if (!$this->records->declared($related['schema_id'])) {
                 continue;
             }
             $label = is_string($related['label'] ?? null) ? $related['label'] : (string) $this->records->screen($related['schema_id'])['label'];
+            $offers = [];
+            if (isset($related['create']) || isset($related['actions'])) {
+                $open ??= ($owner = $this->version($actor, $collection, $recordId)) !== null && !StorageSchemaRecords::archived($owner);
+                $offers = $open ? $this->records->relatedOffers($related, $actor) : [];
+            }
             $groups[] = ['key' => self::relatedGroupKey($related['schema_id'], $related['field']),
-                'label' => $this->records->words($label), 'structure_id' => $related['schema_id'], 'field' => $related['field'], 'port' => $this->listPort];
+                'label' => $this->records->words($label), 'structure_id' => $related['schema_id'], 'field' => $related['field'], 'port' => $this->listPort,
+                // The list port keeps the rows to this record itself (`related` of the payload).
+                'linked' => true] + $offers;
         }
 
         return $groups;
+    }
+
+    /** Where «Добавить» of a related list opens the create card: the page the related schema declares. */
+    protected function relatedCreateHref(string $collection): ?string
+    {
+        $page = $this->records->declared($collection) ? $this->records->screen($collection)['page'] : null;
+
+        return is_string($page) ? $page.'?record_mode=create#admin-record-editor' : null;
+    }
+
+    /**
+     * A create asked from the card of another record: that card's schema declares this list with `create`, the person may
+     * create here and the record is not archived, all asked now.
+     *
+     * @param array{collection:string,group:string,record_id:string} $owner
+     * @return array<string,mixed>
+     */
+    protected function relatedCreate(string $actor, string $scope, string $collection, array $owner): array
+    {
+        $found = $this->records->relatedTo($collection, $owner, $actor);
+        if (!isset($found['owner'])) {
+            return $found;
+        }
+        if (StorageSchemaRecords::archived($found['owner'])) {
+            return $this->records->relatedRefusal(StorageSchemaRecords::OWNER_ARCHIVED);
+        }
+        if (!$this->records->relatedOffers($found['related'], $actor)['create']) {
+            return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
+        }
+
+        return ['field' => (string) $found['related']['field'], 'value' => $found['owner']->ref->recordId];
     }
 
     /** The key of a related list's group in the card (and in a `layout`): `related-` and 12 hex of the schema and field. */
@@ -335,6 +382,9 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
     /** Storage's refusal of an empty required field, and of a change of an archived record, in the section's words. */
     protected function reasonMessage(string $reason): ?string
     {
+        if (in_array($reason, [StorageSchemaRecords::OWNER_UNKNOWN, StorageSchemaRecords::OWNER_ARCHIVED], true)) {
+            return $this->records->relatedWords($reason);
+        }
         $key = match ($reason) {
             PackageSchemaRights::UNDECLARED => 'larena-storage::admin.schema_screens.rights_undeclared',
             'storage_record_required_field_missing' => 'larena-storage::admin.schema_screens.required_missing',
@@ -363,8 +413,16 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         } catch (StorageConflict $conflict) {
             return ['status' => 'rejected', 'reason_code' => $conflict->reasonCode];
         } catch (StorageRejected $rejected) {
+            foreach ($rejected instanceof \Larena\Storage\Exceptions\StorageValuesRejected ? $rejected->violations : [] as $violation) {
+                if ($violation['rule'] === \Larena\Storage\Runtime\RecordWriteRules::REQUIRED_ON_CREATE) {
+                    // Said under its own field, not under every field the person changed.
+                    return ['status' => 'rejected', 'reason_code' => 'storage_record_'.$violation['rule'], 'field' => $violation['field']];
+                }
+            }
             // A schema that needs a reason for each change (`reason_required`): the admin asks the person for one.
-            return ['status' => 'rejected', 'reason_code' => $rejected->reasonCode === 'storage_record_reason_required' ? 'reason_required' : $rejected->reasonCode];
+            return ['status' => 'rejected', 'reason_code' => $rejected->reasonCode === 'storage_record_reason_required' ? 'reason_required' : $rejected->reasonCode]
+                // The field a rule of the schema refused: its words stand under it (a second main record under «Основное»).
+                + ($rejected instanceof \Larena\Storage\Exceptions\StorageValuesRejected ? ['field' => $rejected->violations[0]['field']] : []);
         } catch (AccessMutationRejected) {
             return ['status' => 'rejected', 'reason_code' => 'access_denied'];
         } catch (\InvalidArgumentException $invalid) {

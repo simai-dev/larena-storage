@@ -22,7 +22,9 @@ use InvalidArgumentException;
  *         'sort' => ['name', '_created_at'],             // a person sorts by these
  *         'owner_prefix' => 'client:',                   // the card creates records under this owner ref prefix
  *         'related' => [['schema_id' => 'registration.legal_entity', 'field' => 'client', // lists in the card
- *             'sort' => 'name:asc']],                    // the list's order unless the person sorts (field:asc|desc)
+ *             'sort' => 'name:asc',                      // the list's order unless the person sorts (field:asc|desc)
+ *             'create' => true,                          // «Добавить»: a new record of the list, tied to the open one
+ *             'actions' => ['edit', 'make_primary']]],   // what a row offers beside «Открыть»
  *         'primary' => ['field' => 'main', 'group' => 'client'], // «Сделать основным»: a temporary alias of the schema's
  *                                                        // own `primary`, which wins (StorageSchemaRecords::primary())
  *         'page' => 'admin/registration/clients',        // where a record of the schema opens
@@ -46,6 +48,13 @@ use InvalidArgumentException;
  * be one of the related schema's: a list asked under a sort that is not is refused
  * (`storage_schema_screen_related_sort_invalid`). Without it the newest come first.
  *
+ * `related[].create` and `related[].actions` (Z-056): what a person may do in that list without leaving the card. Without
+ * them its rows only open, as before. Both are offered only to a person who holds the right on the related schema
+ * (storage.record.create, storage.record.update) and only while the record whose card is open is not archived; the
+ * ports ask all of it again as they write. `create` needs the related schema's `owner_prefix` and `page`: its page opens
+ * the create card (`record_mode=create`), the pointing field is filled with the open record and closed for the person.
+ * `edit` needs the `page` (`record_mode=edit`), `make_primary` the related schema's main record.
+ *
  * `layout` (T-040): the card's arrangement in the admin's own record layout format (AdminRecordLayoutStore, as «Настроить»
  * of a card saves it): `sections`, `groups`, `fields`, optionally `schema_version: 1`. It is the card's package
  * default, laid over the admin's default one; the layout for everyone and each person's own still lie over it. A
@@ -66,6 +75,8 @@ final class StorageSchemaScreens
     public const PAGE_SCOPE = 'scope:site';
     /** A scope's name as it is kept: a kind and an identifier, in small letters, with one colon and nothing around them. */
     public const SCOPE_NAME = '/\A[a-z][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,119}\z/D';
+    /** What a row of a related list may offer beside opening (`related[].actions`). */
+    public const RELATED_ACTIONS = ['edit', 'make_primary'];
     private const FIELD = '/^[a-z][a-z0-9_]{0,63}$/';
 
     /** @var array<string, array<string, mixed>> */
@@ -109,7 +120,7 @@ final class StorageSchemaScreens
             throw new InvalidArgumentException('storage_schema_screen_related_invalid');
         }
         foreach ($listed as $entry) {
-            if (!is_array($entry) || array_diff(array_keys($entry), ['schema_id', 'field', 'label', 'sort']) !== []
+            if (!is_array($entry) || array_diff(array_keys($entry), ['schema_id', 'field', 'label', 'sort', 'create', 'actions']) !== []
                 || !is_string($entry['schema_id'] ?? null) || preg_match(self::SCHEMA_ID, $entry['schema_id']) !== 1
                 || !is_string($entry['field'] ?? null) || preg_match(self::FIELD, $entry['field']) !== 1
                 || (isset($entry['label']) && (!is_string($entry['label']) || trim($entry['label']) === ''))) {
@@ -118,8 +129,14 @@ final class StorageSchemaScreens
             if (isset($entry['sort']) && (!is_string($entry['sort']) || preg_match(self::RELATED_SORT, $entry['sort']) !== 1)) {
                 throw new InvalidArgumentException('storage_schema_screen_related_sort_invalid');
             }
+            $actions = $entry['actions'] ?? [];
+            if (!is_bool($entry['create'] ?? false) || !is_array($actions) || !array_is_list($actions)
+                || array_filter($actions, static fn (mixed $action): bool => !in_array($action, self::RELATED_ACTIONS, true)) !== []) {
+                throw new InvalidArgumentException('storage_schema_screen_related_actions_invalid');
+            }
             $related[] = ['schema_id' => $entry['schema_id'], 'field' => $entry['field']] + (isset($entry['label']) ? ['label' => $entry['label']] : [])
-                + (isset($entry['sort']) ? ['sort' => $entry['sort']] : []);
+                + (isset($entry['sort']) ? ['sort' => $entry['sort']] : []) + (($entry['create'] ?? false) === true ? ['create' => true] : [])
+                + ($actions !== [] ? ['actions' => array_values(array_unique($actions))] : []);
         }
         $primary = $declaration['primary'] ?? null;
         if ($primary !== null && (!is_array($primary) || array_diff(array_keys($primary), ['field', 'group']) !== []

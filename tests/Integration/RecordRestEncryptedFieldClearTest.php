@@ -52,7 +52,7 @@ try {
     ]], $admin);
     $schemaId = $structure->schema->schemaId;
     $expect($connection->table(StorageDataKeys::TABLE)->where('schema_id', $schemaId)->where('status', 'active')->count() === 1, 'the structure has its data key');
-    $secrets = ['passport' => $marker . '-P', 'salary' => 4200, 'born' => '1815-12-10', 'notes' => $marker . " note\nline two"];
+    $secrets = ['passport' => $marker . '-P', 'salary' => 420017935, 'born' => '1815-12-10', 'notes' => $marker . " note\nline two"];
     $ada = $workbench->createRecord($scope, 'workbench.people', ['title' => 'Ada'] + $secrets, $admin);
     $recordId = $ada->recordId;
 
@@ -133,7 +133,7 @@ try {
             $expect(!array_key_exists($key, $after), $key . ' sent as ' . $form . ' is left out of the version');
             // Nothing of the value before stays in the current version: not its ciphertext, not its nonce, no plaintext.
             $expect(!str_contains($raw, (string) $cipher['c']) && !str_contains($raw, (string) $cipher['n']), $key . ' sent as ' . $form . ' leaves no ciphertext of the value before');
-            $expect(!str_contains($raw, $marker) && !str_contains($raw, '4200') && !str_contains($raw, '1815-12-10'), $key . ' sent as ' . $form . ' leaves no plaintext');
+            $expect(!str_contains($raw, $marker) && !str_contains($raw, '420017935') && !str_contains($raw, '1815-12-10'), $key . ' sent as ' . $form . ' leaves no plaintext');
             // The other encrypted fields stay sealed, under the structure's key.
             foreach (array_diff(array_keys($secrets), [$key]) as $other) {
                 $expect(StorageFieldEnvelope::isEnvelope($after[$other] ?? null) && StorageFieldEnvelope::fromValue($after[$other])->keyId === $sealed->keyId, $other . ' stays sealed when ' . $key . ' is cleared');
@@ -151,7 +151,7 @@ try {
     // The values that stayed are still the ones written: revealed with the right to decrypt.
     $update($full);
     $revealed = $runtime['reveal']->revealRecord($scope, 'workbench.people', $recordId, ['passport', 'salary'], $admin);
-    $expect(($revealed['passport'] ?? null) === $secrets['passport'] && ($revealed['salary'] ?? null) === 4200, 'the kept encrypted values are the ones written');
+    $expect(($revealed['passport'] ?? null) === $secrets['passport'] && ($revealed['salary'] ?? null) === 420017935, 'the kept encrypted values are the ones written');
 
     // Every optional encrypted field cleared at once.
     $all = $update(['salary' => null, 'born' => '', 'notes' => []] + $full);

@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Contracts;
 
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+
 final readonly class StorageWorkbenchStructure
 {
     /**
      * @param list<array<string, mixed>> $fields
      * @param list<string> $viewPendingFields
+     * @param list<string> $requiredOnCreate
      */
     public function __construct(
         public string $structureId,
@@ -45,7 +48,25 @@ final readonly class StorageWorkbenchStructure
         // whose value a new record's owner ref ends with (null: a random one).
         public ?string $recordOwnerPrefix = null,
         public ?string $recordOwnerField = null,
+        // The keys of the fields its schema says `required_on_create` of (RecordWriteRules): the write rules are the
+        // schema's, not the fields'.
+        public array $requiredOnCreate = [],
     ) {
+    }
+
+    /**
+     * The fields as a form over a record shows them: `required` also for a `required_on_create` field of a new record
+     * ($values null), and of a record that has a value there, which may be replaced but not cleared. An encrypted value
+     * there is is left as it was: a form keeps it when nothing is typed.
+     *
+     * @param array<string, mixed>|null $values the record's values; null for a new record
+     * @return list<array<string, mixed>>
+     */
+    public function formFields(?array $values): array
+    {
+        return array_map(fn (array $field): array => in_array($field['key'] ?? null, $this->requiredOnCreate, true)
+            && ($values === null || (($field['encrypted'] ?? false) !== true && !SchemaDefinitionNormalizer::isEmptyValue($values[(string) $field['key']] ?? null)))
+            ? ['required' => true] + $field : $field, $this->fields);
     }
 
     /**
@@ -82,6 +103,7 @@ final readonly class StorageWorkbenchStructure
             $encryptionRun,
             $this->recordOwnerPrefix,
             $this->recordOwnerField,
+            $this->requiredOnCreate,
         );
     }
 

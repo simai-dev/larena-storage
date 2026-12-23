@@ -425,7 +425,7 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 }
                 // The id comes first: an encrypted value is bound to its record.
                 $recordId = 'record-' . bin2hex(random_bytes(16));
-                $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, []);
+                $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, [], RecordWriteRules::mustHold($schemaVersion, null));
                 // The schema's rules over the values: its references, its keys (RecordWriteRules).
                 if (RecordWriteRules::governs($schemaVersion)) {
                     // Whether the writer may read the targets first: a target it may not read is refused before anything
@@ -557,7 +557,10 @@ final readonly class VersionedStorage implements VersionedStorageContract
                     /** @var array<string, mixed> $values */
                     // An unchanged encrypted value keeps the envelope of the version before.
                     $before = $normalizedValues;
-                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $before);
+                    // What the record is now holds its `required_on_create` values, unless a package transfers its own
+                    // records (RecordWriteRules::transfers()); an earlier version is history and may have none.
+                    $mustHold = $index + 1 === $last && !$this->rules->transfers($schemaVersion) ? RecordWriteRules::mustHold($schemaVersion, null) : [];
+                    $normalizedValues = $this->storedValues($schemaVersion, $recordId, $values, $before, $mustHold);
                     // Its page documents are the importer's, as a write's are (CompositionWriteCheck, in the host's form
                     // first): each version is asked about what it changes from the version before, the first about all.
                     $normalizedValues = $this->keptCompositions($schemaVersion, $actor, $before, $normalizedValues);
@@ -1455,7 +1458,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 if ($governed) {
                     $values = RecordWriteRules::keptValues($schemaVersion, $previous, $values);
                 }
-                $normalizedValues = $this->storedValues($schemaVersion, $expected->recordId, $values, $previous);
+                $normalizedValues = $this->storedValues($schemaVersion, $expected->recordId, $values, $previous,
+                    $governed ? RecordWriteRules::mustHold($schemaVersion, $previous) : []);
                 if ($governed) {
                     RecordWriteRules::assertCreateOnly($schemaVersion, $previous, $normalizedValues);
                     $this->assertReferencesReachable($schemaVersion, $actor, $previous, $normalizedValues);
@@ -1727,19 +1731,20 @@ final readonly class VersionedStorage implements VersionedStorageContract
      *
      * @param array<array-key, mixed> $values
      * @param array<string, mixed> $previous the stored values of the version before (envelopes to reuse)
+     * @param list<string> $mustHold the fields the write must leave with a value (RecordWriteRules::mustHold())
      * @return array<string, mixed>
      */
-    private function storedValues(StorageSchemaVersion $schema, string $recordId, #[\SensitiveParameter] array $values, array $previous): array
+    private function storedValues(StorageSchemaVersion $schema, string $recordId, #[\SensitiveParameter] array $values, array $previous, array $mustHold = []): array
     {
         // An envelope given for a field that is no longer encrypted (a decrypt run is opening it) is opened too.
         if (StorageEncryptionPolicy::encryptedKeys($schema->fields) === [] && StorageFieldSealer::envelopeKeys($values) === []) {
-            return $this->normalizer->normalizeValues($schema, $values);
+            return $this->normalizer->normalizeValues($schema, $values, false, $mustHold);
         }
         if ($this->sealer === null) {
             throw new StorageRejected(StorageEncryptionPolicy::UNAVAILABLE);
         }
 
-        return $this->sealer->sealRecord($this->normalizer, $schema, $recordId, $values, $previous);
+        return $this->sealer->sealRecord($this->normalizer, $schema, $recordId, $values, $previous, $mustHold);
     }
 
     /**

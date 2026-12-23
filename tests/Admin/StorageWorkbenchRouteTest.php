@@ -41,7 +41,7 @@ assert(str_contains($viewSource, 'enctype="multipart/form-data"'));
 assert(str_contains($viewSource, "in_array((\$publication['status'] ?? null), ['draft', 'revoked'], true)"));
 
 assert(str_contains($controllerSource, "'larena_access_actor'"));
-assert(str_contains($controllerSource, 'AccessDeniedHttpException'));
+assert(preg_match('/throw (new )?\\\\?[A-Za-z\\\\]*StorageSignedOut\\b/', $controllerSource) === 1);
 assert(str_contains($controllerSource, 'MAX_INPUT_BYTES'));
 assert(str_contains($controllerSource, 'MAX_OUTPUT_BYTES'));
 assert(str_contains($controllerSource, 'MAX_UPLOAD_BYTES'));

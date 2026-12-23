@@ -42,6 +42,11 @@ use Throwable;
  * an edit or «Сделать основным» is refused (`schema_readonly`) whatever the person's rights. A related list of a card
  * keeps the order its declaration gives (`related[].sort`) while the person sorts nothing.
  *
+ * A list in the card of another record names that card in the payload (`related`: {collection, group, record_id}, Z-056):
+ * the rows are then kept to it here, whatever filter the page sends, a filter Storage cannot take never opens the rest of
+ * the schema, the rows offer only what the card's schema declares (`related[].actions`) while the card's record is not
+ * archived, and an action is refused for a row that is not of that card. Refusals and conflicts come with their words.
+ *
  * Rights are Storage's own operations: storage.record.list and .read to list.
  */
 final readonly class StorageSchemaDataviewPort
@@ -61,7 +66,7 @@ final readonly class StorageSchemaDataviewPort
         $this->projector = new PropertyDisplayProjector(PropertyTypeRegistry::builtIns());
         $this->views = new DataviewListIntents($lists, $translator, $exceptions,
             fn (string $actor, string $scope, string $schemaId): StorageWorkbenchStructure => $this->records->structure($scope, $schemaId, $actor),
-            fn (string $actor, string $scope, string $schemaId, array $query): array => $this->answer($actor, $scope, $schemaId, $query, null));
+            fn (string $actor, string $scope, string $schemaId, array $query): array => $this->answer($actor, $scope, $schemaId, $query, null), schemaRecords: true);
     }
 
     /** @return array<string,bool> */
@@ -83,10 +88,20 @@ final readonly class StorageSchemaDataviewPort
             return ['answer' => 'refused', 'reason' => 'access_denied']
                 + ($intent === 'query.change' && is_int($payload['sequence'] ?? null) ? ['sequence' => $payload['sequence']] : []);
         }
+        $related = null;
+        if (($payload['related'] ?? null) !== null) {
+            $related = $this->records->relatedTo($schemaId, $payload['related'], $actor);
+            if (!isset($related['owner'])) {
+                return $related + ($intent === 'query.change' && is_int($payload['sequence'] ?? null) ? ['sequence' => $payload['sequence']] : []);
+            }
+            if (!in_array($intent, ['query.change', 'record.open', 'record.mutate'], true)) {
+                return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
+            }
+        }
         if ($intent === 'query.change') {
             $sequence = $payload['sequence'] ?? null;
 
-            return is_int($sequence) && $sequence >= 1 ? $this->answer($actor, $scope, $schemaId, $payload['query'] ?? null, $sequence)
+            return is_int($sequence) && $sequence >= 1 ? $this->answer($actor, $scope, $schemaId, $payload['query'] ?? null, $sequence, $related)
                 : ['answer' => 'refused', 'reason' => 'query_invalid'];
         }
         try {
@@ -101,7 +116,8 @@ final readonly class StorageSchemaDataviewPort
 
         return match ($intent) {
             'bulk.apply_selected' => $this->archiveSelected($actor, $schemaId, $payload),
-            'record.open', 'record.mutate' => $this->record($actor, $schemaId, $intent, $payload),
+            'record.open', 'record.mutate' => $related === null ? $this->record($actor, $schemaId, $intent, $payload)
+                : $this->worded($this->relatedRecord($actor, $schemaId, $intent, $payload, $related)),
             'settings.save_personal', 'settings.save_shared' => $this->views->settings($actor, $scope, $schemaId, $intent, $payload),
             'view.open', 'view.save', 'view.delete' => $this->views->view($actor, $scope, $schemaId, $intent, $payload),
             'view.reset', 'views.reset' => $this->views->resetView($actor, $scope, $schemaId, $payload),
@@ -132,11 +148,12 @@ final readonly class StorageSchemaDataviewPort
 
     /**
      * One query of the list. A query that names an open saved view shows that view's column layout; its filters,
-     * search and sort stay what the person asked for.
+     * search and sort stay what the person asked for. In the card of another record ($related) the rows are its own.
      *
+     * @param array{related:array<string,mixed>,owner:StorageRecordVersion}|null $related
      * @return array<string,mixed>
      */
-    private function answer(string $actor, string $scope, string $schemaId, mixed $asked, ?int $sequence): array
+    private function answer(string $actor, string $scope, string $schemaId, mixed $asked, ?int $sequence, ?array $related = null): array
     {
         $echoSequence = $sequence === null ? [] : ['sequence' => $sequence];
         if (!is_array($asked) || ($asked !== [] && array_is_list($asked))) {
@@ -167,6 +184,9 @@ final readonly class StorageSchemaDataviewPort
             return ($this->records->undeclared($actor, 'storage.record.list', $schemaId) ?? ['answer' => 'refused', 'reason' => 'access_denied']) + $echoSequence;
         }
         $fields = $structure->fields;
+        // The card's own condition: the page neither sets nor lifts it.
+        $kept = $related === null ? [] : [(string) $related['related']['field'] => ['operator' => 'eq', 'value' => $related['owner']->ref->recordId]];
+        $chosen = array_diff_key($chosen, $kept);
         // The toolbar's filters in Storage's shape, each checked against its field's operators; one that does not fit
         // is dropped and reported, as on the workbench list.
         ['filters' => $translated, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, array_column($fields, 'key'));
@@ -178,6 +198,7 @@ final readonly class StorageSchemaDataviewPort
                 $rejected[] = $key;
             }
         }
+        $filters = $kept + $filters;
         $rejected = array_map('strval', $rejected);
         $sortable = $this->records->sortable($schemaId, $fields);
         $order = [];
@@ -192,11 +213,11 @@ final readonly class StorageSchemaDataviewPort
         // field), else the newest first.
         if ($order === []) {
             try {
-                $related = $this->records->relatedOrder($schemaId, array_map('strval', array_keys($chosen)));
+                $declaredOrder = $this->records->relatedOrder($schemaId, array_map('strval', array_keys($chosen + $kept)));
             } catch (StorageRejected $refused) {
                 return ['answer' => 'refused', 'reason' => $refused->reasonCode] + $echoSequence;
             }
-            $order = [$related ?? ['field' => '_created_at', 'direction' => 'desc']];
+            $order = [$declaredOrder ?? ['field' => '_created_at', 'direction' => 'desc']];
         }
         $sortable = array_values(array_unique([...$sortable, '_created_at']));
         // The declared order's field is sorted by even where the person may not choose it.
@@ -213,10 +234,10 @@ final readonly class StorageSchemaDataviewPort
                 if ($refused->reasonCode === 'storage_record_search_invalid' && $page > 1) {
                     $found = $read($filters, 1);
                     $found = new \Larena\Storage\Contracts\StorageRecordSearchPage([], $page, $perPage, $found->total, $found->totalExact);
-                } elseif ($filters !== [] && $refused->reasonCode !== DatabaseStorageRecordSearch::NOT_READY) {
-                    $rejected = array_values(array_unique([...$rejected, ...array_keys($filters)]));
-                    $filters = [];
-                    $found = $read([], $page);
+                } elseif ($filters !== $kept && $refused->reasonCode !== DatabaseStorageRecordSearch::NOT_READY) {
+                    $rejected = array_values(array_unique([...$rejected, ...array_keys(array_diff_key($filters, $kept))]));
+                    $filters = $kept;
+                    $found = $read($kept, $page);
                 } else {
                     throw $refused;
                 }
@@ -229,6 +250,9 @@ final readonly class StorageSchemaDataviewPort
         }
         $mayUpdate = $this->records->may($actor, 'storage.record.update', $schemaId);
         $primary = $this->records->primary($schemaId);
+        // In a card only what its schema declares for the list, and nothing once the card's record is archived.
+        $offers = $related === null ? null
+            : (StorageSchemaRecords::archived($related['owner']) ? [] : $this->records->relatedOffers($related['related'], $actor)['actions']);
         $locale = $this->translator->getLocale();
         $context = PropertyRenderContext::admin($locale !== '' ? $locale : 'en', false, $actor, $scope);
         $rows = [];
@@ -239,8 +263,10 @@ final readonly class StorageSchemaDataviewPort
             $active = !StorageSchemaRecords::archived($record);
             $actions = ['record.view'];
             if ($active && $mayUpdate) {
-                $actions[] = 'record.edit';
-                if (is_array($primary) && ($record->values[$primary['field']] ?? false) !== true) {
+                if ($offers === null || in_array('edit', $offers, true)) {
+                    $actions[] = 'record.edit';
+                }
+                if (($offers === null || in_array('make_primary', $offers, true)) && is_array($primary) && ($record->values[$primary['field']] ?? false) !== true) {
                     $actions[] = 'record.make_primary';
                 }
             }
@@ -264,7 +290,7 @@ final readonly class StorageSchemaDataviewPort
             'records' => $rows, 'row_actions' => $rowActions,
             'total' => $found->total,
             'total_exact' => $found->totalExact,
-            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, $filters), 'filters_rejected' => $rejected,
+            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, array_diff_key($filters, $kept)), 'filters_rejected' => $rejected,
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage, 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
             ...$this->views->viewState($actor, $scope, $schemaId),
@@ -367,7 +393,7 @@ final readonly class StorageSchemaDataviewPort
         $id = $ids[0];
         $version = $this->readOrNull($schemaId, $id, $actor);
         if ($version === null) {
-            return ['answer' => 'refused', 'reason' => 'record_unknown'];
+            return ['answer' => 'refused', 'reason' => 'record_unknown', 'message' => $this->translator->get('larena-storage::admin.section.record_unknown')];
         }
         $action = $intent === 'record.open' ? 'view' : ($payload['action_id'] ?? null);
         $active = !StorageSchemaRecords::archived($version);
@@ -409,6 +435,91 @@ final readonly class StorageSchemaDataviewPort
         // «Сделать основным»: the row and the main one until now change together; the list reads both again.
         return $this->write(fn () => $this->records->makePrimary($version, $actor, $reason))
             ?? ['answer' => 'applied', 'count' => 1, 'effects' => [['type' => 'collection-changed', 'value' => ['collection' => $schemaId]]]];
+    }
+
+    /**
+     * Opening, editing and «Сделать основным» of a row in the card of another record: the row is of that card, the card's
+     * schema declares the action and its record is not archived, asked now; the write itself asks once more under a lock.
+     *
+     * @param array<string,mixed> $payload
+     * @param array{related:array<string,mixed>,owner:StorageRecordVersion} $related
+     * @return array<string,mixed>
+     */
+    private function relatedRecord(string $actor, string $schemaId, string $intent, array $payload, array $related): array
+    {
+        $ids = $payload['record_ids'] ?? null;
+        $id = is_array($ids) && count($ids) === 1 && is_string($ids[0] ?? null) ? $ids[0] : null;
+        $version = $id === null ? null : $this->readOrNull($schemaId, $id, $actor);
+        $owner = $related['owner'];
+        if ($version !== null && ($version->values[(string) $related['related']['field']] ?? null) !== $owner->ref->recordId) {
+            return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_FOREIGN);
+        }
+        $action = $intent === 'record.open' ? 'view' : preg_replace('/^record\./', '', is_string($payload['action_id'] ?? null) ? $payload['action_id'] : '');
+        if ($version === null || $action === 'view') {
+            return $this->record($actor, $schemaId, $intent, $payload);
+        }
+        if (StorageSchemaRecords::archived($owner)) {
+            return $this->records->relatedRefusal(StorageSchemaRecords::OWNER_ARCHIVED);
+        }
+        if (!in_array($action, $this->records->relatedOffers($related['related'], $actor)['actions'], true)) {
+            return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
+        }
+        $payload['action_id'] = $action;
+        if ($action !== 'make_primary') {
+            return $this->record($actor, $schemaId, $intent, $payload);
+        }
+        // A schema whose changes need a reason: the list asks the person for it before the write (port 1.17.0).
+        $asked = $this->primaryConfirmation($actor, $version, $payload);
+        if ($asked !== null) {
+            return $asked;
+        }
+        $answer = [];
+        $refused = $this->write(function () use ($actor, $schemaId, $intent, $payload, $owner, &$answer): void {
+            $this->records->underOwner($owner->ref->schemaId, $owner->ref->recordId, $actor, function () use ($actor, $schemaId, $intent, $payload, &$answer): void {
+                $answer = $this->record($actor, $schemaId, $intent, $payload);
+            });
+        });
+
+        return $refused ?? $answer + (($answer['answer'] ?? null) === 'applied'
+            ? ['message' => $this->records->words('larena-storage::admin.schema_screens.related.made_primary')] : []);
+    }
+
+    /**
+     * The question «Сделать основным» asks first where the schema's changes need a reason, or null: a digest of this
+     * record at this revision, answered with the reason.
+     *
+     * @param array<string,mixed> $payload @return array<string,mixed>|null
+     */
+    private function primaryConfirmation(string $actor, StorageRecordVersion $version, array $payload): ?array
+    {
+        $id = $version->ref->recordId;
+        if (!$this->records->schema($version->ref->schemaId)->reasonRequired
+            || ($payload['revisions'][$id] ?? null) !== $version->ref->revision || StorageSchemaRecords::archived($version)) {
+            return null;
+        }
+        $digest = hash('sha256', (string) json_encode([$actor, $version->ref->schemaId, 'make_primary', $id, $version->ref->revision]));
+        if (is_string($payload['confirm'] ?? null) && hash_equals($digest, $payload['confirm'])) {
+            return null;
+        }
+
+        return ['answer' => 'refused', 'reason' => 'confirm_required', 'data' => ['confirm' => ['digest' => $digest,
+            'summary' => $this->records->words('larena-storage::admin.schema_screens.related.confirm_primary'),
+            'reason' => ['offered' => true, 'required' => true, 'max_length' => 500]]]];
+    }
+
+    /**
+     * A refusal or a conflict with its words, where the answer brings none.
+     *
+     * @param array<string,mixed> $answer @return array<string,mixed>
+     */
+    private function worded(array $answer): array
+    {
+        if (isset($answer['message']) || !in_array($answer['answer'] ?? null, ['conflict', 'refused'], true)) {
+            return $answer;
+        }
+        $words = $this->records->relatedWords($answer['answer'] === 'conflict' ? 'revision_conflict' : (string) ($answer['reason'] ?? ''));
+
+        return $words === null ? $answer : $answer + ['message' => $words];
     }
 
     private function readOrNull(string $schemaId, string $recordId, string $actor): ?StorageRecordVersion

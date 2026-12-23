@@ -31,8 +31,11 @@ use Larena\Storage\Encryption\StorageEncryptionPolicy;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Contracts\StorageWorkbenchChangeReason;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Presets\StoragePresets;
+use Larena\Storage\Runtime\RecordWriteRules;
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use RuntimeException;
 use Throwable;
 
@@ -126,6 +129,9 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
 
     /** Why a changed value of such a field is refused here. */
     private const EDITOR_ONLY = 'storage_workbench_field_editor_only';
+
+    /** Why a value is refused: the schema requires it on create, and one there is may be replaced but not cleared. */
+    private const REQUIRED_ON_CREATE = 'storage_record_'.RecordWriteRules::REQUIRED_ON_CREATE;
 
     /**
      * The field editor's input mistakes the page explains in their own words: a key the section keeps for itself,
@@ -445,6 +451,13 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         } catch (StorageConflict) {
             return $this->receipt('rejected', 'storage_workbench_revision_conflict', $requestedScope);
         } catch (StorageRejected $exception) {
+            // A value a write may not leave out (RecordWriteRules `required_on_create`) is said under its field.
+            foreach ($exception instanceof StorageValuesRejected ? $exception->violations : [] as $violation) {
+                if ($violation['rule'] === RecordWriteRules::REQUIRED_ON_CREATE) {
+                    return $this->receipt('rejected', self::FIELD_VALUE_INVALID, $requestedScope, [],
+                        ['field' => $violation['field'], 'field_reason' => self::REQUIRED_ON_CREATE]);
+                }
+            }
             // A migration refused because some record cannot take the new field
             // settings is the one refusal the page explains in its own words.
             return $this->receipt('rejected', match (true) {
@@ -971,9 +984,13 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $expected = $this->integer($payload['expected_revision'] ?? null, 1, PHP_INT_MAX);
         // «Вернуть» is one step (piece 5а): the version comes back as a new one, out at once for whoever may publish.
         $structure = $this->workbench->readStructure($scopeRef, $structureId, $actor);
+        // A version without a value its schema requires on create does not erase the one the record has: Storage keeps
+        // what is left out. (An old version may hold `""` there, which is no value either.)
+        $values = array_filter($earlier->values, static fn (mixed $value, string|int $key): bool => !in_array($key, $structure->requiredOnCreate, true)
+            || !SchemaDefinitionNormalizer::isEmptyValue($value), ARRAY_FILTER_USE_BOTH);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $recordId] + $this->published($actor, $structure, $recordId, [],
-            fn (): int => $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $earlier->values, $actor)->revision);
+            fn (): int => $this->workbench->updateRecord($scopeRef, $structureId, $recordId, $expected, $values, $actor)->revision);
     }
 
     /** @param array<string, mixed> $payload @return array<string, string> */
@@ -1773,6 +1790,11 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                     throw new InvalidArgumentException(self::FIELD_VALUE_INVALID.'|'.$key.'|'.self::EDITOR_ONLY);
                 }
             }
+            if (in_array($key, $structure->requiredOnCreate, true) && SchemaDefinitionNormalizer::isEmptyValue($values[$key] ?? null)
+                && ($stored === null || !SchemaDefinitionNormalizer::isEmptyValue($stored[$key] ?? null))) {
+                // Storage keeps a value of such a field that a write leaves out: a person who cleared it is told so.
+                throw new InvalidArgumentException(self::FIELD_VALUE_INVALID.'|'.$key.'|'.self::REQUIRED_ON_CREATE);
+            }
             if (!array_key_exists($key, $values) || $empty) {
                 if (($field['required'] ?? false) === true) {
                     throw new InvalidArgumentException(self::FIELD_VALUE_INVALID.'|'.$key.'|storage_workbench_required_field_missing');
@@ -2323,6 +2345,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     {
         return match (true) {
             $reason === 'storage_workbench_required_field_missing' => 'required',
+            $reason === self::REQUIRED_ON_CREATE => 'required_on_create',
             $reason === 'storage_workbench_number_invalid', str_starts_with($reason, 'property_number_not_canonical') => 'number',
             $reason === 'storage_workbench_integer_invalid', in_array($reason, ['property_integer_not_canonical', 'property_integer_type_mismatch', 'property_integer_out_of_range'], true) => 'integer',
             (bool) preg_match('/^property_(?:number|integer|date|datetime|percent|money)_min$/', $reason) => 'too_small',

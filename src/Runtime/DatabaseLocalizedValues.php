@@ -145,13 +145,13 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
     }
 
     /**
-     * The storage's current schema version and its encrypted fields; null when the storage has no schema head (a
+     * The storage's current schema version, its encrypted and its `required_on_create` fields; null when the storage has no schema head (a
      * caller outside the versioned storage).
      *
-     * @return array{version: int, encrypted: list<string>}|null
+     * @return array{version: int, encrypted: list<string>, required_on_create: list<string>}|null
      * @phpstan-impure
      */
-    private function currentEncryption(string $schemaId): ?array
+    private function currentRules(string $schemaId): ?array
     {
         try {
             $version = $this->connection->table('larena_storage_schemas')->where('schema_id', $schemaId)->value('current_version');
@@ -166,10 +166,12 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             ->where('version', (int) $version)
             ->value('definition');
         $decoded = is_string($definition) ? json_decode($definition, true) : null;
+        $fields = is_array($decoded) && is_array($decoded['fields'] ?? null) ? $decoded['fields'] : [];
 
         return [
             'version' => (int) $version,
-            'encrypted' => StorageEncryptionPolicy::encryptedKeys(is_array($decoded) && is_array($decoded['fields'] ?? null) ? $decoded['fields'] : []),
+            'encrypted' => StorageEncryptionPolicy::encryptedKeys($fields),
+            'required_on_create' => RecordWriteRules::requiredOnCreate($fields),
         ];
     }
 
@@ -202,7 +204,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         if (!$keyed) {
             return $values;
         }
-        $encrypted = $this->currentEncryption($schemaId)['encrypted'] ?? [];
+        $encrypted = $this->currentRules($schemaId)['encrypted'] ?? [];
         foreach (array_intersect(array_keys($plain), $encrypted) as $key) {
             $sealed = $this->sealer?->sealForRead($schemaId, $recordId, $values[$key]->sourceLocale, $key, $values[$key]->value);
             if ($sealed === null) {
@@ -395,7 +397,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         // Whether a field is encrypted is the storage's setting now, whatever revision the translation belongs to: a
         // field switched on seals every new translation, one switched off writes them plain (its encryption run
         // brings the stored ones to the same).
-        $now = $this->currentEncryption($schemaId);
+        $now = $this->currentRules($schemaId);
         $encryptedNow = $now['encrypted'] ?? StorageEncryptionPolicy::encryptedKeys($schema['fields']);
         $encrypted = array_values(array_intersect($encryptedNow, array_map('strval', array_keys($values))));
         // An envelope given for a field that is plain now (read while its decrypt run opens it) is opened too.
@@ -415,6 +417,9 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             }
         }
 
+        // So is whether a field once filled may be emptied (the schema's `required_on_create`, RecordWriteRules).
+        $held = array_values(array_intersect($now['required_on_create'] ?? RecordWriteRules::requiredOnCreate($schema['fields']),
+            array_map('strval', array_keys(array_filter($values, SchemaDefinitionNormalizer::isEmptyValue(...))))));
         $schemaNow = $now['version'] ?? null;
         $now = $this->now();
         $written = [];
@@ -430,6 +435,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
             $now,
             $schemaNow,
             $imported,
+            $held,
             &$written
         ): void {
             // A translation is a change of the record: an archived one takes none (owner decision В-1 а, 2026-12-08),
@@ -466,6 +472,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
                     ->lockForUpdate()
                     ->get(['publication_id']);
             }
+            $this->assertHeld($schemaId, $recordId, $revision, $locale, $held, $imported);
             foreach ($values as $fieldKey => $value) {
                 $encoded = json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
                 if ($this->replaceCarried($schemaId, $recordId, $revision, $locale, (string) $fieldKey, $encoded, $actorId, $correlationId, $now)) {
@@ -630,6 +637,31 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
         }
         if (!LocalizedValueObserverChain::maintains($observer, PublishedSiteViewIndex::class)) {
             ($this->siteViews ??= new PublishedSiteViewRegistry($this->connection, 0.0))->silenceSchema($schemaId);
+        }
+    }
+
+    /**
+     * Refuses to empty a `required_on_create` field ($emptied) in a language that shows a value there: the language's
+     * own, or the shared one it falls back to. An import's earlier revisions are the record's history and are not asked.
+     *
+     * @param list<string> $emptied
+     */
+    private function assertHeld(string $schemaId, string $recordId, int $revision, string $locale, array $emptied, bool $imported): void
+    {
+        if ($emptied === [] || ($imported && $revision !== (int) $this->connection->table('larena_storage_records')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->value('current_revision'))) {
+            return;
+        }
+        $shared = json_decode((string) $this->connection->table('larena_storage_record_versions')
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->where('revision', $revision)->value('values_json'), true);
+        $own = $this->connection->table(self::TABLE)
+            ->where('schema_id', $schemaId)->where('record_id', $recordId)->where('revision', $revision)->where('locale', $locale)
+            ->whereIn('field_key', $emptied)->pluck('value_json', 'field_key')->all();
+        $refused = array_values(array_filter($emptied, fn (string $key): bool => !SchemaDefinitionNormalizer::isEmptyValue(
+            array_key_exists($key, $own) ? $this->decode($own[$key]) : (is_array($shared) ? $shared[$key] ?? null : null))));
+        if ($refused !== []) {
+            throw new LocalizedValueRejected('storage_record_' . RecordWriteRules::REQUIRED_ON_CREATE,
+                'Field(s) required on create cannot be emptied in ' . $locale . ': ' . implode(', ', $refused) . '.');
         }
     }
 

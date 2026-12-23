@@ -285,14 +285,14 @@ function storageEncryptionScenario(Connection $connection, StorageViewDdl $ddl, 
     storageEncryptionRejects(static fn () => $workbench->createRecord($scope, 'workbench.people', ['title' => 'Missing'], $admin), 'storage_record_required_field_missing', $label . ': a missing required secret');
     storageViewExpect($connection->table('larena_storage_records')->where('schema_id', $schemaId)->count() === 0, $label . ': a refused write wrote');
 
-    $ada = $workbench->createRecord($scope, 'workbench.people', ['title' => 'Ada', 'passport' => $marker . '-P', 'salary' => 4200, 'born' => '1815-12-10'], $editor);
+    $ada = $workbench->createRecord($scope, 'workbench.people', ['title' => 'Ada', 'passport' => $marker . '-P', 'salary' => 420017935, 'born' => '1815-12-10'], $editor);
     foreach (['passport', 'salary', 'born'] as $key) {
         storageViewExpect(StorageFieldEnvelope::isEnvelope($ada->values[$key]), $label . ': ' . $key . ' was returned in plaintext');
         StorageFieldEnvelope::fromValue($ada->values[$key]);
     }
     storageViewExpect($ada->values['title'] === 'Ada', $label . ': a plain field was sealed');
     $raw = (string) $connection->table('larena_storage_record_versions')->where('record_id', $ada->recordId)->value('values_json');
-    storageViewExpect(!str_contains($raw, $marker) && !str_contains($raw, '4200') && !str_contains($raw, '1815'), $label . ': values_json holds plaintext');
+    storageViewExpect(!str_contains($raw, $marker) && !str_contains($raw, '420017935') && !str_contains($raw, '1815-12-10'), $label . ': values_json holds plaintext');
     $read = $workbench->readRecord($scope, 'workbench.people', $ada->recordId, $admin);
     storageViewExpect(storageEncryptionSame($read->values, $ada->values), $label . ': a read is not the stored envelopes');
 
@@ -337,10 +337,10 @@ function storageEncryptionScenario(Connection $connection, StorageViewDdl $ddl, 
     $envelope = $ada->values['passport'];
     $ada2 = $workbench->updateRecord($scope, 'workbench.people', $ada->recordId, 1, ['title' => 'Ada L.'] + array_intersect_key($ada->values, array_flip(['passport', 'salary', 'born'])), $editor);
     storageViewExpect(storageEncryptionSame($ada2->values['passport'], $envelope) && storageEncryptionSame($ada2->values['salary'], $ada->values['salary']), $label . ': an envelope sent back was not reused');
-    $ada3 = $workbench->updateRecord($scope, 'workbench.people', $ada->recordId, 2, ['title' => 'Ada L.', 'passport' => $marker . '-P', 'salary' => 4200], $editor);
+    $ada3 = $workbench->updateRecord($scope, 'workbench.people', $ada->recordId, 2, ['title' => 'Ada L.', 'passport' => $marker . '-P', 'salary' => 420017935], $editor);
     storageViewExpect(storageEncryptionSame($ada3->values['passport'], $envelope) && storageEncryptionSame($ada3->values['salary'], $ada->values['salary']) && !array_key_exists('born', $ada3->values),
         $label . ': an unchanged plaintext did not reuse the previous envelope');
-    $ada4 = $workbench->updateRecord($scope, 'workbench.people', $ada->recordId, 3, ['title' => 'Ada L.', 'passport' => $marker . '-P2', 'salary' => 4200], $editor);
+    $ada4 = $workbench->updateRecord($scope, 'workbench.people', $ada->recordId, 3, ['title' => 'Ada L.', 'passport' => $marker . '-P2', 'salary' => 420017935], $editor);
     storageViewExpect(!storageEncryptionSame($ada4->values['passport'], $envelope) && storageEncryptionSame($ada4->values['salary'], $ada->values['salary']), $label . ': a changed value kept its envelope');
     $archived = $workbench->archiveRecord($scope, 'workbench.people', $ada->recordId, 4, $editor);
     $restored = $workbench->restoreRecord($scope, 'workbench.people', $ada->recordId, 5, $editor);
@@ -380,7 +380,7 @@ function storageEncryptionScenario(Connection $connection, StorageViewDdl $ddl, 
     storageViewExpect($events->of(StorageFieldReveal::EVENT) === [], $label . ': a denied reveal was audited as a reveal');
     storageEncryptionRejects(static fn () => $runtime['reveal']->revealRecord($scope, 'workbench.people', $ada->recordId, ['title'], $admin), StorageFieldReveal::REASON_INVALID, $label . ': a plain field revealed');
     $revealed = $runtime['reveal']->revealRecord($scope, 'workbench.people', $ada->recordId, ['passport', 'salary', 'born'], $admin, 'corr-reveal');
-    storageViewExpect(storageEncryptionSame($revealed, ['passport' => $marker . '-P', 'salary' => 4200, 'born' => '1815-12-10']), $label . ': the reveal is ' . json_encode($revealed));
+    storageViewExpect(storageEncryptionSame($revealed, ['passport' => $marker . '-P', 'salary' => 420017935, 'born' => '1815-12-10']), $label . ': the reveal is ' . json_encode($revealed));
     $revealedNote = $runtime['reveal']->revealValues($admin, $schemaId, $ada->recordId, ['notes' => $note], 'ru');
     storageViewExpect($revealedNote === ['notes' => $marker . '-RU'], $label . ': a translation reveal');
     $reveals = $events->of(StorageFieldReveal::EVENT);

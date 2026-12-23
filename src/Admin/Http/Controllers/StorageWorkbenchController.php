@@ -17,10 +17,10 @@ use Illuminate\Support\HtmlString;
 use Illuminate\Routing\Redirector;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Admin\Assets\AdminProductAssetManifest;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageListOrder;
 use Larena\Admin\Runtime\AdminDataviewPage;
 use Larena\Admin\Runtime\AdminDataviewPagePresenter;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Throwable;
 
 final readonly class StorageWorkbenchController
@@ -153,7 +153,7 @@ final readonly class StorageWorkbenchController
         );
         $actor = $request->attributes->get($attribute);
         if (!is_string($actor) || trim($actor) === '' || strlen($actor) > 191) {
-            throw new AccessDeniedHttpException('larena_admin_storage_workbench_actor_missing');
+            throw new StorageSignedOut();
         }
 
         return $actor;

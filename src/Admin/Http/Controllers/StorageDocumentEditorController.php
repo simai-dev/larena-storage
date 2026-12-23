@@ -16,6 +16,7 @@ use Larena\Admin\Runtime\AdminElement;
 use Larena\Admin\Runtime\AdminElementDocumentRenderer;
 use Larena\Admin\Runtime\AdminNode;
 use Larena\Admin\Runtime\AdminSfElement;
+use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\DocumentPort\DocumentPort;
 use Larena\Storage\DocumentPort\DocumentPortBinding;
@@ -78,7 +79,7 @@ final readonly class StorageDocumentEditorController
      */
     public function page(Request $request, string $structure, string $record, string $field): View|Response
     {
-        $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
+        $actor = $this->actor($request) ?? throw new StorageSignedOut();
         $bound = $this->editor->bind($actor, $structure, $record, $field);
         if ($bound === 'access-denied') {
             throw new AccessDeniedHttpException('storage_document_editor_denied');
@@ -154,7 +155,7 @@ final readonly class StorageDocumentEditorController
      */
     public function translate(Request $request, string $structure, string $record, string $field): RedirectResponse
     {
-        $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
+        $actor = $this->actor($request) ?? throw new StorageSignedOut();
         $bound = $this->editor->bind($actor, $structure, $record, $field);
         if ($bound === 'access-denied') {
             throw new AccessDeniedHttpException('storage_document_editor_denied');
@@ -184,7 +185,7 @@ final readonly class StorageDocumentEditorController
      */
     public function clearDraft(Request $request, string $structure, string $record, string $field): RedirectResponse
     {
-        $actor = $this->actor($request) ?? throw new AccessDeniedHttpException('storage_document_editor_actor_missing');
+        $actor = $this->actor($request) ?? throw new StorageSignedOut();
         $bound = $this->editor->bind($actor, $structure, $record, $field);
         if ($bound === 'access-denied') {
             throw new AccessDeniedHttpException('storage_document_editor_denied');

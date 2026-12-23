@@ -265,8 +265,18 @@ final class StorageRecordReferences
 
     private function titleKey(StorageWorkbenchStructure $structure): ?string
     {
+        return self::titleField($structure->fields);
+    }
+
+    /**
+     * The field a record is named by: `title`, `name`, else its first field of words; null — it has none.
+     *
+     * @param list<array<string, mixed>> $fields
+     */
+    public static function titleField(array $fields): ?string
+    {
         $strings = [];
-        foreach ($structure->fields as $field) {
+        foreach ($fields as $field) {
             if (in_array($field['type'] ?? null, ['string', 'text'], true) && is_string($field['key'] ?? null)) {
                 $strings[(string) $field['key']] = (int) ($field['position'] ?? 0);
             }
