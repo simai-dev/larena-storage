@@ -817,7 +817,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     /**
      * What the page says after «Сохранить» of a record of a storage the site publishes (a receipt's `redirect`): out at
      * once, scheduled, sent to be checked, or saved and not put out, with why where the refusal has words of its own (a
-     * page's or a record's address). A new record has its own words; SAVED of a new record, a site without languages,
+     * page's or a record's address), or because it could not be read whether the person may publish. A new record has its own words; SAVED of a new record, a site without languages,
      * has none. Null where the write says nothing of a publication, so the page keeps its plain notice.
      *
      * @param array<string, mixed> $redirect
@@ -830,12 +830,16 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             || !in_array($publication, $create ? StoragePublishOnSave::CREATED : [...StoragePublishOnSave::CREATED, StoragePublishOnSave::SAVED], true)) {
             return null;
         }
-        $key = 'larena-storage::admin.section.notice_record_'.($create ? 'create_' : '').$publication;
+        $reason = $redirect['publication_reason'] ?? null;
+        $key = 'larena-storage::admin.section.notice_record_'.match (true) {
+            $publication === StoragePublishOnSave::HELD && $reason === StoragePublishOnSave::UNREADABLE => 'unread',
+            $publication === StoragePublishOnSave::HELD && $reason === StoragePublishOnSave::UNSCHEDULED => 'unscheduled',
+            default => ($create ? 'create_' : '').$publication,
+        };
         $text = $translator->get($key);
         if (!is_string($text) || $text === $key) {
             return null;
         }
-        $reason = $redirect['publication_reason'] ?? null;
         if ($publication === StoragePublishOnSave::HELD && is_string($reason) && (str_starts_with($reason, 'site_page_') || str_starts_with($reason, 'site_record_'))) {
             $whyKey = 'larena-storage::admin.site_pages.refusals.'.$reason;
             $why = $translator->get($whyKey);

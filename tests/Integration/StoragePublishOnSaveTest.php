@@ -204,6 +204,32 @@ assert($createdHeld['outcome'] === StoragePublishOnSave::HELD && $createdHeld['r
     && $createdHeld['locales'] === [] && $head->publishedRevision($createdHeld['record_id'], 'ru') === null);
 assert($workbench->readRecord($scope, 'workbench.pages', $createdHeld['record_id'], $admin)->revision === 1);
 $refuse->reason = null;
+// Whether the person may publish could not be read: saved, a draft, with that as the reason, never as not theirs. The
+// same for «позже», and for the check of the operation itself; while the site checks changes first it is not asked.
+$unreadable = new class {
+    public bool $on = true;
+};
+$unread = new StoragePublishOnSave($publication, static fn (string $actor, string $operation): bool => !$unreadable->on, $execute, $review, null, static fn (): bool => $unreadable->on);
+foreach ([null, $later] as $when) {
+    $why = $when === null ? StoragePublishOnSave::UNREADABLE : StoragePublishOnSave::UNSCHEDULED;
+    $kept = $unread->create($admin, $schemaId, 'site:main', $newPage('Право не прочитано', 'unread-'.($when === null ? 'now' : 'later')), [], $when);
+    assert($kept['outcome'] === StoragePublishOnSave::HELD && $kept['reason'] === $why && $kept['locales'] === [] && $head->of($kept['record_id'], 'ru') === null);
+    $kept = $unread->save($admin, $schemaId, $created['record_id'], 'site:main', $write($admin, $created['record_id'], 'Контакты '.($when ?? 'сейчас')), [], $when);
+    assert($kept['outcome'] === StoragePublishOnSave::HELD && $kept['reason'] === $why && $head->of($created['record_id'], 'ru')?->scheduledRevision === null);
+    assert($head->publishedRevision($created['record_id'], 'ru') === 1 && $workbench->readRecord($scope, 'workbench.pages', $created['record_id'], $admin)->revision === $kept['revision']);
+}
+assert($unread->publishNow($admin, $schemaId, $created['record_id'], 'site:main', 'ru', $kept['revision']) === StoragePublishOnSave::UNREADABLE);
+$review->on = true;
+$kept = $unread->save($admin, $schemaId, $created['record_id'], 'site:main', $write($admin, $created['record_id'], 'Контакты на проверке'));
+assert($kept['outcome'] === StoragePublishOnSave::SENT && !isset($kept['reason']));
+$review->on = false;
+$unreadable->on = false;
+$refuse->reason = StoragePublishOnSave::UNREADABLE;
+$kept = $unread->save($admin, $schemaId, $created['record_id'], 'site:main', $write($admin, $created['record_id'], 'Контакты при сбое операции'));
+assert($kept['outcome'] === StoragePublishOnSave::HELD && $kept['reason'] === StoragePublishOnSave::UNREADABLE && $head->publishedRevision($created['record_id'], 'ru') === 1);
+$kept = $unread->save($admin, $schemaId, $created['record_id'], 'site:main', $write($admin, $created['record_id'], 'Контакты при сбое времени'), [], $later);
+assert($kept['outcome'] === StoragePublishOnSave::HELD && $kept['reason'] === StoragePublishOnSave::UNSCHEDULED);
+$refuse->reason = null;
 // «Опубликовать позже»: refused before anything is created for whoever may not schedule; scheduled for who may.
 $before = $connection->table('larena_storage_records')->count();
 try {
@@ -369,6 +395,24 @@ $saidHeld = $update($servicesId, 'Услуги: отказ без слов');
 assert($saidHeld['redirect']['publication'] === StoragePublishOnSave::HELD && $saidHeld['redirect']['publication_reason'] === StoragePublishOnSave::REFUSED);
 assert(StorageSectionGateway::publicationWords($ru, 'record.update', $saidHeld['redirect'])
     === 'Сохранено, но не опубликовано: изменение ждёт в «Изменениях к публикации», на сайте прежняя версия.');
+// The right that could not be read: one sentence for a save and for a new record, and none of a missing right.
+$refuse->reason = StoragePublishOnSave::UNREADABLE;
+foreach (['record.update' => $update($servicesId, 'Услуги: право не прочитано'), 'record.create' => $dispatch('Право не прочитано', 'offers-unread')] as $action => $kept) {
+    assert($kept['status'] === 'ok' && $kept['redirect']['publication_reason'] === StoragePublishOnSave::UNREADABLE);
+    assert(StorageSectionGateway::publicationWords($ru, $action, $kept['redirect']) === 'Сохранено черновиком. Опубликовать не удалось, попробуйте ещё раз.');
+    assert(StorageSectionGateway::publicationWords($en, $action, $kept['redirect']) === 'Saved as a draft. It could not be published, try again.');
+}
+foreach (['record.update', 'record.create'] as $action) {
+    $kept = ['publication' => StoragePublishOnSave::HELD, 'publication_reason' => StoragePublishOnSave::UNSCHEDULED];
+    assert(StorageSectionGateway::publicationWords($ru, $action, $kept) === 'Сохранено черновиком. Время публикации не назначено, попробуйте ещё раз.');
+    assert(StorageSectionGateway::publicationWords($en, $action, $kept) === 'Saved as a draft. The time of publication is not set, try again.');
+}
+$refuse->reason = null;
+$kept = $dispatch('Право назначить не прочитано', 'offers-unscheduled', ['publish_at' => $later]);
+assert($kept['redirect']['publication'] === StoragePublishOnSave::SCHEDULED);
+$refuse->reason = StoragePublishOnSave::UNREADABLE;
+$kept = $dispatch('Время не назначено', 'offers-no-time', ['publish_at' => $later]);
+assert($kept['status'] === 'ok' && $kept['redirect']['publication_reason'] === StoragePublishOnSave::UNSCHEDULED);
 // A new record refused: created, a draft, with why.
 $refuse->reason = 'site_record_slug_taken';
 $saidHeld = $dispatch('Новая с отказом', 'offers-two');
