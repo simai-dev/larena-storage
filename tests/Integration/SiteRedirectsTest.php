@@ -27,10 +27,12 @@ use Larena\Storage\Contracts\RequestSiteScope;
 use Larena\Storage\Contracts\StorageSchemaEvolutionOwnerContext;
 use Larena\Storage\Contracts\StorageSitePackImportOptions;
 use Larena\Storage\Contracts\StorageWorkbenchRecord;
+use Larena\Storage\FirstRun\MainSiteSections;
 use Larena\Storage\FirstRun\SiteFirstRunContributor;
 use Larena\Storage\FirstRun\StarterSite;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
+use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
 use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
@@ -284,6 +286,24 @@ try {
     [$status, $receipt] = siteRedirectsCommand($fresh['storage'], ['--actor' => $admin]);
     storageViewExpect($status === 0 && $receipt['sites'][0]['state'] === SiteRedirectsStorage::ALREADY_PRESENT && $receipt['writes'] === ['structures' => 0, 'bindings' => 0]
         && siteRedirectsCounts($fresh) === $before, 'the command wrote on an installation that has its redirects storage: ' . json_encode($receipt));
+
+    // What the main site lacks is named: this one has its redirects and, its pages adopted by nobody here, not its pages.
+    $lacks = static fn (array $of): array => (new MainSiteSections($of['connection'], new DatabaseStructureRoleRegistry($of['connection']), $of['rules'], ScopeRef::parse(SITE_REDIRECTS_SITE)))->missing();
+    storageViewExpect($lacks($fresh) === [MainSiteSections::PAGES] && $contributor->unfinished() === [], 'the sections of the main site are misread: ' . json_encode($lacks($fresh)));
+
+    // Work after the commit that failed: the site stands, the rest of the work is done, the failure is reported and named.
+    $partial = siteRedirectsInstallation();
+    $paths[] = $partial['path'];
+    storageViewExpect($lacks($partial) === [MainSiteSections::PAGES, MainSiteSections::REDIRECTS], 'an installation without a site has no sections');
+    $home = [];
+    $sentences = new MainSiteSections($partial['connection'], new DatabaseStructureRoleRegistry($partial['connection']), $partial['rules'], ScopeRef::parse(SITE_REDIRECTS_SITE));
+    $contributor = new SiteFirstRunContributor($partial['starter'], $partial['connection'], null, null, null,
+        static fn (): never => throw new RuntimeException('the pages were not made'), static fn (): never => throw new RuntimeException('nor the redirects'),
+        static function () use (&$home): void { $home[] = 'published'; }, $sentences->sentence(...));
+    $partial['connection']->transaction(static fn (): FirstRunContext => $contributor->apply($payload, new FirstRunContext(['auth.subject_ref' => SITE_REDIRECTS_ADMIN])));
+    storageViewExpect($home === ['published'] && array_keys($contributor->unfinished()) === [MainSiteSections::PAGES, MainSiteSections::REDIRECTS]
+        && str_contains($contributor->unfinished()[MainSiteSections::REDIRECTS], 'larena:storage:site-redirects') && $lacks($partial) === [MainSiteSections::PAGES, MainSiteSections::REDIRECTS],
+        'the first run does not name what it left undone: ' . json_encode($contributor->unfinished()));
 
     // ===== 2. An installation from before: the dry run writes nothing, the command makes it once. =====
     $site = siteRedirectsInstallation();

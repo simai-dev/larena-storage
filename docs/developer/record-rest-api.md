@@ -621,6 +621,9 @@ value stays the sign with `present: false`.
 - 503 `storage_record_busy` — another change holds the record or one it names
   (POST, PUT, PATCH, archive, unarchive): nothing is written. Send the same
   request again, with the same `Idempotency-Key`. A stale revision is still 409.
+- 503 `database_busy` — the same of what is not a record (the counter of
+  requests, a row of another package): nothing is written, send it again with the
+  same key. On MySQL and MariaDB each lock is waited for 5 seconds at most.
 - 422: `storage_record_reason_required`, `storage_record_reason_invalid`,
   `storage_record_required_field_missing`, `storage_record_unknown_field`,
   `storage_record_field_invalid`, `storage_record_values_invalid`,

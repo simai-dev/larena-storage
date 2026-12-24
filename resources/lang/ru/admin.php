@@ -1015,6 +1015,15 @@ return [
     ],
     'first_run' => [
         'site_pages' => 'Структура',
+        // What the first run left undone, with what to do (MainSiteSections).
+        'unfinished' => [
+            'site_pages' => 'Раздел страниц сайта «Структура» не создан. Создайте его командой: php artisan larena:storage:adopt-site-pages --actor=<администратор>',
+            'site_redirects' => 'Раздел «Переадресации» не создан. Создайте его командой: php artisan larena:storage:site-redirects --actor=<администратор>',
+            'site_pages_archived' => 'Раздел страниц сайта «Структура» в архиве. Если он нужен, верните его из архива в разделе «Хранилище».',
+            'site_redirects_archived' => 'Раздел «Переадресации» в архиве. Если он нужен, верните его из архива в разделе «Хранилище».',
+            'site_home' => 'Главная страница не опубликована. Опубликуйте её в разделе страниц сайта.',
+            'site_demo_data' => 'Демо-данные не установлены. Установите их командой: php artisan larena:storage:demo --actor=<администратор> --scope=<область сайта>',
+        ],
         // The page content fields the site pages get (SitePagesStorage::CONTENT_FIELDS) and content_mode's options.
         'site_page_fields' => [
             'seo_title' => 'Заголовок окна', 'seo_description' => 'Описание для поисковиков', 'canonical' => 'Канонический адрес', 'noindex' => 'Не показывать поисковикам',

@@ -67,6 +67,9 @@ final readonly class VersionedStorage implements VersionedStorageContract
     /** The most records a group of switchPrimary() may hold. */
     public const PRIMARY_GROUP_LIMIT = 1000;
 
+    /** The field of a record its list is limited to a scope by. */
+    private const RECORD_SCOPE_FIELD = 'scope_ref';
+
     private SchemaDefinitionNormalizer $normalizer;
     private StorageSecurityEventSink $securityEvents;
     private StorageRecordConverter $converter;
@@ -102,6 +105,13 @@ final readonly class VersionedStorage implements VersionedStorageContract
         // data source its writer may not choose is not kept), asked in the transaction of every version written,
         // whoever writes. Without it every write goes as before.
         private ?Closure $compositionWrites = null,
+        /**
+         * The names of one scope (core's ScopeRefResolver): a site has its own, `site:<key>`, and its data scope, and a
+         * record's `scope_ref` may keep either. Without it a scope has the one name it is asked by.
+         *
+         * @var (Closure(string): list<string>)|null
+         */
+        private ?Closure $scopeNames = null,
     ) {
         $this->normalizer = new SchemaDefinitionNormalizer($propertyTypes);
         $this->targetsTaken = new ArrayObject();
@@ -1213,7 +1223,12 @@ final readonly class VersionedStorage implements VersionedStorageContract
                 $builder->where('heads.record_id', '>', $afterRecordId);
             }
             foreach ($filters as $field => $filter) {
-                $builder->where('versions.values_json->' . $field, '=', $filter['value']);
+                $names = $field === self::RECORD_SCOPE_FIELD ? $this->namesOfScope($filter['value']) : [];
+                if (count($names) > 1) {
+                    $builder->whereIn('versions.values_json->' . $field, $names);
+                } else {
+                    $builder->where('versions.values_json->' . $field, '=', $filter['value']);
+                }
             }
 
             /** @var list<stdClass> $rows */
@@ -1957,6 +1972,16 @@ final readonly class VersionedStorage implements VersionedStorageContract
         ksort($normalized, SORT_STRING);
 
         return $normalized;
+    }
+
+    /** @return list<string> the names of the scope a value names, itself first; none when it names no scope */
+    private function namesOfScope(mixed $value): array
+    {
+        if ($this->scopeNames === null || !is_string($value) || $value === '') {
+            return [];
+        }
+
+        return array_values(array_unique([$value, ...($this->scopeNames)($value)]));
     }
 
     /**
