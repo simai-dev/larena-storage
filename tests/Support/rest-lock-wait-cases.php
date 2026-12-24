@@ -75,7 +75,7 @@ function restLockWaitCases(Closure $connect, bool $rowLocks): string
     $inside = new ArrayObject();
     /** @var ArrayObject<int, Closure(): mixed> $during what happens once in the middle of the handler's work */
     $during = new ArrayObject();
-    /** @var ArrayObject<int, array{string, array<string, string|null>}> $lines what went to the log */
+    /** @var ArrayObject<int, array{string, array<string, int|string|null>}> $lines what went to the log */
     $lines = new ArrayObject();
     $handlers->register('things.change', static function (array $input) use ($connection, $setting, $inside, $during): array {
         $inside[] = $setting($connection);
@@ -129,9 +129,9 @@ function restLockWaitCases(Closure $connect, bool $rowLocks): string
     $idempotency = new PersistentIdempotencyStore($connection);
     $audit = new SanitizedAuditRecorder($events, $validations);
     $gateway = new AdminApiGateway($registry, new SyncOperationRuntime(new AccessOperationGate($authorizer), new SchemaCapabilityGate($validator, $validations), $audit,
-        new RegisteredOperationDispatcher($handlers, $validations, $idempotency, $outcomes, $validator, $pending, static function (string $message, array $context) use ($lines): void {
+        new RegisteredOperationDispatcher($handlers, $validations, $idempotency, $outcomes, $validator, $pending, new \Larena\Core\Runtime\OperationFailureLog(static function (string $message, array $context) use ($lines): void {
             $lines[] = [$message, $context];
-        }), new DatabaseOperationTransactionBoundary($connection)), new AuthenticatedOperationRateLimiter(new PersistentRateLimiter($connection)),
+        }, 'rest_operation_failed')), new DatabaseOperationTransactionBoundary($connection)), new AuthenticatedOperationRateLimiter(new PersistentRateLimiter($connection)),
         $validations, $outcomes, $pending, $idempotency, $audit, new IdempotencyRequestHasher('test', str_repeat('lock-wait-secret-', 2)), new LockWait($connection));
     $secret = 'ivan@example.test';
     /** @return array{0: int, 1: string|null, 2: bool, 3: float, 4: array<string, mixed>} the status, the refusal, whether it is a replay, the seconds and the data */
