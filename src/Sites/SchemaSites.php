@@ -149,27 +149,21 @@ final readonly class SchemaSites
     }
 
     /**
+     * A record's number says nothing of the record but to whoever reaches it: every refusal is that there is none.
+     *
      * @param PackageSchemaRights::READ|PackageSchemaRights::CREATE|PackageSchemaRights::CHANGE|PackageSchemaRights::ARCHIVE $action
-     * @throws StorageRejected storage_record_unknown; storage_package_schema_rights_undeclared
-     * @throws AccessMutationRejected access_denied: the right the package named is not held
+     * @param string|null $schemaId the schema named beside the record, which the caller has asked assertSchema() about for
+     *        the same action: the record is one of it, or there is none. Without it the record's own schema is asked about
+     * @throws StorageRejected storage_record_unknown
      */
-    public function assertRecord(string $actor, string $recordId, string $action = PackageSchemaRights::READ): void
+    public function assertRecord(string $actor, string $recordId, string $action = PackageSchemaRights::READ, ?string $schemaId = null): void
     {
         if ($this->everywhere($actor)) {
             return;
         }
-        $schemaId = $this->schemasOf([$recordId])[$recordId] ?? null;
-        if ($schemaId === null) {
-            if ($this->worksInTheOnlySite($actor)) {
-                // The operation answers as it does of its own site.
-                return;
-            }
+        $of = $this->schemasOf([$recordId])[$recordId] ?? null;
+        if ($of === null || ($schemaId === null ? !$this->reaches($actor, $of, $action) : $of !== $schemaId)) {
             throw new StorageRejected(self::RECORD_REFUSAL);
-        }
-        try {
-            $this->assertSchema($actor, $schemaId, $action);
-        } catch (StorageRejected $refused) {
-            throw $refused->reasonCode === self::SCHEMA_REFUSAL ? new StorageRejected(self::RECORD_REFUSAL) : $refused;
         }
     }
 

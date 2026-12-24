@@ -37,6 +37,12 @@ final readonly class StoragePublishOnSave
     /** A publication was refused for a reason that has no words of its own. */
     public const REFUSED = 'storage_publication_refused';
 
+    /** Whether the person may publish could not be read: said by the admin's rights, and no refusal of the person. */
+    public const UNREADABLE = 'access_role_rights_unreadable';
+
+    /** The same of a save that was to go out later: no time is set. */
+    public const UNSCHEDULED = 'storage_publication_unscheduled';
+
     /** Saved, and its publication was refused: the new revision waits, with the reason, while the old one is out. */
     public const HELD = 'held';
 
@@ -62,6 +68,8 @@ final readonly class StoragePublishOnSave
         private Closure $execute,
         private ?PublicationReview $review = null,
         private ?SitePageRules $pages = null,
+        /** @var (Closure(): bool)|null whether the rights asked about could not be read: a «no» of $allowed then says nothing of the person */
+        private ?Closure $unreadable = null,
     ) {
     }
 
@@ -74,7 +82,7 @@ final readonly class StoragePublishOnSave
                 $result = $operations->execute($actor, $operation, $input);
 
                 return $result->successful() ? null : $result->decision->reasonCode;
-            }, $review, $pages);
+            }, $review, $pages, static fn (): bool => $operations->unreadable());
     }
 
     public function publication(): StorageSectionPublication
@@ -146,7 +154,8 @@ final readonly class StoragePublishOnSave
     /**
      * Writes and, by the rules above, puts the new revision out (or schedules it for $later, UTC «Y-m-d H:i:s»). A
      * refused publication keeps the save: HELD, with the reason (a page's own refusal, its address, keeps its words;
-     * any other is REFUSED). Whoever may not schedule is refused before anything is written.
+     * any other is REFUSED). When it could not be read whether the person may publish, the save is kept a draft too:
+     * HELD, UNREADABLE (UNSCHEDULED for $later). Whoever may not schedule is refused before anything is written.
      *
      * @param Closure(): int $write the save; answers the record's new revision
      * @param list<string> $written the languages the save wrote
@@ -187,11 +196,16 @@ final readonly class StoragePublishOnSave
      */
     private function written(string $actor, string $schemaId, string $site, Closure $write, array $written, ?string $later): array
     {
-        if ($later !== null && !$this->schedules($actor)) {
-            throw new StorageRejected('storage_publication_schedule_denied');
-        }
-        if ($later === null && !$this->publishesNow($actor, $site)) {
+        if (!($later !== null ? $this->schedules($actor) : $this->publishesNow($actor, $site))) {
+            $unread = ($later !== null || !$this->reviewFirst($site)) && $this->unread();
+            if ($later !== null && !$unread) {
+                throw new StorageRejected('storage_publication_schedule_denied');
+            }
             [$recordId, $revision] = $write();
+            if ($unread) {
+                return ['record_id' => $recordId, 'revision' => $revision, 'outcome' => self::HELD, 'locales' => [],
+                    'reason' => $later === null ? self::UNREADABLE : self::UNSCHEDULED];
+            }
 
             return ['record_id' => $recordId, 'revision' => $revision, 'outcome' => self::SENT, 'locales' => []];
         }
@@ -202,7 +216,11 @@ final readonly class StoragePublishOnSave
             $why = $this->putOut($actor, $schemaId, $recordId, $site, $locale, $revision, $later);
             if ($why !== null) {
                 return ['record_id' => $recordId, 'revision' => $revision, 'outcome' => self::HELD, 'locales' => $out,
-                    'reason' => str_starts_with($why, 'site_') || str_starts_with($why, 'storage_publication_') ? $why : self::REFUSED];
+                    'reason' => match (true) {
+                        $why === self::UNREADABLE => $later === null ? self::UNREADABLE : self::UNSCHEDULED,
+                        str_starts_with($why, 'site_'), str_starts_with($why, 'storage_publication_') => $why,
+                        default => self::REFUSED,
+                    }];
             }
             $out[] = $locale;
         }
@@ -219,10 +237,16 @@ final readonly class StoragePublishOnSave
     public function publishNow(string $actor, string $schemaId, string $recordId, string $site, string $locale, int $revision): ?string
     {
         if (!($this->allowed)($actor, 'storage.publication.publish')) {
-            return 'access_denied';
+            return $this->unread() ? self::UNREADABLE : 'access_denied';
         }
 
         return $this->putOut($actor, $schemaId, $recordId, $site, $locale, $revision, null);
+    }
+
+    /** @phpstan-impure */
+    private function unread(): bool
+    {
+        return $this->unreadable !== null && ($this->unreadable)();
     }
 
     private function putOut(string $actor, string $schemaId, string $recordId, string $site, string $locale, int $revision, ?string $later): ?string

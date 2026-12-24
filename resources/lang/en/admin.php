@@ -20,6 +20,8 @@ return [
         'notice_record_saved' => 'Saved. The record is taken off the site and stays off.',
         'notice_publication_refused' => 'The changes cannot be published.',
         'notice_record_held' => 'Saved, not published: the change waits in «Changes to publish»; the site shows the earlier version.',
+        'notice_record_unread' => 'Saved as a draft. It could not be published, try again.',
+        'notice_record_unscheduled' => 'Saved as a draft. The time of publication is not set, try again.',
         'notice_record_create_published' => 'The record is created and published.',
         'notice_record_create_scheduled' => 'The record is created; it will be published at the time set.',
         'notice_record_create_sent' => 'The record is created as a draft: it appears on the site once it is published.',
