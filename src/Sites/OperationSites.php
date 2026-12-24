@@ -15,6 +15,10 @@ use Larena\Storage\PackageSchemas\PackageSchemaRights;
  * test compares it with operations.yaml.
  *
  * An operation with two targets (a relation, a move, a publication, a binding) asks about both.
+ *
+ * Where an operation names a schema and a record, the record is one of that schema: each of its `records` is of the
+ * schema in the same place of its `schemas`. A record of another schema, one that the person does not reach and one that
+ * is not there are refused alike, storage_record_unknown.
  */
 final readonly class OperationSites
 {
@@ -93,7 +97,7 @@ final readonly class OperationSites
      * An input that is missing or of another type is left to the operation, which refuses it.
      *
      * @throws StorageRejected
-     * @throws \Larena\Access\Exceptions\AccessMutationRejected access_denied: a right a package named is not held
+     * @throws \Larena\Access\Exceptions\AccessMutationRejected access_denied: a right a package named for the schema is not held
      */
     public function assert(OperationDescriptor $descriptor, OperationContext $context): void
     {
@@ -111,8 +115,10 @@ final readonly class OperationSites
                 $this->sites->assertSchema($actor, $reference, $action);
             }
         }
-        foreach (self::named($context, $target['records'] ?? []) as $recordId) {
-            $this->sites->assertRecord($actor, $recordId, $action);
+        foreach ($target['records'] ?? [] as $place => $key) {
+            foreach (self::named($context, [$key]) as $recordId) {
+                $this->sites->assertRecord($actor, $recordId, $action, self::named($context, array_slice($target['schemas'] ?? [], $place, 1))[0] ?? null);
+            }
         }
         foreach (self::named($context, $target['scopes'] ?? []) as $scopeRef) {
             $this->sites->assertScope($actor, $scopeRef);

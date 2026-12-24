@@ -279,6 +279,66 @@ foreach (OperationSites::TARGETS as $operation => $target) {
     }
 }
 
+// ===== A record's number: of a record that is not in the schema named, or that the person does not reach, it is said that there is none. =====
+$connection->table('larena_storage_records')->insert(['record_id' => 'bound', 'schema_id' => 'main.bound']);
+$connection->table('larena_storage_records')->insert(['record_id' => 'claimed', 'schema_id' => 'package.claimed']);
+$said = static function (string $operation, string $actor, array $input) use ($operations): string {
+    try {
+        $operations->assert(new OperationDescriptor(name: $operation, executionMode: OperationExecutionMode::Sync), new OperationContext(actorId: $actor, correlationId: 'corr-record', metadata: $input));
+    } catch (StorageRejected|AccessMutationRejected $refused) {
+        return $refused::class . '|' . $refused->reasonCode . '|' . $refused->getMessage();
+    }
+
+    return 'done';
+};
+$asked = static function (callable $call) use ($connection): int {
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    $call();
+    $connection->disableQueryLog();
+
+    return count($connection->getQueryLog());
+};
+$none = StorageRejected::class . '|storage_record_unknown|storage_record_unknown';
+$numbers = 0;
+foreach ([['scope:main', 'scope:shop'], ['scope:main']] as $siteRefs) {
+    $where = count($siteRefs) . ' sites: ';
+    foreach (OperationSites::TARGETS as $operation => $target) {
+        if (!isset($target['records'])) {
+            continue;
+        }
+        $input = array_fill_keys($target['schemas'] ?? [], 'main.pages') + array_fill_keys($target['records'], 'home') + array_fill_keys($target['scopes'] ?? [], 'site:main');
+        $expect($said($operation, RECORDS_OF_SITE_MAIN, $input) === 'done', $where . $operation);
+        foreach ($target['records'] as $index => $key) {
+            $schema = $target['schemas'][$index] ?? null;
+            foreach (['nobody', 'client'] as $number) {
+                $expect($said($operation, RECORDS_OF_SITE_MAIN, [$key => $number] + $input) === $none, $where . $operation . ' ' . $key . ' ' . $number . ': ' . $said($operation, RECORDS_OF_SITE_MAIN, [$key => $number] + $input));
+            }
+            foreach (['bound' => 'main.bound', 'claimed' => 'package.claimed'] as $number => $of) {
+                $reached = $sites->reaches(RECORDS_OF_SITE_MAIN, $of);
+                $expect($said($operation, RECORDS_OF_SITE_MAIN, [$key => $number] + $input) === ($schema === null && $reached ? 'done' : $none), $where . $operation . ' ' . $key . ' ' . $number);
+            }
+            if ($schema !== null) {
+                // By the same queries.
+                $expect($asked(static fn () => $said($operation, RECORDS_OF_SITE_MAIN, [$key => 'client'] + $input)) === $asked(static fn () => $said($operation, RECORDS_OF_SITE_MAIN, [$key => 'nobody'] + $input)), $where . $operation . ' ' . $key . ': as many queries');
+                // One's own refusal by the right stays one.
+                $expect(str_starts_with($said($operation, RECORDS_OF_SITE_MAIN, [$schema => 'package.clients', $key => 'client'] + $input), AccessMutationRejected::class . '|access_denied|')
+                    || ($target['action'] ?? 'read') !== 'read', $where . $operation . ' of a package schema named, without its right');
+                // The schema left out: the record is asked about by itself.
+                $expect($said($operation, RECORDS_OF_SITE_MAIN, array_diff_key([$key => 'client'] + $input, [$schema => true])) === $none, $where . $operation . ' ' . $key . ' with no schema named');
+            }
+            ++$numbers;
+        }
+        // The rights of a package's schema do not make its record one of another schema.
+        if (isset($target['schemas']) && count($siteRefs) === 2) {
+            $theirs = array_fill_keys($target['schemas'], 'shop.pages') + array_fill_keys($target['records'], 'shop') + array_fill_keys($target['scopes'] ?? [], 'site:shop');
+            $expect($said($operation, 'service:sync', $theirs) === 'done' && $said($operation, 'service:sync', [$target['records'][0] => 'client'] + $theirs) === $none, $operation . ' by one who may read the package\'s records');
+        }
+    }
+}
+$expect($numbers === 2 * array_sum(array_map(static fn (array $target): int => count($target['records'] ?? []), OperationSites::TARGETS)), 'every record an operation names was asked about: ' . $numbers);
+$siteRefs = ['scope:main', 'scope:shop'];
+
 // ===== The tree: three levels of the main site, with a page of the shop hung under it and a reference across. =====
 $relations = new DatabaseRecordRelations($connection);
 $tree = larena_storage_tree_descriptor();
