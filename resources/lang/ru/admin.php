@@ -10,6 +10,7 @@ return [
     // A write another change held back (storage_record_busy): on a card, in a list, on the section's page.
     'record_busy' => 'Не сохранено: запись сейчас меняет кто-то ещё. Повторите.',
     'section' => [
+        'storage_not_found' => 'Хранилище не найдено',
         'confirm_bulk_publish' => 'Опубликовать выбранные записи (:count) на языке :locale?',
         'confirm_bulk_unpublish' => 'Снять с публикации выбранные записи (:count) на языке :locale?',
         'notice_record_publish' => 'Запись опубликована (:locale).',
