@@ -1015,6 +1015,15 @@ return [
     ],
     'first_run' => [
         'site_pages' => 'Structure',
+        // What the first run left undone, with what to do (MainSiteSections).
+        'unfinished' => [
+            'site_pages' => 'The site pages section «Structure» was not made. Make it with: php artisan larena:storage:adopt-site-pages --actor=<administrator>',
+            'site_redirects' => 'The section «Redirects» was not made. Make it with: php artisan larena:storage:site-redirects --actor=<administrator>',
+            'site_pages_archived' => 'The site pages section «Structure» is in the archive. If the site needs it, restore it in «Storage».',
+            'site_redirects_archived' => 'The section «Redirects» is in the archive. If the site needs it, restore it in «Storage».',
+            'site_home' => 'The home page was not published. Publish it in the site pages section.',
+            'site_demo_data' => 'The demo data was not installed. Install it with: php artisan larena:storage:demo --actor=<administrator> --scope=<site scope>',
+        ],
         // The page content fields the site pages get (SitePagesStorage::CONTENT_FIELDS) and content_mode's options.
         'site_page_fields' => [
             'seo_title' => 'Window title', 'seo_description' => 'Description for search engines', 'canonical' => 'Canonical address', 'noindex' => 'Keep out of search engines',

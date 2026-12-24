@@ -142,6 +142,7 @@ use Larena\Storage\BlockDocuments\StorageBackedBlockDocumentService;
 use Larena\Storage\BlockDocuments\UnavailableBlockDocumentFileInspector;
 use Larena\Core\Contracts\FirstRunContributor;
 use Larena\Core\Starter\ScopeBaselineInstaller;
+use Larena\Storage\FirstRun\MainSiteSections;
 use Larena\Storage\FirstRun\SiteFirstRunContributor;
 use Larena\Storage\Demo\StorageDemoData;
 use Larena\Storage\FirstRun\NewSiteStorages;
@@ -186,6 +187,7 @@ use Larena\Storage\Runtime\StarterStructureRoles;
 use Larena\Storage\Runtime\StructureRoleDependencies;
 use Larena\Storage\Runtime\StructureRoleOperationHandlers;
 use Larena\Storage\Runtime\NullStorageSecurityEventSink;
+use Larena\Storage\Runtime\StorageScopeRefs;
 use Larena\Storage\Runtime\VersionedStorage;
 use Larena\Storage\SchemaEvolution\DatabaseStorageSchemaEvolution;
 use Larena\Storage\SchemaEvolution\StorageFieldChangeJob;
@@ -469,13 +471,29 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound('translator') ? $app->make('translator') : null,
             $app->bound(ExceptionHandler::class) ? $app->make(ExceptionHandler::class) : null,
             static fn (string $actor, string $locale): array => $app->make(SitePagesStorage::class)->adopt($actor, null, $locale),
-            static fn (string $actor, string $locale): array => $app->make(SiteRedirectsStorage::class)->create($actor, null, $locale),
+            static function (string $actor, string $locale) use ($app): void {
+                // A site that was refused its storage is said in the receipt, not thrown: here it is a failure like any other.
+                foreach ($app->make(SiteRedirectsStorage::class)->create($actor, null, $locale)['sites'] as $receipt) {
+                    if (($receipt['state'] ?? null) === SiteRedirectsStorage::REFUSED) {
+                        throw new StorageRejected((string) ($receipt['reason_code'] ?? 'storage_site_redirects_failed'));
+                    }
+                }
+            },
             static function (string $actor, string $recordId, string $locale) use ($app): void {
                 $revision = $app->make(DatabaseManager::class)->connection()->table('larena_storage_records')
                     ->where('schema_id', StarterSite::SCHEMA_ID)->where('record_id', $recordId)->value('current_revision');
                 $app->make(PublicationLifecycle::class)->publish(StarterSite::SCHEMA_ID, $recordId,
                     $app->make(ScopeBaselineInstaller::class)->defaultSiteRef()->toString(), $locale, (int) $revision, $actor);
             },
+            static fn (string $code): string => $app->make(MainSiteSections::class)->sentence($code),
+        ));
+        // Which of the main site's sections are missing: the check of an installation asks.
+        $this->app->bind(MainSiteSections::class, static fn (Application $app): MainSiteSections => new MainSiteSections(
+            $app->make(DatabaseManager::class)->connection(),
+            $app->make(StructureRoleRegistry::class),
+            $app->make(SiteRedirectRules::class),
+            $app->make(ScopeBaselineInstaller::class)->defaultSiteRef(),
+            $app->bound('translator') ? $app->make('translator') : null,
         ));
         $this->app->tag(SiteFirstRunContributor::class, FirstRunContributor::class);
         // A new site's storages («Создать сайт», sites plan step 2.9): its pages, a Home page and its redirects.
@@ -1489,6 +1507,8 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (): ?\Larena\Storage\Contracts\CompositionWriteCheck => $app->bound(\Larena\Storage\Contracts\CompositionWriteCheck::class)
                 ? $app->make(\Larena\Storage\Contracts\CompositionWriteCheck::class)
                 : null,
+            // A record may name its site by either of the site's names.
+            static fn (string $scopeRef): array => StorageScopeRefs::namesOf($app, $scopeRef),
         );
     }
 

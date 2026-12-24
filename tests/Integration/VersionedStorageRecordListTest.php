@@ -432,6 +432,46 @@ try {
     );
     recordListExpect(in_array('storage.record.list', $authorizer->operations, true), 'list did not request its exact Access operation');
 
+    // A site has two names, and a record's `scope_ref` keeps either: the list limited to the site holds both, and no other's.
+    $limited = new class implements QueryScopeProvider {
+        public function supports(string $resourceType, string $operation): bool
+        {
+            return true;
+        }
+
+        public function scope(array $query, string $actor, string $operation, array $context = []): array
+        {
+            return ['filters' => ['scope_ref' => ['operator' => 'eq', 'value' => 'scope:main']], 'schema_id' => $query['schema_id'] ?? null];
+        }
+
+        public function explain(string $resourceType, string $actor, string $operation, array $context = []): AccessDecision
+        {
+            return AccessDecision::allow($operation, $actor, 'storage.scope:main', 'record_list_scope_resolved');
+        }
+    };
+    $listing = static fn (?Closure $names): VersionedStorage => new VersionedStorage($connection, PropertyTypeRegistry::builtIns(), new RecordListAuthorizer(),
+        new AuditEventPipeline(new DefaultAuditRedactor(), [new RecordListAuditSink()]), $limited, 's-storage-01-test-cursor-key-32-bytes-minimum', scopeNames: $names);
+    // As core answers: both names of the scope a name belongs to, none for a name it does not know.
+    $registry = static fn (string $scope): array => match (true) {
+        in_array($scope, ['scope:main', 'site:main'], true) => ['scope:main', 'site:main'],
+        in_array($scope, ['scope:other', 'site:other'], true) => ['scope:other', 'site:other'],
+        default => [],
+    };
+    $both = $listing($registry);
+    $placed = $both->registerSchemaVersion(['schema_id' => 'inventory.placed', 'owner_package' => 'larena/storage', 'fields' => [['key' => 'scope_ref', 'type' => 'string',
+        'type_version' => 1, 'required' => true, 'visibility' => 'public', 'constraints' => ['min_length' => 1, 'max_length' => 40]]]], null, 'actor:writer')->ref;
+    foreach (['site:main', 'scope:main', 'site:other', 'scope:other', 'scope:unknown'] as $number => $name) {
+        $both->create('placed:' . $number, $placed, ['scope_ref' => $name], 'actor:writer');
+    }
+    $namesOf = static function (VersionedStorage $storage): array {
+        $names = array_map(static fn ($item): string => (string) $item->values['scope_ref'], $storage->listCurrentRecords(new StorageRecordListQuery('inventory.placed'), 'actor:reader')->items);
+        sort($names);
+
+        return $names;
+    };
+    recordListExpect($namesOf($both) === ['scope:main', 'site:main'], 'a record under the other name of the site was not listed');
+    recordListExpect($namesOf($listing(null)) === ['scope:main'], 'a scope of one name takes the other');
+
     $auditJson = json_encode($sink->events, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     foreach (['SECRET_ALPHA_ONE', 'SECRET_ALPHA_TWO', 'SECRET_BETA', 'SECRET_UPDATED', 'PROTECTED_SCOPE_ALPHA', 'PROTECTED_SCOPE_BETA', 'PROTECTED_SCOPE_SENTINEL'] as $privateValue) {
         recordListExpect(!str_contains($auditJson, $privateValue), 'private value leaked into Audit diagnostics');

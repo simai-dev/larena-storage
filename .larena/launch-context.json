@@ -642,7 +642,9 @@
     "tests/Admin/StorageRecordBusyTest.php",
     "tests/Support/held-record.php",
     "tests/Support/schema-list-scope-cases.php",
-    "tests/Integration/RecordRestListInBodyTest.php"
+    "tests/Integration/RecordRestListInBodyTest.php",
+    "src/FirstRun/MainSiteSections.php",
+    "tests/Integration/VersionedStorageRecordListTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

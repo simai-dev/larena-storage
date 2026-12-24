@@ -47,4 +47,19 @@ final readonly class StorageScopeRefs
 
         return is_string($data) && $data !== '' ? $data : $reference;
     }
+
+    /**
+     * Both names of a scope core knows, its own and the one its data carries; none for one it does not know.
+     *
+     * @return list<string>
+     */
+    public static function namesOf(Container $app, string $reference): array
+    {
+        if (!interface_exists(ScopeRefResolver::class) || !$app->bound(ScopeRefResolver::class)) {
+            return [];
+        }
+        $scope = $app->make(ScopeRefResolver::class)->resolve($reference);
+
+        return $scope === null ? [] : array_values(array_unique([$scope->dataRef(), $scope->ref->toString()]));
+    }
 }
