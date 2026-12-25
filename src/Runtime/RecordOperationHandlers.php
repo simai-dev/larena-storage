@@ -254,7 +254,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         if ($area !== null) {
             $descriptor->name === 'storage.record.update'
                 ? $area->assertOpen($context->actorId, $schema->schemaId, $this->string($context, 'record_id'), $narrowed)
-                : $area->assertStorageOpen($context->actorId, $schema->schemaId);
+                : $area->assertStorageOpen($context->actorId, $schema->schemaId, $narrowed);
         }
 
         $written = match ($descriptor->name) {
@@ -424,7 +424,7 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         $recordIds = null;
         $narrowed = 'storage.workbench.record.list';
         if ($this->area?->isLimited($context->actorId, $narrowed) === true) {
-            $recordIds = $this->area->openRecords($context->actorId, $schemaId);
+            $recordIds = $this->area->openRecords($context->actorId, $schemaId, $narrowed);
             if ($recordIds === []) {
                 return ['records' => [], 'page' => $page, 'limit' => $limit, 'total' => 0, 'total_exact' => true, 'has_more' => false]
                     + self::referenceCounts($referenceRecords === null ? null : array_fill_keys(array_filter($referenceRecords, 'is_string'), 0));

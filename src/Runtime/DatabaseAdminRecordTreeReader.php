@@ -311,7 +311,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
      */
     private function openFor(string $actor, string $schemaId): ?array
     {
-        $open = $this->area?->openRecords($actor, $schemaId);
+        $open = $this->area === null || $this->area->isWhole($actor, 'storage.record.read')
+            ? null : $this->area->openRecords($actor, $schemaId, 'storage.workbench.record.list');
         $this->authorizer->assertAllowed($actor, $open === null ? 'storage.record.read' : 'storage.workbench.record.list');
         // Every read of the tree comes here first: through another server's short token a closed schema is refused.
         $this->shortTokenSchemas->assertReachable($actor, $schemaId);

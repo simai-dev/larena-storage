@@ -138,6 +138,90 @@ assert($ofActor->count([$waiting[0]['site']]) === 0 && $ofActor->count([$waiting
 assert((new StoragePublicationQueue($connection, static fn (string $site): bool => false))->pending([$waiting[0]['site']]) === []);
 assert((new StoragePublicationQueue($connection, static fn (string $site): bool => $site === $waiting[0]['site']))->count([$waiting[0]['site'], 'site:elsewhere']) === 1);
 assert($queue->pending(['site:other']) === []);
+// The records open to the person: all (null), the pages named with those under them, or none; the limit counts what is
+// open. The number is the list's length, whoever asks. An answer that could not be read is no empty list.
+if (!$connection->getSchemaBuilder()->hasTable('larena_storage_record_relations')) {
+    (require __DIR__ . '/../../database/migrations/platform/2026_09_27_000001_create_larena_storage_record_relations_table.php')->up();
+}
+$openTo = static fn (?array $roots, ?array $schemas = null): StoragePublicationQueue => new StoragePublicationQueue($connection, static fn (): bool => true,
+    static fn (?string $actor): ?array => $actor !== 'user:reader' ? ['schemas' => [], 'roots' => []] : ($roots === null ? null : ['schemas' => $schemas ?? [$schemaId], 'roots' => $roots]));
+$listed = static function (StoragePublicationQueue $queue, string $actor = 'user:reader'): array {
+    $rows = array_column($queue->pending(['site:main'], actor: $actor), 'record_id');
+    assert($queue->count(['site:main'], $actor) === count($rows));
+
+    return $rows;
+};
+assert($listed($openTo(null)) === [$page->recordId] && $listed($openTo([$page->recordId])) === [$page->recordId]);
+assert($listed($openTo([])) === [] && $listed($openTo(['record-' . str_repeat('0', 32)])) === [] && $listed($openTo(null), 'user:someone') === []);
+// Another storage's page of the same number, and a number of another form, open nothing.
+assert($listed($openTo([$page->recordId], ['elsewhere'])) === [] && $listed($openTo([$page->recordId], [])) === []);
+foreach (['', '%', 'record-%', '_', $page->recordId . '%'] as $form) {
+    assert($listed($openTo([$form])) === []);
+}
+$make = static function (string $title) use ($workbench, $scope, $schemaId, $lifecycle, $admin): string {
+    $made = $workbench->createRecord($scope, 'workbench.pages', ['title' => $title, 'slug' => 'page-' . bin2hex(random_bytes(4))], $admin);
+    $lifecycle->publish($schemaId, $made->recordId, 'site:main', 'ru', $made->revision, $admin);
+    $workbench->updateRecord($scope, 'workbench.pages', $made->recordId, $made->revision, ['title' => $title . ' новая', 'slug' => 'p-' . $made->recordId], $admin);
+
+    return $made->recordId;
+};
+$second = $make('Вторая');
+$connection->table('larena_storage_records')->where('record_id', $page->recordId)->update(['updated_at' => '2020-01-01 00:00:00']);
+assert($listed($openTo([$page->recordId, $second])) === [$second, $page->recordId]);
+assert(array_column($openTo([$page->recordId, $second])->pending(['site:main'], 1, 'user:reader'), 'record_id') === [$second]);
+assert(array_column($openTo([$page->recordId])->pending(['site:main'], 1, 'user:reader'), 'record_id') === [$page->recordId]);
+// Under a page: by the whole way up, at any depth, and only along an active place in the pages' tree.
+$deep = $make('Глубокая');
+$place = static function (string $record, string $parent, string $path) use ($connection, $schemaId): void {
+    $connection->table('larena_storage_record_relations')->insert(['relation_id' => 'site_tree_parent|' . $record . '|' . $parent, 'relation_key' => 'site_tree_parent',
+        'schema_id' => $schemaId, 'from_record_id' => $record, 'to_record_id' => $parent, 'kind' => 'tree_parent', 'tree_child_key' => $record, 'path' => $path,
+        'depth' => substr_count($path, '/') + 1, 'order_index' => 0, 'delete_policy' => 'restrict', 'status' => 'active', 'created_by' => 'user:test',
+        'created_at' => '2026-12-01 00:00:00', 'updated_at' => '2026-12-01 00:00:00']);
+};
+$place($second, $page->recordId, $page->recordId . '/' . $second);
+$place($deep, $second, $page->recordId . '/' . $second . '/' . $deep);
+$sorted = static function (array $ids): array {
+    sort($ids);
+
+    return $ids;
+};
+assert($sorted($listed($openTo([$page->recordId]))) === $sorted([$page->recordId, $second, $deep]));
+assert($sorted($listed($openTo([$second]))) === $sorted([$second, $deep]) && $listed($openTo([$deep])) === [$deep]);
+$connection->table('larena_storage_record_relations')->where('from_record_id', $deep)->update(['status' => 'detached']);
+assert($listed($openTo([$second])) === [$second]);
+// A list reads the heads in one query and the titles together; the number is one query. Whatever waits.
+$titles = array_column($openTo(null)->pending(['site:main'], actor: 'user:reader'), 'title', 'record_id');
+assert($titles[$second] === 'Вторая новая' && $titles[$deep] === 'Глубокая новая');
+$heads = $openTo(null)->heads(['site:main'], actor: 'user:reader');
+$fields = static fn (array $row): array => array_keys($row);
+assert(count($heads) === 3 && !in_array('title', $fields($heads[0]), true) && $openTo(null)->titled($heads) === $openTo(null)->pending(['site:main'], actor: 'user:reader'));
+$queries = static function (Closure $ask) use ($connection): int {
+    $connection->flushQueryLog();
+    $connection->enableQueryLog();
+    $ask();
+    $connection->disableQueryLog();
+
+    return count($connection->getQueryLog());
+};
+$few = [$queries(static fn (): int => $openTo([$page->recordId])->count(['site:main'], 'user:reader')),
+    $queries(static fn (): array => $openTo([$page->recordId])->pending(['site:main'], actor: 'user:reader'))];
+$more = array_map(static fn (int $i): string => $make('Ещё ' . $i), range(1, 30));
+foreach ($more as $record) {
+    $place($record, $page->recordId, $page->recordId . '/' . $record);
+}
+assert(count($listed($openTo([$page->recordId]))) === 32);
+assert($few === [$queries(static fn (): int => $openTo([$page->recordId])->count(['site:main'], 'user:reader')),
+    $queries(static fn (): array => $openTo([$page->recordId])->pending(['site:main'], actor: 'user:reader'))]);
+$failed = false;
+try {
+    (new StoragePublicationQueue($connection, static fn (): bool => true, static fn (): array => throw new RuntimeException('unread')))->pending(['site:main']);
+} catch (RuntimeException) {
+    $failed = true;
+}
+assert($failed);
+foreach ([$second, $deep, ...$more] as $record) {
+    $lifecycle->publish($schemaId, $record, 'site:main', 'ru', 2, $admin);
+}
 // The editor cannot publish it from the queue; the administrator does.
 assert($saver->publishNow($editor, $schemaId, $page->recordId, 'site:main', 'ru', 5) === 'access_denied');
 assert($saver->publishNow($admin, $schemaId, $page->recordId, 'site:main', 'ru', 5) === null);

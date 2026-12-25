@@ -290,17 +290,11 @@ final class StorageServiceProvider extends ServiceProvider
         // The records a person limited to spaces works on (stage «Э1»), one for the workbench, the tree's and the
         // publication's operations and the document port: the area of each operation from access.
         $this->app->singleton(SpaceRecordArea::class, static fn (Application $app): SpaceRecordArea => new SpaceRecordArea(
-            static fn (string $actor, ?string $operation = null): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor, $operation),
+            static fn (string $actor, string $operation): AdminArea => $app->make(EffectiveAccessReader::class)->adminArea($actor, $operation),
             $app->make(SitePageTree::class),
             $app->make(DatabaseScopeRegistry::class),
-            static function (string $actor, ?string $operation) use ($app): bool {
-                if (!$app->bound(NodeGrantReader::class)) {
-                    return false;
-                }
-                $grants = $app->make(NodeGrantReader::class);
-
-                return $operation === null ? $grants->roleCodesForSubject($actor) !== [] : $grants->allowsThroughNodeGrants($actor, $operation);
-            },
+            static fn (string $actor, string $operation): bool => $app->bound(NodeGrantReader::class)
+                && $app->make(NodeGrantReader::class)->allowsThroughNodeGrants($actor, $operation),
         ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {

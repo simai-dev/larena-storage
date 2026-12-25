@@ -293,7 +293,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     public function menuStructures(string $actor): array
     {
         try {
-            $state = $this->snapshot($actor, null, ['surface' => self::SURFACE]);
+            // The rows need no buttons: none of the person's rights on a storage is asked for them.
+            $state = $this->snapshot($actor, null, ['surface' => self::SURFACE, 'permissions' => []]);
         } catch (Throwable) {
             return [];
         }
