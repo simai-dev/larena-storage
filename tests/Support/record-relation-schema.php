@@ -19,8 +19,15 @@ function larena_storage_relation_connection(): Connection
     $capsule = new Capsule();
     $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
     $connection = $capsule->getConnection();
+    larena_storage_relation_table($connection);
 
-    $connection->getSchemaBuilder()->create('larena_storage_record_relations', static function (Blueprint $table): void {
+    return $connection;
+}
+
+function larena_storage_relation_table(Connection $connection): void
+{
+    $pathIndex = $connection->getDriverName() === 'mysql' ? 'path(191)' : 'path';
+    $connection->getSchemaBuilder()->create('larena_storage_record_relations', static function (Blueprint $table) use ($pathIndex): void {
         $table->string('relation_id', 190)->primary();
         $table->string('relation_key', 64);
         $table->string('schema_id', 120);
@@ -40,10 +47,8 @@ function larena_storage_relation_connection(): Connection
         $table->unique(['relation_key', 'tree_child_key'], 'storage_relations_key_child_uq');
         $table->index(['relation_key', 'to_record_id', 'order_index'], 'storage_relations_parent_order_idx');
         $table->index(['schema_id', 'kind'], 'storage_relations_schema_kind_idx');
-        $table->index(['path'], 'storage_relations_path_idx');
+        $table->rawIndex($pathIndex, 'storage_relations_path_idx');
     });
-
-    return $connection;
 }
 
 function larena_storage_tree_descriptor(

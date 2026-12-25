@@ -26,7 +26,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Runtime\DatabaseLocalizedValues;
 use Larena\Storage\Runtime\DatabaseStorageWorkbench;
 use Larena\Storage\Runtime\RecordWriteRules;
-use Larena\Storage\Runtime\RelationPath;
+use Larena\Storage\Runtime\RelationTreePaths;
 use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\DocumentPort\DatabaseDocumentPortStore;
 use Larena\Storage\FirstRun\SitePagesStorage;
@@ -600,13 +600,7 @@ final class StorageSitePackImporter
         $depth = (int) $relation['depth'];
         $child = null;
         if (RelationKind::tryFrom($kind)?->isTree() === true) {
-            $parent = $this->database->table(self::RELATIONS)
-                ->where('relation_key', $key)
-                ->where('tree_child_key', $to)
-                ->first(['path']);
-            $parentPath = $parent instanceof stdClass && is_string($parent->path) && $parent->path !== ''
-                ? RelationPath::parse($parent->path)
-                : RelationPath::root($to);
+            $parentPath = (new RelationTreePaths($this->database))->pathOf($key, $to);
             if ($parentPath->contains($from)) {
                 $counts['relations_dropped'] = ($counts['relations_dropped'] ?? 0) + 1;
 
@@ -641,6 +635,10 @@ final class StorageSitePackImporter
             'created_at' => $now,
             'updated_at' => $now,
         ]);
+        if ($inserted === 1 && isset($childPath)) {
+            // The pack may give the records below before the one above them: they follow it.
+            (new RelationTreePaths($this->database))->rewriteBelow($key, $from, $childPath, $now);
+        }
         $counts[$inserted === 1 ? 'relations' : 'relations_dropped'] = ($counts[$inserted === 1 ? 'relations' : 'relations_dropped'] ?? 0) + 1;
 
         return $counts;

@@ -152,17 +152,18 @@ final readonly class SitePageTree
     }
 
     /**
-     * The pages under a page, at most $limit.
+     * The pages under a page, the nearest to it first; at most $limit when one is given.
      *
      * @return list<string>
      */
-    public function descendants(string $schemaId, string $recordId, int $limit): array
+    public function descendants(string $schemaId, string $recordId, ?int $limit = null): array
     {
         $path = $this->edges($schemaId)->where('from_record_id', $recordId)->value('path');
         $prefix = (is_string($path) && $path !== '' ? RelationPath::parse($path) : RelationPath::root($recordId))->descendantPrefix();
 
         return array_values(array_map('strval', $this->edges($schemaId)->where('path', 'like', $prefix . '%')
-            ->limit($limit)->pluck('from_record_id')->all()));
+            ->orderBy('depth')->orderBy('order_index')->orderBy('from_record_id')
+            ->when($limit !== null, static fn ($query) => $query->limit((int) $limit))->pluck('from_record_id')->all()));
     }
 
     /** The top-level page whose current slug is `home`, the site's Home once published. */
@@ -363,6 +364,36 @@ final readonly class SitePageTree
         }
 
         return $places;
+    }
+
+    /**
+     * Where the pages of $recordIds are published, at once: each site and language with those out in it, in the
+     * order they were given.
+     *
+     * @param list<string> $recordIds
+     * @return list<array{site: string, locale: string, records: list<string>}>
+     */
+    public function publishedAt(string $schemaId, array $recordIds): array
+    {
+        $places = [];
+        foreach (array_chunk($recordIds, self::BATCH) as $chunk) {
+            foreach ($this->database->table(DatabasePublicationLifecycle::STATES_TABLE)
+                ->where('schema_id', $schemaId)->whereIn('record_id', $chunk)
+                ->where('state', PublicationStateValue::Published->value)
+                ->orderBy('scope_ref')->orderBy('locale')->orderBy('record_id')
+                ->get(['scope_ref', 'locale', 'record_id']) as $row) {
+                $key = $row->scope_ref . "\n" . $row->locale;
+                $places[$key] ??= ['site' => (string) $row->scope_ref, 'locale' => (string) $row->locale, 'records' => []];
+                $places[$key]['records'][] = (string) $row->record_id;
+            }
+        }
+        $order = array_flip($recordIds);
+        foreach ($places as &$place) {
+            usort($place['records'], static fn (string $a, string $b): int => $order[$a] <=> $order[$b]);
+        }
+        unset($place);
+
+        return array_values($places);
     }
 
     /** How many times the site's addresses changed with no publication of the pages concerned; see the table's migration. */

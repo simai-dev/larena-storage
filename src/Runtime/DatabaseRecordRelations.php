@@ -94,50 +94,41 @@ final class DatabaseRecordRelations implements RecordRelations
 
         $path = null;
         $depth = 0;
-
-        if ($descriptor->kind->isTree()) {
-            $parent = $this->treeEdgeForChild($descriptor->relationKey, $toRecordId);
-            $parentPath = $parent === null
-                ? RelationPath::root($toRecordId)
-                : RelationPath::parse((string) $parent->path);
-
-            if ($parentPath->contains($fromRecordId)) {
-                throw new RelationRejected('cycle_detected', 'A record cannot become its own ancestor.');
-            }
-
-            if ($parent !== null && $parent->schemaId !== $schemaId) {
-                throw new RelationRejected('cross_schema_parent', 'A tree parent must live in the same schema.');
-            }
-
-            $childPath = $parentPath->child($fromRecordId);
-            $path = $childPath->toString();
-            $depth = $childPath->depth();
-        }
-
+        $order = 0;
         $now = $this->now();
-        $order = $orderIndex ?? $this->nextOrderIndex($descriptor->relationKey, $toRecordId);
 
         try {
-            $this->connection->transaction(fn () => $this->insertAudited($relationId, $descriptor, $schemaId, $fromRecordId, $toRecordId, $actorId, $correlationId, [
-                'relation_id' => $relationId,
-                'relation_key' => $descriptor->relationKey,
-                'schema_id' => $schemaId,
-                'from_record_id' => $fromRecordId,
-                'to_record_id' => $toRecordId,
-                'kind' => $descriptor->kind->value,
-                // NULL for a reference, the child id for a tree edge: this column
-                // is the single-parent guarantee.
-                'tree_child_key' => $descriptor->kind->isTree() ? $fromRecordId : null,
-                'path' => $path,
-                'depth' => $depth,
-                'order_index' => $order,
-                'delete_policy' => $descriptor->deletePolicy->value,
-                'status' => RelationStatus::Active->value,
-                'created_by' => $actorId,
-                'correlation_id' => $correlationId,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]));
+            $this->connection->transaction(function () use ($relationId, $descriptor, $schemaId, $fromRecordId, $toRecordId, $actorId, $orderIndex, $correlationId, $now, &$path, &$depth, &$order): void {
+                $below = [];
+                if ($descriptor->kind->isTree()) {
+                    $placed = $this->placeUnder($descriptor->relationKey, $schemaId, $fromRecordId, $toRecordId);
+                    $path = $placed->toString();
+                    $depth = $placed->depth();
+                    // The record may have a branch of its own already: it comes along.
+                    $below = $this->paths()->rewriteBelow($descriptor->relationKey, $fromRecordId, $placed, $now);
+                }
+                $order = $orderIndex ?? $this->nextOrderIndex($descriptor->relationKey, $toRecordId);
+                $this->insertAudited($relationId, $descriptor, $schemaId, $fromRecordId, $toRecordId, $actorId, $correlationId, [
+                    'relation_id' => $relationId,
+                    'relation_key' => $descriptor->relationKey,
+                    'schema_id' => $schemaId,
+                    'from_record_id' => $fromRecordId,
+                    'to_record_id' => $toRecordId,
+                    'kind' => $descriptor->kind->value,
+                    // NULL for a reference, the child id for a tree edge: this column
+                    // is the single-parent guarantee.
+                    'tree_child_key' => $descriptor->kind->isTree() ? $fromRecordId : null,
+                    'path' => $path,
+                    'depth' => $depth,
+                    'order_index' => $order,
+                    'delete_policy' => $descriptor->deletePolicy->value,
+                    'status' => RelationStatus::Active->value,
+                    'created_by' => $actorId,
+                    'correlation_id' => $correlationId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $below);
+            });
         } catch (Throwable $failure) {
             if (DatabaseFailure::isUnique($failure)) {
                 // Which unique index fired tells the caller what they did.
@@ -278,36 +269,14 @@ final class DatabaseRecordRelations implements RecordRelations
         $edge = $this->treeEdgeForChild($relationKey, $recordId)
             ?? throw new RelationRejected('unknown_relation', 'The record has no tree edge for this relation.');
 
+        $schemaId = $edge->schemaId;
         if ($newParentRecordId === $recordId) {
             throw new RelationRejected('cycle_detected', 'A record cannot become its own parent.');
         }
 
-        $currentPath = RelationPath::parse((string) $edge->path);
-
-        $newPath = $currentPath;
-        if ($newParentRecordId === null) {
-            // Becoming a root: the path is the record itself.
-            $newPath = RelationPath::root($recordId);
-        } else {
-            $parentEdge = $this->treeEdgeForChild($relationKey, $newParentRecordId);
-            $parentPath = $parentEdge === null
-                ? RelationPath::root($newParentRecordId)
-                : RelationPath::parse((string) $parentEdge->path);
-
-            if ($parentPath->contains($recordId)) {
-                throw new RelationRejected('cycle_detected', 'A record cannot be moved into its own subtree.');
-            }
-
-            if ($parentEdge !== null && $parentEdge->schemaId !== $edge->schemaId) {
-                throw new RelationRejected('cross_schema_parent', 'A tree parent must live in the same schema.');
-            }
-            $this->assertParent($edge->schemaId, $recordId, $newParentRecordId);
-
-            $newPath = $parentPath->child($recordId);
-        }
-
-        $this->assertWritable($edge->schemaId, $recordId, ...($newParentRecordId === null ? [] : [$newParentRecordId]));
-        $this->listener()?->placing($relationKey, $edge->schemaId, $recordId, $newParentRecordId);
+        $this->assertParent($schemaId, $recordId, $newParentRecordId);
+        $this->assertWritable($schemaId, $recordId, ...($newParentRecordId === null ? [] : [$newParentRecordId]));
+        $this->listener()?->placing($relationKey, $schemaId, $recordId, $newParentRecordId);
 
         $moved = [];
 
@@ -315,15 +284,17 @@ final class DatabaseRecordRelations implements RecordRelations
             $relationKey,
             $recordId,
             $newParentRecordId,
-            $edge,
-            $currentPath,
-            $newPath,
+            $schemaId,
             $orderIndex,
             $actorId,
             $correlationId,
             &$moved,
         ): void {
             $now = $this->now();
+            $newPath = $this->placeUnder($relationKey, $schemaId, $recordId, $newParentRecordId);
+            // The edge as it is now: somebody else may have moved the record since the call began.
+            $edge = $this->treeEdgeForChild($relationKey, $recordId, true)
+                ?? throw new RelationRejected('unknown_relation', 'The record has no tree edge for this relation.');
             $order = $orderIndex ?? $this->nextOrderIndex($relationKey, $newParentRecordId ?? $recordId);
 
             // The identity encodes the parent, so a move rewrites it too. Leaving
@@ -342,33 +313,15 @@ final class DatabaseRecordRelations implements RecordRelations
                     'path' => $newPath->toString(),
                     'depth' => $newPath->depth(),
                     'order_index' => $order,
+                    // A record detached from a deleted parent is in the tree again once it is put under another one.
+                    'status' => $newParentRecordId === null ? $edge->status->value : RelationStatus::Active->value,
                     'created_by' => $edge->createdBy ?? $actorId,
                     'correlation_id' => $correlationId,
                     'updated_at' => $now,
                 ]);
 
-            // Every descendant keeps its position relative to the moved record, so
-            // the rewrite is a prefix swap and sibling order is untouched.
-            $descendants = $this->connection->table(self::TABLE)
-                ->where('relation_key', $relationKey)
-                ->where('kind', RelationKind::TreeParent->value)
-                ->where('path', 'like', $currentPath->descendantPrefix() . '%')
-                ->orderBy('depth')
-                ->get();
-
-            foreach ($descendants as $row) {
-                $row = (array) $row;
-                $suffix = substr((string) $row['path'], strlen($currentPath->descendantPrefix()));
-                $rewritten = RelationPath::parse($newPath->toString() . RelationPath::SEPARATOR . $suffix);
-
-                $this->connection->table(self::TABLE)
-                    ->where('relation_id', $row['relation_id'])
-                    ->update([
-                        'path' => $rewritten->toString(),
-                        'depth' => $rewritten->depth(),
-                        'updated_at' => $now,
-                    ]);
-            }
+            // Every record below keeps its place relative to the moved one; sibling order is untouched.
+            $this->paths()->rewriteBelow($relationKey, $recordId, $newPath, $now);
 
             $moved = $this->connection->table(self::TABLE)
                 ->where('relation_key', $relationKey)
@@ -392,7 +345,7 @@ final class DatabaseRecordRelations implements RecordRelations
             ]);
         });
 
-        $this->listener()?->placed($relationKey, $edge->schemaId, $recordId, $newParentRecordId, $actorId, $correlationId);
+        $this->listener()?->placed($relationKey, $schemaId, $recordId, $newParentRecordId, $actorId, $correlationId);
 
         return $this->page($moved, $this->budget(null), null);
     }
@@ -424,7 +377,9 @@ final class DatabaseRecordRelations implements RecordRelations
             ->where('kind', RelationKind::TreeParent->value)
             ->where('path', 'like', ($edge === null ? $recordId : (string) $edge->path) . RelationPath::SEPARATOR . '%');
 
-        $descendantCount = $edge === null ? 0 : $descendantQuery()->count();
+        // A record at the top of its tree may have no edge of its own and records under it all the same.
+        $descendantCount = $descendantQuery()->count();
+        $treeSchemaId = $edge === null ? $descendantQuery()->value('schema_id') : $edge->schemaId;
 
         if ($policy === RelationDeletePolicy::Restrict && $descendantCount > 0) {
             throw new RelationRejected(
@@ -439,7 +394,6 @@ final class DatabaseRecordRelations implements RecordRelations
         $this->connection->transaction(function () use (
             $relationKey,
             $recordId,
-            $edge,
             $policy,
             $descendantQuery,
             $actorId,
@@ -449,7 +403,7 @@ final class DatabaseRecordRelations implements RecordRelations
         ): void {
             $now = $this->now();
 
-            if ($policy === RelationDeletePolicy::Cascade && $edge !== null) {
+            if ($policy === RelationDeletePolicy::Cascade) {
                 foreach ($descendantQuery()->get() as $row) {
                     $removed[] = (string) ((array) $row)['from_record_id'];
                 }
@@ -457,7 +411,7 @@ final class DatabaseRecordRelations implements RecordRelations
                 $descendantQuery()->delete();
             }
 
-            if ($policy === RelationDeletePolicy::Detach && $edge !== null) {
+            if ($policy === RelationDeletePolicy::Detach) {
                 // The descendants stay reachable: only the edge to the removed
                 // record is detached, and each former child becomes a root.
                 $children = $this->connection->table(self::TABLE)
@@ -496,8 +450,8 @@ final class DatabaseRecordRelations implements RecordRelations
                 ->delete();
         });
 
-        if ($edge !== null) {
-            $this->listener()?->removed($relationKey, $edge->schemaId);
+        if (is_string($treeSchemaId)) {
+            $this->listener()?->removed($relationKey, $treeSchemaId);
         }
 
         return [
@@ -544,12 +498,12 @@ final class DatabaseRecordRelations implements RecordRelations
     }
 
     /** @phpstan-impure */
-    private function treeEdgeForChild(string $relationKey, string $childRecordId): ?RelationRecord
+    private function treeEdgeForChild(string $relationKey, string $childRecordId, bool $held = false): ?RelationRecord
     {
-        $row = $this->connection->table(self::TABLE)
+        $query = $this->connection->table(self::TABLE)
             ->where('relation_key', $relationKey)
-            ->where('tree_child_key', $childRecordId)
-            ->first();
+            ->where('tree_child_key', $childRecordId);
+        $row = ($held ? $query->lockForUpdate() : $query)->first();
 
         return $row === null ? null : $this->hydrate((array) $row);
     }
@@ -818,7 +772,6 @@ final class DatabaseRecordRelations implements RecordRelations
     private function detachChild(array $row, ?string $correlationId, string $now): void
     {
         $childId = (string) $row['from_record_id'];
-        $oldPath = RelationPath::parse((string) $row['path']);
         $rootPath = RelationPath::root($childId);
 
         $this->connection->table(self::TABLE)
@@ -832,21 +785,13 @@ final class DatabaseRecordRelations implements RecordRelations
                 'updated_at' => $now,
             ]);
 
-        foreach ($this->connection->table(self::TABLE)
-            ->where('relation_key', $row['relation_key'])
-            ->where('kind', RelationKind::TreeParent->value)
-            ->where('path', 'like', $oldPath->descendantPrefix() . '%')
-            ->get() as $descendant) {
-            $descendant = (array) $descendant;
-            $suffix = substr((string) $descendant['path'], strlen($oldPath->descendantPrefix()));
-            $rewritten = RelationPath::parse($rootPath->toString() . RelationPath::SEPARATOR . $suffix);
-            $this->connection->table(self::TABLE)
-                ->where('relation_id', $descendant['relation_id'])
-                ->update(['path' => $rewritten->toString(), 'depth' => $rewritten->depth(), 'updated_at' => $now]);
-        }
+        $this->paths()->rewriteBelow((string) $row['relation_key'], $childId, $rootPath, $now);
     }
 
-    /** @param array<string, mixed> $row */
+    /**
+     * @param array<string, mixed> $row
+     * @param list<string> $below the records whose paths follow the new edge
+     */
     private function insertAudited(
         string $relationId,
         RelationDescriptor $descriptor,
@@ -856,6 +801,7 @@ final class DatabaseRecordRelations implements RecordRelations
         string $actorId,
         ?string $correlationId,
         array $row,
+        array $below,
     ): void {
         $this->connection->table(self::TABLE)->insert($row);
         $this->emit(RelationAuditEventCatalog::DEFINED, $actorId, $fromRecordId, $correlationId, [
@@ -866,7 +812,42 @@ final class DatabaseRecordRelations implements RecordRelations
             'schema_id' => $schemaId,
             'from_record_id' => $fromRecordId,
             'to_record_id' => $toRecordId,
-        ]);
+        ] + ($below === [] ? [] : ['moved_record_ids' => [$fromRecordId, ...$below]]));
+    }
+
+    /**
+     * Where a record goes when it is put under $parentRecordId, or at the top when that is null, by the edges as they
+     * are now, inside the write's transaction. The two records are held first, in the order of their ids, so an edge that places the parent and one
+     * that is put under it wait for each other; then the edges above are held.
+     */
+    private function placeUnder(string $relationKey, string $schemaId, string $recordId, ?string $parentRecordId): RelationPath
+    {
+        if ($this->targets !== null && $this->connection->getSchemaBuilder()->hasTable('larena_storage_records')) {
+            $there = $this->connection->table('larena_storage_records')->whereIn('record_id', array_filter([$recordId, $parentRecordId]))
+                ->orderBy('record_id')->lockForUpdate()->pluck('record_id')->all();
+            if ($parentRecordId !== null && !in_array($parentRecordId, array_map('strval', $there), true)) {
+                throw new RelationRejected('target_not_found', 'The target record ' . $parentRecordId . ' does not exist.');
+            }
+        }
+        if ($parentRecordId === null) {
+            // At the top: the path is the record itself.
+            return RelationPath::root($recordId);
+        }
+        $parentPath = $this->paths()->pathOf($relationKey, $parentRecordId, true);
+        if ($parentPath->contains($recordId)) {
+            throw new RelationRejected('cycle_detected', 'A record cannot become its own ancestor.');
+        }
+        $parent = $this->treeEdgeForChild($relationKey, $parentRecordId);
+        if ($parent !== null && $parent->schemaId !== $schemaId) {
+            throw new RelationRejected('cross_schema_parent', 'A tree parent must live in the same schema.');
+        }
+
+        return $parentPath->child($recordId);
+    }
+
+    private function paths(): RelationTreePaths
+    {
+        return new RelationTreePaths($this->connection);
     }
 
     /**

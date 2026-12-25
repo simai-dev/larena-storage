@@ -15,6 +15,8 @@ use Larena\Storage\Contracts\PublicationObserver;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Contracts\RecordTreeListener;
 use Larena\Storage\Contracts\SitePageAddressObserver;
+use Larena\Storage\Contracts\SitePagePlacesObserver;
+use Larena\Storage\Enums\SitePageFilesAccess;
 use Larena\Storage\Exceptions\DatabaseFailure;
 use Larena\Storage\Exceptions\LocalizedValueRejected;
 use Larena\Storage\Exceptions\PublicationRejected;
@@ -45,7 +47,10 @@ use Throwable;
  */
 final class SitePageAddressChanges implements PublicationGuard, PublicationObserver, RecordTreeListener, LocalizedValueObserver, LocalizedValueGuard
 {
+    /** How many pages an observer that does its work at once may take in one go; the rest are its own to do later. */
     public const NOTIFY_LIMIT = 1000;
+
+    private SitePageFilesAccess $filesAccess = SitePageFilesAccess::Current;
 
     /** @var array<string, ?string> a page's address before its publication, by publication */
     private array $beforePublication = [];
@@ -111,7 +116,7 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
             $this->followEverywhere($state->schemaId, $state->recordId, $state->scopeRef, $state->locale, $before, $after, $actor, $correlationId);
         }
         // What stands below moved with it, or went with it, whichever transition this was.
-        $this->notify($state->schemaId, $state->scopeRef, $state->locale, $this->tree->descendants($state->schemaId, $state->recordId, self::NOTIFY_LIMIT));
+        $this->notify($state->schemaId, $state->scopeRef, $state->locale, $this->tree->descendants($state->schemaId, $state->recordId));
     }
 
     /** A record's address moved with its publication: its old one leads to the new one, that address alone. */
@@ -130,6 +135,7 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
 
     public function placing(string $relationKey, string $schemaId, string $recordId, ?string $newParentRecordId): void
     {
+        $this->filesAccess = SitePageFilesAccess::Current;
         if ($relationKey !== SitePagePath::RELATION || $this->tree->sitesOf($schemaId) === []) {
             return;
         }
@@ -156,14 +162,14 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         $key = $schemaId . "\n" . $recordId;
         $before = $this->beforeMove[$key] ?? [];
         unset($this->beforeMove[$key]);
-        $moved = [$recordId, ...$this->tree->descendants($schemaId, $recordId, self::NOTIFY_LIMIT - 1)];
         foreach ($before as $place) {
             $after = $this->addresses->addressOf($schemaId, $place['site'], $place['locale'], $recordId);
             if ($place['address'] !== null && $after !== null && $after !== $place['address']) {
                 $this->followEverywhere($schemaId, $recordId, $place['site'], $place['locale'], $place['address'], $after, $actor, $correlationId);
             }
-            $this->notify($schemaId, $place['site'], $place['locale'], $moved);
         }
+        // Each page of the branch in the languages it is out in itself, whatever the page above them is out in.
+        $this->notifyAll($schemaId, [$recordId, ...$this->tree->descendants($schemaId, $recordId)]);
     }
 
     /**
@@ -180,10 +186,44 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         foreach ($this->tree->sitesOf($schemaId) as $site) {
             $this->forget($site);
         }
-        $pages = [$rootRecordId, ...$this->tree->descendants($schemaId, $rootRecordId, self::NOTIFY_LIMIT - 1)];
-        foreach ($this->tree->publishedPlaces($schemaId, $rootRecordId) as $place) {
-            $this->notify($schemaId, $place['site'], $place['locale'], $pages);
+        $this->notifyAll($schemaId, [$rootRecordId, ...$this->tree->descendants($schemaId, $rootRecordId)]);
+    }
+
+    /**
+     * The paths of pages were written anew with nothing moved (a repair of the tree): as after a move, the addresses'
+     * cache is forgotten and whoever keeps the pages hears of them, in each language they are out in.
+     *
+     * @param list<string> $recordIds
+     */
+    public function pathsRewritten(string $relationKey, string $schemaId, array $recordIds): SitePageFilesAccess
+    {
+        if ($relationKey !== SitePagePath::RELATION || $this->tree->sitesOf($schemaId) === []) {
+            return SitePageFilesAccess::Current;
         }
+        foreach ($this->tree->sitesOf($schemaId) as $site) {
+            $this->forget($site);
+        }
+        $this->filesAccess = SitePageFilesAccess::Current;
+        $this->notifyAll($schemaId, $recordIds);
+
+        return $this->filesAccess;
+    }
+
+    /** What came of the access to the files of the pages last moved. */
+    public function filesAccess(): SitePageFilesAccess
+    {
+        return $this->filesAccess;
+    }
+
+    /** What a person who moved pages is told when the access to their files is not updated; null when it is. */
+    public function filesNotice(): ?string
+    {
+        if ($this->filesAccess === SitePageFilesAccess::Current) {
+            return null;
+        }
+        $text = $this->translator?->get('larena-storage::admin.site_pages.files_access.' . $this->filesAccess->value);
+
+        return is_string($text) && !str_starts_with($text, 'larena-storage::') ? $text : 'The access to the files of the pages is not updated.';
     }
 
     public function removed(string $relationKey, string $schemaId): void
@@ -268,21 +308,51 @@ final class SitePageAddressChanges implements PublicationGuard, PublicationObser
         return $this->folders === null ? $address : $this->folders->address($site, $locale, $address);
     }
 
+    /**
+     * The pages of a branch, each in the sites and languages it is out in.
+     *
+     * @param list<string> $recordIds
+     */
+    private function notifyAll(string $schemaId, array $recordIds): void
+    {
+        $sites = [];
+        foreach ($this->tree->publishedAt($schemaId, $recordIds) as $place) {
+            $sites[$place['site']][$place['locale']] = $place['records'];
+        }
+        foreach ($sites as $site => $pages) {
+            $this->tell($schemaId, (string) $site, $pages);
+        }
+    }
+
     /** @param list<string> $recordIds */
     private function notify(string $schemaId, string $site, string $locale, array $recordIds): void
     {
-        if ($recordIds === []) {
-            return;
+        if ($recordIds !== []) {
+            $this->tell($schemaId, $site, [$locale => $recordIds]);
         }
+    }
+
+    /** @param array<string, list<string>> $pages the records by locale */
+    private function tell(string $schemaId, string $site, array $pages): void
+    {
         try {
             $observer = ($this->observer)();
-            if ($observer !== null) {
-                $this->tree->nextAddressEpoch($site);
-                $observer->addressesChanged($site, $locale, $recordIds);
+            if ($observer === null) {
+                return;
+            }
+            $this->tree->nextAddressEpoch($site);
+            if ($observer instanceof SitePagePlacesObserver) {
+                $this->filesAccess = $this->filesAccess->worse($observer->placesChanged($site, $pages));
+
+                return;
+            }
+            foreach ($pages as $locale => $recordIds) {
+                $observer->addressesChanged($site, (string) $locale, $recordIds);
             }
         } catch (Throwable $failure) {
             StorageTransaction::assertStands($this->tree->connection(), $failure);
-            $this->log?->warning('site_page_address_observer_failed', ['schema' => $schemaId, 'site' => $site, 'reason' => DatabaseFailure::words($failure)]);
+            $this->filesAccess = SitePageFilesAccess::NotUpdated;
+            $this->log?->error('site_page_address_observer_failed', ['schema' => $schemaId, 'site' => $site, 'reason' => DatabaseFailure::words($failure)]);
         }
     }
 

@@ -10,6 +10,6 @@ namespace Larena\Storage\Contracts;
  */
 interface SitePageAddressObserver
 {
-    /** @param list<string> $recordIds at most SitePageAddressChanges::NOTIFY_LIMIT; a rebuild heals what a larger subtree leaves */
+    /** @param list<string> $recordIds all of them, however many: an observer that cannot take them at once does the rest later */
     public function addressesChanged(string $site, string $locale, array $recordIds): void;
 }
