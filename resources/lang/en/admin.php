@@ -986,6 +986,11 @@ return [
     // the name of the site pages' storage and its content fields (Larena\Storage\FirstRun\SitePagesStorage).
     'site_pages' => [
         'language_folder_note' => 'The main language\'s folder changed.',
+        // Beside the outcome of a move (SitePageFilesAccess).
+        'files_access' => [
+            'later' => 'The access to the files of the pages is not updated yet: it is tried again in the next minutes.',
+            'not_updated' => 'The access to the files of the pages is not updated. Update it with the command: php artisan larena:site:protect-space-files',
+        ],
         'redirect_note' => 'The page\'s address changed.',
         'refusals' => [
             'storage_record_create_only' => 'This field is set when the record is created and cannot be changed or cleared later.',

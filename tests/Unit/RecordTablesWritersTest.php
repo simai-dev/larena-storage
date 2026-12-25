@@ -113,6 +113,8 @@ $pastTheRule = [
     // The SitePack import: its tree edge asks the rule itself (one write of the six, StorageSitePackArchivedSpaceTest.php);
     // the rest takes back what a failed or cancelled run has written.
     'src/SitePack/StorageSitePackImporter.php' => 6,
+    // The paths of a tree: its callers write the edge and have asked the rule; a repair writes what the edges already say.
+    'src/Runtime/RelationTreePaths.php' => 2,
     // Not a site's path: the benchmark fills and clears the storages it makes for itself.
     'src/Benchmark/StorageBenchmark.php' => 6,
 ];

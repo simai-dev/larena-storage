@@ -304,7 +304,8 @@ final class StorageServiceProvider extends ServiceProvider
         ));
 
         $this->app->singleton(RelationOperationHandlers::class, static function (Application $app): RelationOperationHandlers {
-            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class), self::spaceArea($app), $app->make(OperationSites::class));
+            return new RelationOperationHandlers($app->make(RecordRelations::class), $app->make(RecordReadVisibility::class), self::spaceArea($app), $app->make(OperationSites::class),
+                static fn (): ?string => $app->make(SitePageAddressChanges::class)->filesNotice());
         });
 
         $this->app->singleton(DatabaseLocalizedValues::class, static function (Application $app): DatabaseLocalizedValues {

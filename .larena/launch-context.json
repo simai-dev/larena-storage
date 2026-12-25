@@ -16,6 +16,17 @@
     "storage.encryption_key_policy"
   ],
   "allowed_files": [
+    "src/Contracts/SitePagePlacesObserver.php",
+    "src/Enums/SitePageFilesAccess.php",
+    "tests/Support/record-relation-schema.php",
+    "src/Runtime/RelationTreePaths.php",
+    "database/migrations/platform/2026_12_25_000001_rewrite_larena_storage_tree_paths.php",
+    "tests/Unit/RelationTreePathsTest.php",
+    "tests/Unit/RelationTreePathsRepairTest.php",
+    "tests/Integration/RelationTreePathsRaceTest.php",
+    "tests/Integration/RelationTreePathsRaceMySqlTest.php",
+    "tests/Support/relation-tree-paths-race-cases.php",
+    "tests/Integration/StorageSitePackTreeOrderTest.php",
     "tests/Unit/StorageSignedOutTest.php",
     "src/Admin/Http/Exceptions/StorageSignedOut.php",
     "src/SitePage/SpaceAreaRecordAuthorizer.php",

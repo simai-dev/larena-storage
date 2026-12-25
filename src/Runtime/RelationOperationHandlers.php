@@ -41,6 +41,9 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
         private ?SpaceRecordArea $area = null,
         // A person who works in one site: the operation's targets are of that site.
         private OperationSites $sites = new OperationSites(),
+        // What the person is told beside a change of the tree that was made (SitePageAddressChanges::filesNotice()).
+        /** @var (\Closure(): ?string)|null */
+        private ?\Closure $notice = null,
     ) {
     }
 
@@ -130,7 +133,7 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
         $this->assertInArea($descriptor, $context);
 
         return match ($descriptor->name) {
-            'storage.relation.define' => ['relation' => $this->define($context)->toArray()],
+            'storage.relation.define' => ['relation' => $this->define($context)->toArray()] + $this->notice($this->string($context, 'kind') === RelationKind::TreeParent->value),
             'storage.relation.resolve' => ['relations' => $this->resolved($context)],
             'storage.tree.children' => $this->traversed($context, fn (?int $budget): RelationTraversalPage => $this->relations->children(
                 $this->string($context, 'relation_key'),
@@ -157,7 +160,7 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
                 $context->actorId,
                 $this->optionalInt($context, 'order_index'),
                 $context->correlationId,
-            )->toArray(),
+            )->toArray() + $this->notice(true),
             'storage.relation.explain' => $this->explained($context),
             default => throw new RelationRejected(
                 'unknown_operation',
@@ -225,6 +228,14 @@ final readonly class RelationOperationHandlers implements OperationProposalHandl
         } catch (StorageRejected $refused) {
             throw new RelationRejected($refused->reasonCode, 'The page or its new parent is outside the person\'s spaces, or in another space.');
         }
+    }
+
+    /** @return array{notice?: string} */
+    private function notice(bool $tree): array
+    {
+        $notice = $tree && $this->notice !== null ? ($this->notice)() : null;
+
+        return $notice === null ? [] : ['notice' => $notice];
     }
 
     private function define(OperationContext $context): RelationRecord
