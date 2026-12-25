@@ -20,6 +20,7 @@ use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Enums\StorageWorkbenchCountMode;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Sites\WorkingSites;
 
 /** Denies every operation listed for an actor; allows the rest. */
 final class StorageSectionTestAuthorizer implements ActorOperationAuthorizer
@@ -460,6 +461,43 @@ foreach ([StorageSectionGateway::VIEW_NOT_READY, StorageSectionGateway::VIEW_UNA
 $workbench->refuseList = 'storage_workbench_record_query_unsupported';
 $unsupported = $gateway->snapshot($admin, null, $listed + ['sort' => [['field' => 'title', 'direction' => 'asc']]]);
 assert($unsupported['status'] === 'rejected' && $unsupported['reason_code'] === 'storage_workbench_request_rejected');
+// A storage that is not there and one closed to the person answer alike; the list of storages keeps its own refusal.
+$refusals = [];
+foreach (['storage_workbench_structure_unknown', 'storage_workbench_scope_denied'] as $reason) {
+    $workbench->refuseList = $reason;
+    $refusals[] = $gateway->snapshot($admin, null, $listed);
+}
+assert($refusals[0] === $refusals[1] && $refusals[0]['status'] === 'rejected' && $refusals[0]['reason_code'] === StorageSectionGateway::STORAGE_CLOSED && $refusals[0]['selected_structure'] === null);
+// Who works in every site is told that a storage is not there; one closed to them, and an answer that cannot be read, are
+// refused as to anyone. The question is asked in both cases.
+$sites = new class implements WorkingSites {
+    public bool $every = true;
+    public bool $broken = false;
+    public int $asked = 0;
+
+    public function worksIn(string $subjectRef, string $siteRef): bool { return false; }
+
+    public function worksInEverySite(string $subjectRef): bool
+    {
+        $this->asked++;
+
+        return $this->broken ? throw new RuntimeException('no answer') : $this->every;
+    }
+};
+$telling = new StorageSectionGateway($authorizer, new StorageSectionTestScope(), $workbench, new StorageSectionTestInspector(), sites: $sites);
+/** @return array{0: string, 1: int} the reason told and how many times the question was asked for it */
+$told = static function (string $reason) use ($telling, $workbench, $sites, $admin, $listed): array {
+    $workbench->refuseList = $reason;
+    $before = $sites->asked;
+    $said = (string) $telling->snapshot($admin, null, $listed)['reason_code'];
+
+    return [$said, $sites->asked - $before];
+};
+assert($told('storage_workbench_structure_unknown') === [StorageSectionGateway::STORAGE_UNKNOWN, 1] && $told('storage_workbench_scope_denied') === [StorageSectionGateway::STORAGE_CLOSED, 1]);
+$sites->every = false;
+assert($told('storage_workbench_structure_unknown') === [StorageSectionGateway::STORAGE_CLOSED, 1] && $told('storage_workbench_scope_denied') === [StorageSectionGateway::STORAGE_CLOSED, 1]);
+$sites->broken = true;
+assert($told('storage_workbench_structure_unknown') === [StorageSectionGateway::STORAGE_CLOSED, 1]);
 // A page that needs the storage and not its list asks with records = skip: it opens meanwhile, with the asked record.
 $workbench->refuseList = StorageSectionGateway::VIEW_NOT_READY;
 $withoutList = $gateway->snapshot($admin, null, $listed + ['records' => 'skip']);

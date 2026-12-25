@@ -18,6 +18,7 @@ use Illuminate\Http\Response;
 use Illuminate\Routing\Redirector;
 use Larena\Admin\Contracts\RecordFilterOptionsGateway;
 use Larena\Admin\Contracts\RecordRelationOptionsGateway;
+use Larena\Admin\Http\Exceptions\AdminNotFoundInWords;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\StorageDocumentEditor;
 use Larena\Storage\Admin\StorageEncryptedFields;
@@ -245,6 +246,7 @@ final readonly class StorageSectionController
             $query += ['count' => 'exact'];
         }
         $state = $this->snapshot($request, $query);
+        $this->refuseClosed($request, $state);
         // A large storage's list is still being built in the background: the page says so, and the rest (the
         // storage's settings, a record opened by its address, a new record) keeps working without the list.
         $listNotReady = ($state['status'] ?? null) === 'unavailable' && ($state['reason_code'] ?? null) === StorageSectionGateway::VIEW_NOT_READY;
@@ -1352,6 +1354,7 @@ final readonly class StorageSectionController
     public function settings(Request $request, string $structure): View|Response|JsonResponse
     {
         $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']);
+        $this->refuseClosed($request, $state);
         $selected = $this->selected($state, $structure);
 
         $fields = $selected === null ? [] : $this->fields($selected, true);
@@ -1726,6 +1729,27 @@ final readonly class StorageSectionController
         }
 
         return $state;
+    }
+
+    /**
+     * A storage this person may not open, there or not: the admin's one «Нет доступа» instead of the storage's screen with
+     * the name its address has. Who works in every site is told «Хранилище не найдено»: no storage is closed to them. A
+     * part of the page the scripts ask for keeps its own answer.
+     *
+     * @param array<string, mixed> $state
+     */
+    private function refuseClosed(Request $request, array $state): void
+    {
+        if ($request->headers->has('X-Larena-Fragment')) {
+            return;
+        }
+        if (($state['status'] ?? null) === 'rejected' && ($state['reason_code'] ?? null) === StorageSectionGateway::STORAGE_UNKNOWN) {
+            throw new AdminNotFoundInWords($this->copy('storage_not_found'));
+        }
+        if (($state['status'] ?? null) === 'denied'
+            || (($state['status'] ?? null) === 'rejected' && ($state['reason_code'] ?? null) === StorageSectionGateway::STORAGE_CLOSED)) {
+            throw new AccessDeniedHttpException('larena_admin_storage_denied');
+        }
     }
 
     /** @param array<string, mixed> $state @param array<string, mixed> $data */

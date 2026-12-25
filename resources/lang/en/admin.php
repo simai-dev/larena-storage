@@ -10,6 +10,7 @@ return [
     // A write another change held back (storage_record_busy): on a card, in a list, on the section's page.
     'record_busy' => 'Not saved: someone else is changing this record right now. Try again.',
     'section' => [
+        'storage_not_found' => 'Storage not found',
         'confirm_bulk_publish' => 'Publish the selected records (:count) in :locale?',
         'confirm_bulk_unpublish' => 'Unpublish the selected records (:count) in :locale?',
         'notice_record_publish' => 'The record is published (:locale).',

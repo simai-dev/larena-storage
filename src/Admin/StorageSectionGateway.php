@@ -37,6 +37,8 @@ use Larena\Storage\Presets\StoragePresets;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
+use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\Sites\WorkingSites;
 use RuntimeException;
 use Throwable;
 
@@ -119,6 +121,10 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      * this reason: the page asks to come back in a few minutes.
      */
     public const VIEW_NOT_READY = 'storage_view_not_ready';
+    /** The storage asked for is not one this person may open: not there or closed to them, never said which. */
+    public const STORAGE_CLOSED = 'storage_workbench_storage_closed';
+    /** The storage asked for is not there, said to a person who works in every site: no storage is closed to them. */
+    public const STORAGE_UNKNOWN = 'storage_workbench_storage_unknown';
     /** No list table can exist here (no sync, an unsupported database, the registry not migrated): an operator's matter. */
     public const VIEW_UNAVAILABLE = 'storage_view_unavailable';
     /**
@@ -227,6 +233,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         private ?StorageWorkbenchEncryption $encryption = null,
         // The site's data rules (larena/licensing), when it is installed: a removed addon's storages read-only, the plan's limit.
         private ?StorageDataWrites $writes = null,
+        // Who works in every site (larena/access's right, not a role's name); without it nobody is told more.
+        private ?WorkingSites $sites = null,
     ) {
     }
 
@@ -391,6 +399,11 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             // asked again without its filters, which cannot help.
             return match ($exception->reasonCode) {
                 self::VIEW_NOT_READY, self::VIEW_UNAVAILABLE => $this->state('unavailable', $exception->reasonCode),
+                // One answer for a storage that is not there and one closed to the person: nothing tells them apart, except
+                // to who works in every site. The question is asked in both cases, so the time does not tell either.
+                'storage_workbench_structure_unknown', 'storage_workbench_scope_denied', SpaceRecordArea::DENIED => $this->state('rejected',
+                    ($query['structure_id'] ?? null) === null ? 'storage_workbench_request_rejected'
+                        : ($this->inEverySite($actor) && $exception->reasonCode === 'storage_workbench_structure_unknown' ? self::STORAGE_UNKNOWN : self::STORAGE_CLOSED)),
                 default => $this->state('rejected', 'storage_workbench_request_rejected'),
             };
         } catch (InvalidArgumentException|JsonException) {
@@ -405,6 +418,16 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             return is_a($exception, self::VALIDATION_EXCEPTION)
                 ? $this->state('rejected', 'storage_workbench_request_rejected')
                 : $this->state('unavailable', 'storage_workbench_runtime_unavailable');
+        }
+    }
+
+    /** Whether the person works in every site; what cannot be read is no. */
+    private function inEverySite(string $actor): bool
+    {
+        try {
+            return $this->sites?->worksInEverySite($actor) === true;
+        } catch (Throwable) {
+            return false;
         }
     }
 
