@@ -27,6 +27,8 @@
     "tests/Integration/RelationTreePathsRaceMySqlTest.php",
     "tests/Support/relation-tree-paths-race-cases.php",
     "tests/Integration/StorageSitePackTreeOrderTest.php",
+    "src/Admin/StorageOpenRecords.php",
+    "tests/Unit/StorageOpenRecordsTest.php",
     "tests/Unit/StorageSignedOutTest.php",
     "src/Admin/Http/Exceptions/StorageSignedOut.php",
     "src/SitePage/SpaceAreaRecordAuthorizer.php",

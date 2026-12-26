@@ -174,18 +174,30 @@ final class StorageSectionBindings
             $app->bound(\Larena\Storage\Contracts\PublicationReview::class) ? $app->make(\Larena\Storage\Contracts\PublicationReview::class) : null,
             $app->bound(\Larena\Storage\SitePage\SitePageRules::class) ? $app->make(\Larena\Storage\SitePage\SitePageRules::class) : null,
         ));
-        $app->scopedIf(StoragePublicationQueue::class, static fn (Application $app): StoragePublicationQueue
-            => new StoragePublicationQueue(
+        $app->scopedIf(StoragePublicationQueue::class, static function (Application $app): StoragePublicationQueue {
+            $person = static function (?string $actor) use ($app): string {
+                $actor ??= $app->bound('request')
+                    ? $app->make('request')->attributes->get((string) $app->make(ConfigRepository::class)->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'))
+                    : null;
+
+                return is_string($actor) ? $actor : '';
+            };
+
+            return new StoragePublicationQueue(
                 $app->make(\Illuminate\Database\DatabaseManager::class)->connection(),
                 // The admin names the sites whose settings the person may change; the records are of those they work in.
-                static function (string $site, ?string $actor) use ($app): bool {
-                    $actor ??= $app->bound('request')
-                        ? $app->make('request')->attributes->get((string) $app->make(ConfigRepository::class)->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'))
-                        : null;
-
-                    return is_string($actor) && $actor !== '' && $app->make(\Larena\Storage\Sites\SchemaSites::class)->worksInScope($actor, $site);
-                },
-            ));
+                static fn (string $site, ?string $actor): bool => $person($actor) !== ''
+                    && $app->make(\Larena\Storage\Sites\SchemaSites::class)->worksInScope($person($actor), $site),
+                static fn (?string $actor): ?array => $app->make(StorageOpenRecords::class)->of($person($actor)),
+            );
+        });
+        $app->scopedIf(StorageOpenRecords::class, static fn (Application $app): StorageOpenRecords => new StorageOpenRecords(
+            static fn (string $actor, string $operation): \Larena\Access\ValueObjects\AdminArea
+                => $app->make(\Larena\Access\Runtime\EffectiveAccessReader::class)->adminArea($actor, $operation),
+            static fn (): array => array_map(static fn (\Larena\Core\Contracts\ScopeRecord $space): string => $space->ref->toString(),
+                $app->make(\Larena\Core\Contracts\ScopeRegistry::class)->list(\Larena\Core\Enums\ScopeKind::Space)),
+            static fn (): array => $app->make(\Larena\Storage\SitePage\SitePageTree::class)->schemas(),
+        ));
         // «Шифрование» on a storage's settings page: the key's state from Storage's health and explain, never key material.
         $app->scopedIf(StorageEncryptionKeyStatus::class, static fn (Application $app): StorageEncryptionKeyStatus
             => new StorageEncryptionKeyStatus(

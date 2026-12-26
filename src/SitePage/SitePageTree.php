@@ -72,6 +72,18 @@ final readonly class SitePageTree
             ->all()));
     }
 
+    /**
+     * The storages that hold site pages, of every site (sitesOf() names the sites of one).
+     *
+     * @return list<string>
+     */
+    public function schemas(): array
+    {
+        return array_values(array_map('strval', $this->database->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)
+            ->where('role_ref', SitePagePath::ROLE)->where('status', 'active')
+            ->distinct()->orderBy('schema_id')->pluck('schema_id')->all()));
+    }
+
     public function isPageOf(string $schemaId, string $site): bool
     {
         return in_array($site, $this->sitesOf($schemaId), true);

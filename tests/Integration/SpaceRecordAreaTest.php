@@ -290,7 +290,7 @@ try {
     storageViewExpect($closed->openRecordsOfArea($broken, SpaceAuditHistoryArea::READ) === [], 'an empty area under a grant opened the journal');
     storageViewExpect((new SpaceAuditHistoryArea($closed))->subjects($broken) === [], 'an empty area under a grant named journal objects');
     storageViewExpect($closed->openRecords($broken, StarterSite::SCHEMA_ID, 'storage.record.update') === [], 'an empty area under a grant opened pages');
-    storageViewExpect(!$closed->opensStorage($broken, 'other-storage'), 'an empty area under a grant opened another storage');
+    storageViewExpect(!$closed->opensStorage($broken, 'other-storage', 'storage.workbench.structure.list'), 'an empty area under a grant opened another storage');
     $refused = false;
     try {
         $closed->assertRecordOpen($broken, $noteA, 'storage.record.update');
@@ -316,9 +316,36 @@ try {
     storageViewExpect(($back['status'] ?? null) === 'ok', 'the author cannot roll back a page of A: ' . json_encode($back['reason_code'] ?? null));
     storageViewExpect($workbench->readRecord(SPACE_AREA_SCOPE, $pages, $noteA, SPACE_AREA_AUTHOR)->values['title'] === 'E1A Note of author A', 'the page of A did not go back');
 
+    // The area is of the operation asked about: a role on the whole site counts for what it holds, a role in a space for its pages.
+    $both = 'user:admin_identity:97';
+    $mixed = new SpaceRecordArea(static fn (string $actor, string $operation): AdminArea => $operation === 'storage.publication.publish'
+        ? AdminArea::whole($actor) : AdminArea::nodes($actor, $areas[SPACE_AREA_AUTHOR]->roots), $tree, $scopes);
+    storageViewExpect($mixed->openRecords($both, StarterSite::SCHEMA_ID, 'storage.workbench.record.list') === $area->openRecords(SPACE_AREA_AUTHOR, StarterSite::SCHEMA_ID, 'storage.workbench.record.list'),
+        'the list is not of the space');
+    storageViewExpect($mixed->openRecords($both, StarterSite::SCHEMA_ID, 'storage.publication.publish') === null, 'the publication is not of the whole site');
+    storageViewExpect($mixed->isWhole($both, 'storage.publication.publish') && !$mixed->isWhole($both, 'storage.workbench.record.list'), 'the whole site is of the operation');
+
+    // The spaces are read in one list: what a storage of 200 pages asks is what one of 30 asks.
+    $asks = [];
+    foreach ([30, 200] as $count) {
+        for ($n = $connection->table('larena_storage_record_relations')->where('relation_id', 'like', 'many-%')->count(); $n < $count; $n++) {
+            $connection->table('larena_storage_record_relations')->insert(['relation_id' => 'many-' . $n, 'relation_key' => 'site_tree_parent', 'kind' => 'tree_parent',
+                'schema_id' => StarterSite::SCHEMA_ID, 'from_record_id' => 'record-' . md5('many-' . $n), 'to_record_id' => $rootA, 'tree_child_key' => 'record-' . md5('many-' . $n),
+                'path' => $rootA . '/record-' . md5('many-' . $n), 'order_index' => $n, 'delete_policy' => 'restrict', 'status' => 'active',
+                'created_by' => SPACE_AREA_ADMIN, 'created_at' => '2026-12-01 00:00:00', 'updated_at' => '2026-12-01 00:00:00']);
+        }
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+        $many = $area->openRecords(SPACE_AREA_AUTHOR, StarterSite::SCHEMA_ID, 'storage.workbench.record.list') ?? [];
+        $asks[$count] = count($connection->getQueryLog());
+        $connection->disableQueryLog();
+        storageViewExpect(count($many) === $count + 4, 'the pages of a space of ' . $count . ' pages: ' . count($many));
+    }
+    storageViewExpect($asks[30] === $asks[200], 'the queries grow with the pages: ' . json_encode($asks));
+
     // Someone access gives no area (no role, no grant) is not limited here: the operation's check decides.
-    storageViewExpect($area->openRecords('user:admin_identity:99', StarterSite::SCHEMA_ID) === null, 'a person with no area was limited');
-    storageViewExpect($area->openRecords(SPACE_AREA_ADMIN, StarterSite::SCHEMA_ID) === null, 'the administrator was limited');
+    storageViewExpect($area->openRecords('user:admin_identity:99', StarterSite::SCHEMA_ID, 'storage.workbench.record.list') === null, 'a person with no area was limited');
+    storageViewExpect($area->openRecords(SPACE_AREA_ADMIN, StarterSite::SCHEMA_ID, 'storage.workbench.record.list') === null, 'the administrator was limited');
 } finally {
     @unlink($path);
 }
