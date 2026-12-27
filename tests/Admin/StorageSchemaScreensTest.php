@@ -444,6 +444,26 @@ try {
         storageViewExpect($same($said), $intent . ' says why: ' . json_encode($said, JSON_UNESCAPED_UNICODE));
     }
 
+    // Saved filters over a package schema's list: the same helper, the schema's own fields; none in the card of a record.
+    storageViewExpect($port->capabilities($actor)['saved-filters'] === false && !array_key_exists('saved_filters', $query()['data']), 'no helper, no saved filters');
+    $keeping = new StorageSchemaDataviewPort($records, $lists, $labels, $translator, $exceptions,
+        filters: new \Larena\Admin\Dataview\AdminDataviewColumnSettings(\Larena\Setting\Runtime\ViewSettings::on($connection)));
+    $on = static fn (string $intent, array $payload): array => $keeping->raise($actor, $scope, 'registration.client', $intent, $payload);
+    $start = static fn (array $more = []): array => $on('query.change', ['sequence' => 2, 'reason' => 'host-connected', 'query' => $more + ['filters' => [], 'page' => 1, 'per_page' => 20]]);
+    $all = $start();
+    $big = ['fields' => ['sites'], 'filters' => ['sites' => ['operator' => 'gte', 'value' => '3']]];
+    $made = $on('filter.save', ['filter' => ['name' => 'Крупные', 'default' => true] + $big]);
+    storageViewExpect($all['data']['saved_filters'] === [] && $made['answer'] === 'applied', 'filter.save: ' . json_encode($made, JSON_UNESCAPED_UNICODE));
+    $set = $made['data']['saved_filters'][0]['id'];
+    $opened = $start();
+    storageViewExpect($opened['data']['total'] < $all['data']['total'] && $opened['data']['total'] > 0 && $opened['data']['echo']['saved_filter'] === $set
+        && $opened['data']['echo']['filters_chosen'] === ['sites'], 'the default set opens the list: ' . json_encode($opened['data']['echo']));
+    storageViewExpect($on('filter.save', ['filter' => ['name' => 'x', 'fields' => ['note'], 'filters' => []]])['reason'] === 'filter_denied', 'a field the screen does not declare is no filter');
+    storageViewExpect($on('filter.default', ['id' => $set, 'default' => false])['data']['saved_filters'][0]['default'] === false
+        && $start()['data']['total'] === $all['data']['total'], 'filter.default false: the list opens whole');
+    $over = $on('view.open', ['key' => 'default', 'query' => ['saved_filter' => $set, 'filters_chosen' => ['sites'], 'filters' => $big['filters']]]);
+    storageViewExpect($over['data']['echo']['saved_filter'] === $set && $over['data']['total'] === $opened['data']['total'], 'a view opens over the filter');
+
     echo "StorageSchemaScreensTest passed.\n";
 } finally {
     @unlink($path);

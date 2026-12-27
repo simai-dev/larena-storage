@@ -700,6 +700,26 @@ final readonly class DataviewListPreferences
         return DataviewFilterQuery::operators($this->storage->filterOperators());
     }
 
+    /**
+     * The fields a person may filter this list by now: those {@see queryFilters()} takes that the list shows them. A
+     * hidden field and an encrypted one are nobody's filter.
+     *
+     * @return list<string>
+     */
+    public function filterFields(StorageWorkbenchStructure $structure): array
+    {
+        $operators = $this->filterOperators();
+        $fields = [];
+        foreach ($structure->fields as $field) {
+            if (is_string($field['key'] ?? null) && ($field['hidden'] ?? false) !== true && ($field['encrypted'] ?? false) !== true
+                && ($operators[$field['type'] ?? ''] ?? []) !== []) {
+                $fields[] = $field['key'];
+            }
+        }
+
+        return $fields;
+    }
+
     /** The site's time zone, in which «сегодня», «неделя» and «месяц» begin; UTC when the admin cannot say. */
     private function siteTimeZone(): string
     {

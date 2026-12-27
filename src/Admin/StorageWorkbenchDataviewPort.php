@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use InvalidArgumentException;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Admin\Dataview\AdminDataviewColumnSettings;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Property\Contracts\PropertyFieldDefinition;
 use Larena\Property\Contracts\PropertyReferenceLabelResolver;
@@ -59,12 +60,14 @@ final readonly class StorageWorkbenchDataviewPort
         private Translator $translator,
         private UrlGenerator $urls,
         private ExceptionHandler $exceptions,
+        // The person's saved filters (port capability saved-filters), kept by the admin's helper.
+        ?AdminDataviewColumnSettings $filters = null,
     ) {
         $this->projector = new PropertyDisplayProjector(PropertyTypeRegistry::builtIns());
         // Saved views, column settings and the person's view state: the same intents a package schema's list answers.
         $this->views = new DataviewListIntents($lists, $translator, $exceptions,
             fn (string $actor, string $scope, string $structureId): StorageWorkbenchStructure => $this->storage->readStructure($scope, $structureId, $actor),
-            fn (string $actor, string $scope, string $structureId, array $query): array => $this->answer($actor, $scope, $structureId, $query, null));
+            fn (string $actor, string $scope, string $structureId, array $query): array => $this->answer($actor, $scope, $structureId, $query, null), filters: $filters);
     }
 
     /**
@@ -78,7 +81,8 @@ final readonly class StorageWorkbenchDataviewPort
         $shared = $this->lists->maySaveShared($actor);
 
         return ['saved-views' => true, 'shared-saved-views' => $shared, 'shared-column-settings' => $shared,
-            'bulk-under-filter' => true, 'row-actions' => true, 'personal-preferences' => self::preferencesOffered()];
+            'bulk-under-filter' => true, 'row-actions' => true, 'personal-preferences' => self::preferencesOffered(),
+            'saved-filters' => $this->views->keepsFilters()];
     }
 
     /**
@@ -135,6 +139,8 @@ final readonly class StorageWorkbenchDataviewPort
             'view.save_board' => $this->views->saveBoard($actor, (string) $base['scope_ref'], $structureId, $payload),
             // The person's own view state of the list (port 1.16.0): only the fields that changed, against its revision.
             'preferences.save' => $this->views->preferences($actor, (string) $base['scope_ref'], $structureId, $payload),
+            'filter.save', 'filter.update', 'filter.rename', 'filter.default', 'filter.share',
+            'filter.delete' => $this->views->filter($actor, (string) $base['scope_ref'], $structureId, $intent, $payload),
             // The composite's own call for a view for everyone; the page sends the same as view.save with target "shared".
             'view.save_shared' => $this->views->view($actor, (string) $base['scope_ref'], $structureId, 'view.save', ['target' => 'shared'] + $payload),
             // «Create» in the toolbar: the page opens the create form when the person may create records here.
@@ -155,7 +161,17 @@ final readonly class StorageWorkbenchDataviewPort
             return ['answer' => 'refused', 'reason' => 'query_invalid'];
         }
 
-        return $this->answer($actor, $scope, $structureId, $payload['query'] ?? null, $sequence);
+        if (!$this->views->keepsFilters() || !is_array($payload['query'] ?? null)) {
+            return $this->answer($actor, $scope, $structureId, $payload['query'] ?? null, $sequence);
+        }
+        try {
+            $structure = $this->storage->readStructure($scope, $structureId, $actor);
+        } catch (Throwable) {
+            return $this->answer($actor, $scope, $structureId, $payload['query'], $sequence);
+        }
+
+        return $this->views->query($actor, $structure, $payload,
+            fn (array $payload): array => $this->answer($actor, $scope, $structureId, $payload['query'], $sequence, $structure));
     }
 
     /**
@@ -164,7 +180,7 @@ final readonly class StorageWorkbenchDataviewPort
      *
      * @return array<string,mixed>
      */
-    private function answer(string $actor, string $scope, string $structureId, mixed $asked, ?int $sequence): array
+    private function answer(string $actor, string $scope, string $structureId, mixed $asked, ?int $sequence, ?StorageWorkbenchStructure $structure = null): array
     {
         $echoSequence = $sequence === null ? [] : ['sequence' => $sequence];
         if (!is_array($asked) || ($asked !== [] && array_is_list($asked))) {
@@ -201,7 +217,7 @@ final readonly class StorageWorkbenchDataviewPort
         // gateway for the filtered snapshot once. A second full snapshot used
         // to repeat files, content, layout and permission reads for every query.
         try {
-            $structure = $this->storage->readStructure($scope, $structureId, $actor);
+            $structure ??= $this->storage->readStructure($scope, $structureId, $actor);
             $fields = $structure->fields;
         } catch (Throwable) {
             $state = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'surface' => 'storage_section', 'records' => 'skip']);
@@ -355,7 +371,7 @@ final readonly class StorageWorkbenchDataviewPort
                     && ($selected['archived'] ?? false) !== true,
                 '/admin/storage/'.rawurlencode($structureId).'/settings',
             ),
-            'echo' => ['filters_chosen' => $chosen, 'filters' => FileKindFilter::echoKinds(DataviewFilterQuery::echo($chosen, $filters), $kinds), 'filters_rejected' => $rejected,
+            'echo' => self::echoed(DataviewFilterQuery::echoed($asked, $chosen, $filters, array_map('strval', array_keys($known))), $kinds) + ['filters_rejected' => $rejected,
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage,
                 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
@@ -364,6 +380,17 @@ final readonly class StorageWorkbenchDataviewPort
         ]];
     }
 
+
+    /**
+     * The echoed conditions with the kinds of files in place of the files they were read as.
+     *
+     * @param array{filters_chosen:array<array-key,mixed>,filters:array<string,mixed>|object} $echo @param array<string,list<string>> $kinds
+     * @return array{filters_chosen:array<array-key,mixed>,filters:array<string,mixed>|object}
+     */
+    private static function echoed(array $echo, array $kinds): array
+    {
+        return is_array($echo['filters']) ? ['filters' => FileKindFilter::echoKinds($echo['filters'], $kinds)] + $echo : $echo;
+    }
 
     /**
      * A board's window (simai.view-config/1 §3): every lane's first records and totals in one answer, or one lane

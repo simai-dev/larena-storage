@@ -20,7 +20,7 @@ final readonly class StorageWorkbenchDataviewPortController
     private const INTENTS = [
         'query.change', 'bulk.apply_selected', 'bulk.apply_under_filter', 'record.open', 'record.mutate', 'view.create_record',
         'settings.save_personal', 'settings.save_shared', 'view.open', 'view.save', 'view.delete', 'view.save_shared',
-        'preferences.save',
+        'preferences.save', 'filter.save', 'filter.update', 'filter.rename', 'filter.default', 'filter.share', 'filter.delete',
     ];
 
     public function __construct(private StorageWorkbenchDataviewPort $port, private Config $config,
