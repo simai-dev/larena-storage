@@ -329,6 +329,7 @@ final readonly class StorageSectionController
         $capabilities = array_values(array_filter([
             'row-actions',
             'personal-column-settings',
+            $archiveView ? null : 'saved-filters',
             ($permissions['record.create'] ?? false) === true && !$structureArchived && !$archiveView ? 'create-record' : null,
             ($permissions['dataview.saved_view.save'] ?? false) === true ? 'saved-views' : null,
             ($permissions['dataview.saved_view.save_shared'] ?? false) === true ? 'shared-saved-views' : null,
@@ -393,6 +394,8 @@ final readonly class StorageSectionController
                     firstQuery: is_string($state['scope_ref'] ?? null) && $state['scope_ref'] !== '' ? $this->firstQuery($request) : null,
                     portFields: ['scope_ref' => is_string($state['scope_ref'] ?? null) ? $state['scope_ref'] : '', 'structure_id' => $structure],
                     searchText: (new StorageSearchHint($this->translator))->of($fields, $titleKey),
+                    // The list head (owner decision C414): a view keeps how to show, a saved filter what.
+                    savedFilters: true,
                 ));
         }
 
@@ -530,6 +533,7 @@ final readonly class StorageSectionController
             portCapabilities: StorageSectionPublicationPortController::capabilities($permissions),
             hostPanels: ['view' => '?record_id=__ID__&record_mode=view#admin-record-view', 'edit' => '?record_id=__ID__&record_mode=edit#admin-record-editor']
                 + ($canCreate ? ['create' => '?record_mode=create#admin-record-editor'] : []),
+            savedFilters: true,
         );
     }
 

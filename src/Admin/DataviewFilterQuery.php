@@ -76,6 +76,26 @@ final class DataviewFilterQuery
     }
 
     /**
+     * The conditions an answer echoes. A list with saved filters names the fields it shows (`filters_chosen`, a list,
+     * a field without a condition among them): it gets them back, and the conditions as they were chosen, so «today»
+     * stays «today» and the open set is not read as changed. Any other list gets both shapes as before.
+     *
+     * @param array<array-key,mixed> $asked the query @param array<array-key,mixed> $chosen @param array<string,mixed> $applied
+     * @param list<string> $known the fields of the list
+     * @return array{filters_chosen:array<array-key,mixed>,filters:array<string,mixed>|object}
+     */
+    public static function echoed(array $asked, array $chosen, array $applied, array $known): array
+    {
+        $fields = $asked['filters_chosen'] ?? null;
+        if (! array_key_exists('saved_filter', $asked) || ! is_array($fields) || ! array_is_list($fields)) {
+            return ['filters_chosen' => $chosen, 'filters' => self::echo($chosen, $applied)];
+        }
+
+        return ['filters_chosen' => array_values(array_unique(array_intersect(array_filter($fields, 'is_string'), $known))),
+            'filters' => (object) $chosen];
+    }
+
+    /**
      * The filters a saved view keeps: the non-empty filters of a filter map, in Storage's shape.
      *
      * @return array<string,array<string,mixed>>

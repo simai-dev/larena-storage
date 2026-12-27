@@ -270,6 +270,7 @@ final class DatabaseRecordRelations implements RecordRelations
             ?? throw new RelationRejected('unknown_relation', 'The record has no tree edge for this relation.');
 
         $schemaId = $edge->schemaId;
+        $parentBefore = $edge->toRecordId;
         if ($newParentRecordId === $recordId) {
             throw new RelationRejected('cycle_detected', 'A record cannot become its own parent.');
         }
@@ -284,6 +285,7 @@ final class DatabaseRecordRelations implements RecordRelations
             $relationKey,
             $recordId,
             $newParentRecordId,
+            $parentBefore,
             $schemaId,
             $orderIndex,
             $actorId,
@@ -292,9 +294,12 @@ final class DatabaseRecordRelations implements RecordRelations
         ): void {
             $now = $this->now();
             $newPath = $this->placeUnder($relationKey, $schemaId, $recordId, $newParentRecordId);
-            // The edge as it is now: somebody else may have moved the record since the call began.
+            // The edge as it is now: somebody else may have moved the record since the call began. Theirs stands.
             $edge = $this->treeEdgeForChild($relationKey, $recordId, true)
                 ?? throw new RelationRejected('unknown_relation', 'The record has no tree edge for this relation.');
+            if ($edge->toRecordId !== $parentBefore) {
+                throw new RelationRejected('tree_parent_changed', 'The record was moved by somebody else meanwhile.');
+            }
             $order = $orderIndex ?? $this->nextOrderIndex($relationKey, $newParentRecordId ?? $recordId);
 
             // The identity encodes the parent, so a move rewrites it too. Leaving

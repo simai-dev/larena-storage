@@ -175,7 +175,8 @@ final readonly class StorageSectionPublication
     {
         $states = ['published' => 'success', 'scheduled' => 'warning', 'draft' => 'neutral', 'archived' => 'neutral'];
 
-        return ['key' => self::COLUMN, 'label' => $this->word('larena-admin::structure_editors.publication'), 'sortable' => false,
+        // On a phone it stands on the line under the title, with the fields the list puts there.
+        return ['key' => self::COLUMN, 'label' => $this->word('larena-admin::structure_editors.publication'), 'sortable' => false, 'list' => 'supporting',
             'property_type' => 'choices', 'variant' => 'badges', 'visible' => true,
             'options' => array_map(fn (string $state, string $scheme): array => ['value' => $state,
                 'label' => $this->word('larena-admin::structure_editors.states.'.$state), 'scheme' => $scheme], array_keys($states), $states)];

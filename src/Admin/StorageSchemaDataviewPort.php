@@ -8,6 +8,7 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Translation\Translator;
 use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Admin\Dataview\AdminDataviewColumnSettings;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Core\Contracts\ScopeRefResolver;
 use Larena\Property\Contracts\PropertyFieldDefinition;
@@ -63,11 +64,13 @@ final readonly class StorageSchemaDataviewPort
         ExceptionHandler $exceptions,
         private ?SchemaSites $sites = null,
         private ?ScopeRefResolver $scopes = null,
+        // The person's saved filters (port capability saved-filters), kept by the admin's helper.
+        ?AdminDataviewColumnSettings $filters = null,
     ) {
         $this->projector = new PropertyDisplayProjector(PropertyTypeRegistry::builtIns());
         $this->views = new DataviewListIntents($lists, $translator, $exceptions,
             fn (string $actor, string $scope, string $schemaId): StorageWorkbenchStructure => $this->records->structure($scope, $schemaId, $actor),
-            fn (string $actor, string $scope, string $schemaId, array $query): array => $this->answer($actor, $scope, $schemaId, $query, null), schemaRecords: true);
+            fn (string $actor, string $scope, string $schemaId, array $query): array => $this->answer($actor, $scope, $schemaId, $query, null), schemaRecords: true, filters: $filters);
     }
 
     /** @return array<string,bool> */
@@ -76,7 +79,8 @@ final readonly class StorageSchemaDataviewPort
         $shared = $this->lists->maySaveShared($actor);
 
         return ['saved-views' => true, 'shared-saved-views' => $shared, 'shared-column-settings' => $shared,
-            'bulk-under-filter' => false, 'row-actions' => true, 'personal-preferences' => StorageWorkbenchDataviewPort::preferencesOffered()];
+            'bulk-under-filter' => false, 'row-actions' => true, 'personal-preferences' => StorageWorkbenchDataviewPort::preferencesOffered(),
+            'saved-filters' => $this->views->keepsFilters()];
     }
 
     /** @param array<string,mixed> $payload @return array<string,mixed> */
@@ -99,16 +103,28 @@ final readonly class StorageSchemaDataviewPort
                 return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
             }
         }
+        $sequence = $payload['sequence'] ?? null;
         if ($intent === 'query.change') {
-            $sequence = $payload['sequence'] ?? null;
-
-            return is_int($sequence) && $sequence >= 1 ? $this->answer($actor, $scope, $schemaId, $payload['query'] ?? null, $sequence, $related)
-                : ['answer' => 'refused', 'reason' => 'query_invalid'];
+            if (!is_int($sequence) || $sequence < 1) {
+                return ['answer' => 'refused', 'reason' => 'query_invalid'];
+            }
+            // A list in the card of another record is that card's part: the person's filters of the whole list are not its.
+            if ($related !== null || !$this->views->keepsFilters() || !is_array($payload['query'] ?? null)) {
+                return $this->answer($actor, $scope, $schemaId, $payload['query'] ?? null, $sequence, $related);
+            }
         }
         try {
-            $this->records->structure($scope, $schemaId, $actor);
+            $structure = $this->records->structure($scope, $schemaId, $actor);
         } catch (Throwable) {
+            if ($intent === 'query.change') {
+                return $this->answer($actor, $scope, $schemaId, $payload['query'], $sequence);
+            }
+
             return $this->records->undeclared($actor, 'storage.record.list', $schemaId) ?? ['answer' => 'refused', 'reason' => 'access_denied'];
+        }
+        if ($intent === 'query.change' && is_int($sequence)) {
+            return $this->views->query($actor, $structure, $payload,
+                fn (array $payload): array => $this->answer($actor, $scope, $schemaId, $payload['query'], $sequence, null, $structure));
         }
         // A `readonly` screen's records are only read here (T-040): its writes are refused before anything is looked up.
         if (in_array($intent, ['bulk.apply_selected', 'record.mutate'], true) && $this->records->readonly($schemaId)) {
@@ -123,6 +139,8 @@ final readonly class StorageSchemaDataviewPort
             'view.open', 'view.save', 'view.delete' => $this->views->view($actor, $scope, $schemaId, $intent, $payload),
             'view.reset', 'views.reset' => $this->views->resetView($actor, $scope, $schemaId, $payload),
             'preferences.save' => $this->views->preferences($actor, $scope, $schemaId, $payload),
+            'filter.save', 'filter.update', 'filter.rename', 'filter.default', 'filter.share',
+            'filter.delete' => $this->views->filter($actor, $scope, $schemaId, $intent, $payload),
             'view.save_shared' => $this->views->view($actor, $scope, $schemaId, 'view.save', ['target' => 'shared'] + $payload),
             'view.create_record' => is_string($this->records->screen($schemaId)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $schemaId)
                 ? ['answer' => 'applied']
@@ -154,7 +172,7 @@ final readonly class StorageSchemaDataviewPort
      * @param array{related:array<string,mixed>,owner:StorageRecordVersion}|null $related
      * @return array<string,mixed>
      */
-    private function answer(string $actor, string $scope, string $schemaId, mixed $asked, ?int $sequence, ?array $related = null): array
+    private function answer(string $actor, string $scope, string $schemaId, mixed $asked, ?int $sequence, ?array $related = null, ?StorageWorkbenchStructure $structure = null): array
     {
         $echoSequence = $sequence === null ? [] : ['sequence' => $sequence];
         if (!is_array($asked) || ($asked !== [] && array_is_list($asked))) {
@@ -180,7 +198,7 @@ final readonly class StorageSchemaDataviewPort
         }
         $search = trim($search);
         try {
-            $structure = $this->records->structure($scope, $schemaId, $actor);
+            $structure ??= $this->records->structure($scope, $schemaId, $actor);
         } catch (Throwable) {
             return ($this->records->undeclared($actor, 'storage.record.list', $schemaId) ?? ['answer' => 'refused', 'reason' => 'access_denied']) + $echoSequence;
         }
@@ -291,7 +309,7 @@ final readonly class StorageSchemaDataviewPort
             'records' => $rows, 'row_actions' => $rowActions,
             'total' => $found->total,
             'total_exact' => $found->totalExact,
-            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, array_diff_key($filters, $kept)), 'filters_rejected' => $rejected,
+            'echo' => DataviewFilterQuery::echoed($asked, $chosen, array_diff_key($filters, $kept), array_map('strval', array_column($fields, 'key'))) + ['filters_rejected' => $rejected,
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage, 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
             ...$this->views->viewState($actor, $scope, $schemaId),

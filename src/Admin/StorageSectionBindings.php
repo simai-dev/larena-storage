@@ -9,6 +9,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\View\Factory as ViewFactory;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Admin\Contracts\StorageMenuStructures;
+use Larena\Admin\Dataview\AdminDataviewColumnSettings;
 use Larena\Admin\Navigation\AdminNavigationDescriptor;
 use Larena\Admin\Navigation\AdminNavigationGroupDescriptor;
 use Larena\Admin\Navigation\AdminNavigationRegistry;
@@ -79,6 +80,9 @@ final class StorageSectionBindings
         // ... and the records the section opens.
         $app->bindIf(StorageRecordSearch::class, static fn (Application $app): StorageRecordSearch => self::section($app)
             ?? new UnavailableStorageRecordSearch());
+        // The person's saved filters of the lists. The ports take the keeper as an optional argument, and the container
+        // fills an optional argument only with what is bound.
+        $app->bindIf(AdminDataviewColumnSettings::class);
         // ... and the storages the admin menu shows as rows of «Данные». The admin binds «none» by default, so this
         // binding replaces it whichever provider registers first.
         $app->bind(StorageMenuStructures::class, static fn (Application $app): StorageMenuStructures => self::section($app)

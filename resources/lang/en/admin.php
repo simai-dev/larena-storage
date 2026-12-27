@@ -862,7 +862,7 @@ return [
         'confirm_archive' => 'Move to the archive? «Restore» brings it back.',
         'confirm_purge' => 'Delete for good? It cannot be brought back.',
         'confirm_purge_row' => 'Delete this record permanently? It cannot be brought back.',
-        'confirm_bulk' => 'Archive the selected records?',
+        'confirm_bulk' => 'Archive the selected records (:count)?',
         'confirm_bulk_all' => 'Archive every record under the current filter: :count?',
         'bulk_all_too_many' => 'More than 1000 records match. Narrow the filter to archive them at once.',
         'archive_storage' => 'Archive storage',

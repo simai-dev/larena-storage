@@ -9,6 +9,7 @@ use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Translation\Translator;
 use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Admin\Dataview\AdminDataviewColumnSettings;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Admin\Runtime\RecordFilterFields;
 use Larena\Dataview\Enums\DataviewViewType;
@@ -66,7 +67,105 @@ final readonly class DataviewListIntents
         private Closure $structure,
         private Closure $answer,
         private bool $schemaRecords = false,
+        private ?AdminDataviewColumnSettings $filters = null,
     ) {
+    }
+
+    /** Whether the list keeps each person's saved filters (port capability saved-filters): the admin's helper keeps them. */
+    public function keepsFilters(): bool
+    {
+        return $this->filters !== null;
+    }
+
+    /**
+     * The list's address among the saved filters, one per scope and structure as its views and columns are. It holds no
+     * name of the storage; the store takes a short one.
+     */
+    public static function filterList(StorageWorkbenchStructure $structure): string
+    {
+        return 'storage-list-'.substr(hash('sha256', $structure->scopeRef."\0".$structure->structureId), 0, 32);
+    }
+
+    /**
+     * One query of the list with the person's saved filters around it: the set it names is checked against the fields
+     * the person may filter by now, a list just opened starts with their default set, and the answer lists the sets.
+     * A store that cannot be read leaves the list as it is without them.
+     *
+     * @param array<string,mixed> $payload the intent's payload
+     * @param Closure(array<string,mixed>): array<string,mixed> $answer the list's own answer to the payload it is given
+     * @return array<string,mixed>
+     */
+    public function query(string $actor, StorageWorkbenchStructure $structure, array $payload, Closure $answer): array
+    {
+        if ($this->filters === null) {
+            return $answer($payload);
+        }
+        $given = null;
+        $asked = false;
+        try {
+            return $this->filters->query(self::filterList($structure), $actor, $this->lists->filterFields($structure), $payload,
+                static function (array $payload) use ($answer, &$given, &$asked): array {
+                    $asked = true;
+
+                    return $given = $answer($payload);
+                });
+        } catch (Throwable $exception) {
+            // The list's own failure is the list's to say; only the store of the filters is done without.
+            if ($asked && $given === null) {
+                throw $exception;
+            }
+            $this->exceptions->report($exception);
+
+            return $given ?? $answer($payload);
+        }
+    }
+
+    /**
+     * The saved filters' own intents (filter.save, update, rename, default, share, delete), for a person who reads the list.
+     *
+     * @param array<string,mixed> $payload @return array<string,mixed>
+     */
+    public function filter(string $actor, string $scopeRef, string $structureId, string $intent, array $payload): array
+    {
+        if ($this->filters === null || !isset(AdminDataviewColumnSettings::FILTER_INTENTS[$intent])) {
+            return ['answer' => 'unavailable', 'reason' => 'capability-not-provided'];
+        }
+        try {
+            $structure = ($this->structure)($actor, $scopeRef, $structureId);
+        } catch (Throwable) {
+            return ['answer' => 'refused', 'reason' => 'access_denied'];
+        }
+
+        return $this->filters->filter(self::filterList($structure), $actor, $this->lists->filterFields($structure), $intent, $payload);
+    }
+
+    /**
+     * Opens a view, or the list without one, over what the list shows now. A view keeps how to show and not what (owner
+     * decision C414): the conditions and the saved filter the page sends along (`query`) stay, unless the view was saved
+     * with conditions of its own, as views were before saved filters. A page that sends none opens the view as it is saved.
+     *
+     * @param array<string,mixed> $query the view's own query @return array<string,mixed>
+     */
+    private function open(string $actor, string $scopeRef, string $structureId, array $query, mixed $shown): array
+    {
+        $answer = fn (array $payload): array => ($this->answer)($actor, $scopeRef, $structureId, $payload['query']);
+        if ($this->filters === null) {
+            return $answer(['query' => $query]);
+        }
+        try {
+            $structure = ($this->structure)($actor, $scopeRef, $structureId);
+        } catch (Throwable) {
+            return ['answer' => 'refused', 'reason' => 'access_denied'];
+        }
+        $alone = ['saved_filter' => null] + $query;
+        if (!is_array($shown) || ($query['filters'] ?? []) !== [] || ($query['search'] ?? '') !== '') {
+            return $this->query($actor, $structure, ['query' => $alone], $answer);
+        }
+        $shown = array_intersect_key($shown, ['filters' => true, 'filters_chosen' => true, 'saved_filter' => true, 'search' => true]);
+        $opened = $this->query($actor, $structure, ['query' => $shown + $alone], $answer);
+
+        // A filter the person may no longer use does not keep the view closed: it opens without it.
+        return $opened['answer'] === 'applied' ? $opened : $this->query($actor, $structure, ['query' => $alone], $answer);
     }
 
     /**
@@ -297,9 +396,13 @@ final readonly class DataviewListIntents
         if ($intent === 'view.open') {
             // The list without a saved view, the filter window's first tab: the page's own entry, not a stored view. It
             // opens as the page opens it: no condition, no search, no order, the person's own columns and page size.
+            $shown = $this->filters !== null ? ($payload['query'] ?? null) : null;
+            if ($this->filters !== null) {
+                unset($payload['query']);
+            }
             if ($existing === null && $payload === ['key' => self::ALL_RECORDS]) {
-                $answer = ($this->answer)($actor, $scopeRef, $structureId,
-                    ['page' => 1, 'per_page' => $this->viewState($actor, $scopeRef, $structureId)['preferences']['page_size'] ?? 20]);
+                $answer = $this->open($actor, $scopeRef, $structureId,
+                    ['page' => 1, 'per_page' => $this->viewState($actor, $scopeRef, $structureId)['preferences']['page_size'] ?? 20], $shown);
 
                 return $answer['answer'] === 'applied' ? $answer
                     : ['answer' => 'unavailable', 'reason' => $answer['reason'] ?? 'view_unavailable'];
@@ -310,8 +413,8 @@ final readonly class DataviewListIntents
             if ($existing === null || array_diff(array_keys($payload), ['key']) !== []) {
                 return ['answer' => 'refused', 'reason' => 'view_unknown'];
             }
-            $answer = ($this->answer)($actor, $scopeRef, $structureId,
-                ['page' => 1] + $this->listQuery($existing['query']) + ['saved_view_id' => $existing['saved_view_id']]);
+            $answer = $this->open($actor, $scopeRef, $structureId,
+                ['page' => 1] + $this->listQuery($existing['query']) + ['saved_view_id' => $existing['saved_view_id']], $shown);
             return $answer['answer'] === 'applied' ? $answer
                 : ['answer' => 'unavailable', 'reason' => $answer['reason'] ?? 'view_unavailable'];
         }

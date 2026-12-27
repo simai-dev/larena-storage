@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../Support/record-relation-schema.php';
 
+use Larena\Storage\Contracts\RecordTreeListener;
+use Larena\Storage\Exceptions\RelationRejected;
 use Larena\Storage\Runtime\DatabaseRecordRelations;
 use Larena\Storage\Runtime\RelationPath;
 
@@ -121,5 +123,44 @@ try {
     $refusedBeyondLimit = $rejection->reasonCode === 'depth_exceeded';
 }
 larena_storage_role_assert($refusedBeyondLimit, 'and one level beyond it is refused');
+
+// To the top and back, twice: the record keeps one edge, and what is under it comes along.
+$edges = static fn (string $record): int => $connection->table(DatabaseRecordRelations::TABLE)->where('from_record_id', $record)->count();
+foreach ([1, 2] as $time) {
+    $relations->move('site_tree_parent', 'field', null, 'actor:admin');
+    larena_storage_role_assert($connection->table(DatabaseRecordRelations::TABLE)->where('from_record_id', 'inside')->value('path') === 'field/inside');
+    larena_storage_role_assert($relations->explain('site_tree_parent', 'field')['has_tree_edge'] === true, 'a record at the top is still moved along its edge');
+    $relations->move('site_tree_parent', 'field', 'marketing', 'actor:admin');
+    larena_storage_role_assert($connection->table(DatabaseRecordRelations::TABLE)->where('from_record_id', 'inside')->value('path') === 'company/marketing/field/inside');
+    larena_storage_role_assert($edges('field') === 1);
+}
+
+// Somebody else is first: the later one is refused, theirs stands, and there is one edge. The listener is asked after
+// the edge was read and before it is written.
+/** @var ArrayObject<int, Closure(): mixed> $between */
+$between = new ArrayObject();
+$late = new DatabaseRecordRelations($connection, null, null, static function () use ($between): ?RecordTreeListener {
+    foreach ($between->exchangeArray([]) as $now) {
+        $now();
+    }
+
+    return null;
+});
+$refusal = static function (callable $write): ?string {
+    try {
+        $write();
+    } catch (RelationRejected $refused) {
+        return $refused->reasonCode;
+    }
+
+    return null;
+};
+$between[] = static fn () => $relations->move('site_tree_parent', 'field', 'sales', 'actor:other');
+larena_storage_role_assert($refusal(static fn () => $late->move('site_tree_parent', 'field', null, 'actor:admin')) === 'tree_parent_changed');
+$between[] = static fn () => $relations->define($tree, 'site.pages', 'fresh', 'sales', 'actor:other');
+larena_storage_role_assert($refusal(static fn () => $late->define($tree, 'site.pages', 'fresh', 'marketing', 'actor:admin')) === 'second_tree_parent');
+foreach (['field', 'fresh'] as $record) {
+    larena_storage_role_assert($edges($record) === 1 && $connection->table(DatabaseRecordRelations::TABLE)->where('from_record_id', $record)->value('to_record_id') === 'sales', $record);
+}
 
 echo "Record relation trees passed.\n";

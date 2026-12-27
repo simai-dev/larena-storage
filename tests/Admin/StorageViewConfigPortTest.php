@@ -609,6 +609,115 @@ try {
         Container::getInstance()->forgetInstance($sites);
     }
 
+    // Saved filters of the person (port capability saved-filters), on a storage of its own: a view keeps how to show, a
+    // saved filter what. The admin's helper keeps them; without it the list is as it was.
+    storageViewExpect($port->capabilities($actor)['saved-filters'] === false && !array_key_exists('saved_filters', $query()['data'])
+        && $raise('filter.save', ['filter' => ['name' => 'x', 'fields' => ['status'], 'filters' => []]])['answer'] === 'unavailable', 'no helper, no saved filters');
+    $orders = $workbench->createStructure($scope, ['structure_id' => 'workbench.filtered', 'label' => 'Filtered', 'fields' => [
+        storageViewField('title', 10, 'string', [], true),
+        storageViewField('status', 20, 'choice', ['options' => [['value' => 'new', 'label' => 'New'], ['value' => 'paid', 'label' => 'Paid']]]),
+        storageViewField('day', 30, 'date'),
+    ]], $actor)->structureId;
+    foreach (['A' => 'new', 'B' => 'new', 'C' => 'paid'] as $title => $status) {
+        $workbench->createRecord($scope, $orders, ['title' => $title, 'status' => $status], $actor);
+    }
+    $asked = [];
+    $answering = new class($scope, $orders, $asked) implements StorageWorkbenchGateway {
+        /** @param list<array<string, mixed>> $asked */
+        public function __construct(private string $scope, private string $structure, public array &$asked)
+        {
+        }
+
+        public function snapshot(string $actor, ?string $requestedScope, array $query = []): array
+        {
+            if (($query['records'] ?? null) !== 'skip') {
+                $this->asked[] = $query['filters'] ?? [];
+            }
+
+            return ['status' => 'ok', 'scope_ref' => $this->scope, 'selected_structure' => ['structure_id' => $this->structure, 'fields' => []],
+                'permissions' => [], 'records' => ['items' => [], 'matched_count' => 0, 'matched_count_exact' => true]];
+        }
+
+        public function dispatch(string $actor, ?string $requestedScope, string $action, array $payload): array
+        {
+            return ['status' => 'rejected'];
+        }
+    };
+    // Every request has a helper of its own: what one read is not what the next one reads.
+    $helper = static fn (): \Larena\Admin\Dataview\AdminDataviewColumnSettings => new \Larena\Admin\Dataview\AdminDataviewColumnSettings(\Larena\Setting\Runtime\ViewSettings::on($connection));
+    $filtering = static fn (): StorageWorkbenchDataviewPort => new StorageWorkbenchDataviewPort($answering, $workbench, $labels, $lists, $translator,
+        new UrlGenerator(new RouteCollection(), Request::create('http://localhost/')), $exceptions, $helper());
+    storageViewExpect($lists->filterFields($workbench->readStructure($scope, $orders, $actor)) === ['title', 'status', 'day'], 'the fields a person filters by');
+    $on = static fn (string $intent, array $payload, ?string $who = null): array => $filtering()->raise($who ?? $actor, $scope, $orders, $intent, $payload);
+    $start = static fn (array $more = [], string $reason = 'host-connected'): array => $on('query.change',
+        ['sequence' => 4, 'reason' => $reason, 'query' => $more + ['filters' => [], 'search' => '', 'sort' => [], 'page' => 1, 'per_page' => 20]]);
+    $plain = $start();
+    storageViewExpect($plain['answer'] === 'applied' && $plain['sequence'] === 4 && $plain['data']['saved_filters'] === [] && $plain['data']['echo']['saved_filter'] === null
+        && $plain['data']['capabilities']['saved-filters'] === true, 'the list says it keeps saved filters: ' . json_encode($plain));
+    $new = ['fields' => ['status', 'day'], 'filters' => ['status' => ['operator' => 'eq', 'value' => 'new'], 'day' => ['operator' => 'today']]];
+    $saved = $on('filter.save', ['filter' => ['name' => 'Новые сегодня', 'default' => true] + $new]);
+    storageViewExpect($saved['answer'] === 'applied' && $saved['data']['saved_filters'][0]['default'] === true, 'filter.save: ' . json_encode($saved, JSON_UNESCAPED_UNICODE));
+    $set = $saved['data']['saved_filters'][0]['id'];
+    // The default set opens the list, and comes back as it was saved: «today» is not turned into dates, a field without a
+    // condition stays on screen, so the open set is not shown as changed.
+    $opened = $start();
+    storageViewExpect($opened['data']['echo']['saved_filter'] === $set && $opened['data']['echo']['filters_chosen'] === ['status', 'day']
+        && json_encode($opened['data']['echo']['filters']) === json_encode($new['filters']), 'the default set opens the list: ' . json_encode($opened['data']['echo']));
+    storageViewExpect(array_keys(end($answering->asked)) === ['status', 'day'] && end($answering->asked)['day']['operator'] === 'between', 'and Storage reads its rows');
+    // An empty choice stays a choice: a field added in the head and not filled yet comes back.
+    $chosen = $start(['saved_filter' => null, 'filters_chosen' => ['status', 'gone']], 'head');
+    storageViewExpect($chosen['data']['echo']['filters_chosen'] === ['status'] && json_encode($chosen['data']['echo']['filters']) === '{}', json_encode($chosen['data']['echo']));
+    // A view opens over the filter on screen; one saved with conditions of its own opens with them.
+    $view = $on('view.save', ['key' => 'wide', 'label' => 'Широкий', 'query' => ['per_page' => 50]])['key'];
+    $shown = ['filters' => $new['filters'], 'filters_chosen' => $new['fields'], 'saved_filter' => $set, 'search' => 'a'];
+    foreach ([$view => 50, 'default' => 20] as $key => $size) {
+        $over = $on('view.open', ['key' => $key, 'query' => $shown + ['page' => 3, 'include_archived' => true]]);
+        storageViewExpect($over['answer'] === 'applied' && $over['data']['echo']['saved_filter'] === $set && $over['data']['echo']['search'] === 'a'
+            && $over['data']['echo']['per_page'] === $size && $over['data']['echo']['page'] === 1 && $over['data']['echo']['include_archived'] === false
+            && json_encode($over['data']['echo']['filters']) === json_encode($new['filters']) && count($over['data']['saved_filters']) === 1, $key . ' over the filter: ' . json_encode($over['data']['echo'] ?? $over));
+    }
+    storageViewExpect($on('view.open', ['key' => $view])['data']['echo']['saved_filter'] === null, 'a page that sends no conditions opens the view alone, the default set does not come in');
+    $older = $on('view.save', ['key' => 'older', 'label' => 'Оплаченные', 'query' => ['filters' => ['status' => ['operator' => 'eq', 'value' => 'paid']]]])['key'];
+    $over = $on('view.open', ['key' => $older, 'query' => $shown]);
+    storageViewExpect($over['data']['echo']['saved_filter'] === null && end($answering->asked) === ['status' => ['operator' => 'eq', 'value' => 'paid']], 'the older view keeps its own conditions: ' . json_encode($over['data']['echo']));
+    storageViewExpect($on('view.open', ['key' => $view, 'colour' => 'red'])['reason'] === 'view_unknown', 'nothing else is taken');
+    // The mark is taken away (port 1.19.0 `default: false`): the list opens whole, the set stays.
+    $cleared = $on('filter.default', ['id' => $set, 'default' => false]);
+    storageViewExpect($cleared['answer'] === 'applied' && array_column($cleared['data']['saved_filters'], 'default', 'id') === [$set => false], 'filter.default false: ' . json_encode($cleared));
+    $whole = $start();
+    storageViewExpect($whole['data']['echo']['saved_filter'] === null && end($answering->asked) === [] && count($whole['data']['saved_filters']) === 1, 'the list opens whole');
+    storageViewExpect($on('filter.default', ['id' => $set, 'default' => true])['data']['saved_filters'][0]['default'] === true && $start()['data']['echo']['saved_filter'] === $set, 'and marked again');
+    // Another storage's list and another person have nothing of it; a stranger to the storage is refused as for its records.
+    $elsewhere = new StorageWorkbenchDataviewPort($gateway, $workbench, $labels, $lists, $translator, new UrlGenerator(new RouteCollection(), Request::create('http://localhost/')), $exceptions, $helper());
+    storageViewExpect($elsewhere->raise($actor, $scope, $id, 'query.change', ['sequence' => 1, 'query' => ['page' => 1, 'per_page' => 20]])['data']['saved_filters'] === [], 'one list, its own sets');
+    storageViewExpect($on('filter.delete', ['id' => $set], $reader)['reason'] === 'filter_unknown' && $on('filter.share', ['id' => $set, 'shared' => true])['reason'] === 'forbidden', 'nobody else\'s, for nobody else');
+    // A field hidden since is nobody's filter: the set is listed without its conditions, the list opens whole, a view opens
+    // without it, and the set itself is refused in words.
+    $structure = $workbench->readStructure($scope, $orders, $actor);
+    storageViewExpect($lists->filterFields(new \Larena\Storage\Contracts\StorageWorkbenchStructure($structure->structureId, $structure->scopeRef, $structure->version, $structure->schema, $structure->label,
+        array_map(static fn (array $field): array => match ($field['key']) {
+            'day' => ['hidden' => true] + $field,
+            'status' => ['encrypted' => true] + $field,
+            default => $field,
+        }, $structure->fields), $structure->descriptorHash, $structure->updatedAt)) === ['title'], 'a hidden field and an encrypted one are no filters');
+    $connection->table('larena_view_settings')->where('component', 'admin.dataview-filters')->where('owner_ref', $actor . '/' . $set)
+        ->update(['document' => json_encode(['fields' => ['gone'], 'filters' => ['gone' => ['operator' => 'eq', 'value' => 'secret']]])]);
+    $denied = $start(['saved_filter' => $set, 'filters' => ['gone' => ['operator' => 'eq', 'value' => 'secret']]], 'head');
+    storageViewExpect($denied['answer'] === 'refused' && $denied['reason'] === 'filter_denied' && $denied['sequence'] === 4 && !str_contains((string) json_encode($denied), 'secret'), json_encode($denied));
+    $whole = $start();
+    storageViewExpect($whole['answer'] === 'applied' && $whole['data']['echo']['saved_filter'] === null && !str_contains((string) json_encode($whole['data']['saved_filters']), 'secret'), json_encode($whole['data']['saved_filters']));
+    storageViewExpect($on('view.open', ['key' => $view, 'query' => ['saved_filter' => $set]])['data']['echo']['saved_filter'] === null, 'the view opens without it');
+    // The table of the filters is not there: the list answers its rows, whole, and nothing is said to be saved.
+    $connection->getSchemaBuilder()->rename('larena_view_settings', 'larena_view_settings_away');
+    try {
+        $down = $start();
+        storageViewExpect($down['answer'] === 'applied' && $down['data']['echo']['saved_filter'] === null && ($down['data']['saved_filters'] ?? []) === [], 'the list without its filters: ' . json_encode($down));
+        $lost = $on('filter.save', ['filter' => ['name' => 'Ещё'] + $new]);
+        storageViewExpect($lost['answer'] !== 'applied', 'not said to be saved: ' . json_encode($lost));
+    } finally {
+        $connection->getSchemaBuilder()->rename('larena_view_settings_away', 'larena_view_settings');
+    }
+
     echo "StorageViewConfigPortTest passed.\n";
 } finally {
     Facade::clearResolvedInstances();

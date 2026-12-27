@@ -54,6 +54,7 @@ final readonly class StorageSectionPublicationPortController
         return array_values(array_filter([
             'row-actions',
             'personal-column-settings',
+            'saved-filters',
             ($permissions['record.create'] ?? false) === true ? 'create-record' : null,
             ($permissions['dataview.saved_view.save'] ?? false) === true ? 'saved-views' : null,
             ($permissions['dataview.saved_view.save_shared'] ?? false) === true ? 'shared-saved-views' : null,
@@ -92,6 +93,7 @@ final readonly class StorageSectionPublicationPortController
                     is_array($base['permissions'] ?? null) ? $base['permissions'] : []),
                 'settings.save_personal', 'settings.save_shared' => $this->settings($request, $scope, $structure, $intent, $payload),
                 'record.open', 'view.save', 'view.save_shared', 'view.delete',
+                'filter.save', 'filter.update', 'filter.rename', 'filter.default', 'filter.share', 'filter.delete',
                 'preferences.save' => $this->listPort($request, $scope, $structure, $intent, $payload),
                 'record.mutate' => $this->mutate($request, $actor, $scope, $structure, $binding, $payload),
                 'bulk.apply_selected' => $this->bulk($request, $actor, $scope, $structure, $binding, $payload),
@@ -133,6 +135,10 @@ final readonly class StorageSectionPublicationPortController
             ] + (is_array($record['display_values'] ?? null) ? $record['display_values'] : []);
         }
         $data['records'] = $records;
+        if (($data['echo']['filters'] ?? null) === []) {
+            // The list port's answer came back as an array: no conditions are `{}`, as that port says.
+            $data['echo']['filters'] = (object) [];
+        }
         $data['columns'] = $this->columns($data['columns'], $data['column_settings'] ?? null);
         $data['row_actions'] = $publication->rowActions($binding['site']);
         $data['capabilities'] = array_fill_keys(self::capabilities($permissions), true);
@@ -304,7 +310,8 @@ final readonly class StorageSectionPublicationPortController
         $found = [];
         for ($page = 1; count($found) < $total; $page++) {
             $answer = $this->listPort($request, $scope, $structure, 'query.change', ['sequence' => $page, 'reason' => 'host-connected',
-                'query' => ['filters' => $filters, 'search' => $search, 'sort' => [], 'page' => $page, 'per_page' => self::PAGE_UNDER_FILTER]]);
+                // Exactly what the person saw: their default saved filter does not come in by itself.
+                'query' => ['saved_filter' => null, 'filters' => $filters, 'search' => $search, 'sort' => [], 'page' => $page, 'per_page' => self::PAGE_UNDER_FILTER]]);
             $rows = is_array($answer['data']['records'] ?? null) ? $answer['data']['records'] : null;
             if (($answer['answer'] ?? null) !== 'applied' || $rows === null) {
                 return ['answer' => 'refused', 'reason' => 'filters_invalid'];
