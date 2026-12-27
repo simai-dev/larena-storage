@@ -19,6 +19,7 @@ use Larena\Storage\Contracts\RequestSiteScope;
 use Larena\Storage\Contracts\StructureRoleChoice;
 use Larena\Storage\Contracts\SitePageAddressObserver;
 use Larena\Storage\Licensing\StorageDataWrites;
+use Larena\Storage\Runtime\KnownTables;
 use Larena\Storage\Runtime\PublicationGuardChain;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\SitePage\SitePageAddressCache;
@@ -44,6 +45,7 @@ use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\SiteRedirect\PublicationObserverChain;
 use Larena\Storage\SiteRedirect\SiteRedirectCache;
 use Larena\Storage\SiteRedirect\SiteRedirectInvalidation;
+use Larena\Storage\SiteRedirect\SiteRedirectPack;
 use Larena\Storage\SiteRedirect\SiteRedirectMiddleware;
 use Larena\Storage\SiteRedirect\SiteRedirectTargets;
 use Larena\Storage\SiteRedirect\SiteRedirectRules;
@@ -972,6 +974,13 @@ final class StorageServiceProvider extends ServiceProvider
         // index rewrites them (address epoch up, observer told). Read by name: an access without the event sends none.
         if ($this->app->bound('events')) {
             $this->app->make(PackageSchemaTransfers::class)->watch($this->app->make('events'));
+            KnownTables::watch($this->app->make('events'));
+            $this->app->make('events')->listen('Larena\\Access\\Events\\SpaceCreating', function (object $event): void {
+                $root = $event->rootRecordId ?? null;
+                if (is_string($root) && $root !== '') {
+                    $this->app->make(SitePageAddressChanges::class)->spaceCreating($root);
+                }
+            });
             $this->app->make('events')->listen('Larena\\Access\\Events\\SpaceCreated', function (object $event): void {
                 $root = $event->rootRecordId ?? null;
                 if (is_string($root) && $root !== '') {
@@ -1104,6 +1113,23 @@ final class StorageServiceProvider extends ServiceProvider
                 $locale = $app->make('config')->get('app.locale');
 
                 return is_string($locale) && $locale !== '' ? $locale : 'en';
+            },
+            // One move's own: made for it, never kept. A host with a workbench or a lifecycle of its own goes without.
+            static function (string $actor) use ($app, $cache): ?SiteRedirectPack {
+                $workbench = $app->make(StorageWorkbenchContract::class);
+                $publication = $app->make(PublicationLifecycle::class);
+
+                return !$workbench instanceof DatabaseStorageWorkbench || !$publication instanceof DatabasePublicationLifecycle ? null : new SiteRedirectPack(
+                    $app->make(DatabaseManager::class)->connection(),
+                    $app->make(SiteRedirectRules::class),
+                    $workbench,
+                    $publication,
+                    $app->make(ShortTokenSchemas::class),
+                    $app->make(SchemaSites::class),
+                    $app->make(StorageSecurityEventSink::class),
+                    $cache,
+                    $actor,
+                );
             },
         ));
         $this->app->singleton(SiteRedirectsStorage::class, static fn (Application $app): SiteRedirectsStorage => new SiteRedirectsStorage(
@@ -1270,6 +1296,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(SiteLanguageFolders::class) ? $app->make(SiteLanguageFolders::class) : null,
             $app->bound(SiteLanguages::class) ? $app->make(SiteLanguages::class) : null,
             $app->make(SiteRecordAddresses::class),
+            $app->bound(ScopeRegistry::class) ? self::pageSpaces($app) : null,
         ));
     }
 

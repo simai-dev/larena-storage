@@ -9,8 +9,11 @@ use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Audit\PublicationAuditEventCatalog;
 use Larena\Storage\Contracts\LocaleFallbackChain;
 use Larena\Storage\Contracts\PublicationGuard;
+use Larena\Storage\Contracts\PublicationGuardTogether;
 use Larena\Storage\Contracts\PublicationIndex;
+use Larena\Storage\Contracts\PublicationIndexTogether;
 use Larena\Storage\Contracts\PublicationObserver;
+use Larena\Storage\Contracts\PublicationObserverTogether;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Contracts\PublicationTransition;
@@ -81,6 +84,9 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         Transition::SweepPublish->value => [State::Scheduled, State::Published],
     ];
 
+    /** Rows of one statement of publishTogether(). */
+    private const TOGETHER = 200;
+
     private ?PublishedKeyTable $keyTable = null;
     private ?PublishedSiteViewRegistry $siteViews = null;
     private bool $scheduledRevisionColumn = false;
@@ -107,6 +113,139 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         // scheduled and is not asked again.
         private readonly SchemaSites $sites = new SchemaSites(),
     ) {
+    }
+
+    /** The same lifecycle, with the sites asked by $sites. */
+    public function withSites(SchemaSites $sites): self
+    {
+        return new self($this->connection, $this->revisionExists, $this->observer, $this->securityEvents, $this->guard, $this->index, $this->rules, $sites);
+    }
+
+    /** The question every publication asks of its person, asked beforehand. */
+    public function assertMayWork(string $actorId, string $schemaId, string $scopeRef): void
+    {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+    }
+
+    /**
+     * Where records of a storage are published in a scope now, for {@see self::publishTogether()}: the states by
+     * record, each in the order of its languages. Null when a publication of its own asks what this one does not: a
+     * check that looks at the storage, a schedule waiting, an archived space, an index or observer that takes one at a time.
+     *
+     * @param list<string> $recordIds
+     * @return array<string, list<PublicationState>>|null
+     */
+    public function publishedTogether(string $schemaId, array $recordIds, string $scopeRef): ?array
+    {
+        $this->assertSchema();
+        if (($this->guard !== null && (!$this->guard instanceof PublicationGuardTogether || $this->guard->guards($schemaId, $scopeRef)))
+            || !$this->index instanceof PublicationIndexTogether
+            || PublicationIndexChain::member($this->index, PublishedKeyIndex::class) === null
+            || PublicationIndexChain::member($this->index, PublishedSiteViewIndex::class) === null
+            || $this->rules->whyNotWritable($schemaId, ...$recordIds) !== null) {
+            return null;
+        }
+        $published = array_fill_keys($recordIds, []);
+        foreach ($this->connection->table(self::STATES_TABLE)
+            ->where('schema_id', $schemaId)
+            ->whereIn('record_id', $recordIds)
+            ->where('scope_ref', $scopeRef)
+            ->where('state', State::Published->value)
+            ->orderBy('record_id')
+            ->orderBy('locale')
+            ->lockForUpdate()
+            ->get() as $row) {
+            $row = (array) $row;
+            if ($row['scheduled_at'] !== null) {
+                return null;
+            }
+            $published[(string) $row['record_id']][] = $this->hydrate($row);
+        }
+
+        return $published;
+    }
+
+    /**
+     * publish() of records of one storage in one scope, each where it is published already ({@see self::publishedTogether()})
+     * and at the revision its caller has just written, in the caller's transaction and in a number of queries that does
+     * not grow with them. The events are returned for the caller to send in the order of its own change; the observers
+     * hear of the publications when the caller says so ({@see self::tellTogether()}).
+     *
+     * @param array<string, list<PublicationState>> $published
+     * @param array<string, int> $revisions by record
+     * @return array{events: array<string, list<StorageSecurityEvent>>, changes: list<array{state: PublicationState, transition: int}>}
+     */
+    public function publishTogether(string $schemaId, string $scopeRef, array $published, array $revisions, string $actorId, ?string $correlationId): array
+    {
+        $this->assertWorksIn($actorId, $schemaId, $scopeRef);
+        $now = $this->now();
+        $states = [];
+        $logs = [];
+        $next = [];
+        foreach ($published as $recordId => $places) {
+            foreach ($places as $from) {
+                $to = $this->applyTransition(Transition::Publish, $from, $revisions[$recordId], null, $now, $from->publicationId, $schemaId, $recordId, $scopeRef, $from->locale);
+                $correlation = $correlationId ?? self::newCorrelationId();
+                $next[] = [$from, $to, $correlation];
+                $states[] = ['publication_id' => $to->publicationId, 'created_at' => $now] + $this->stateRow($to, $actorId, $correlation, $now);
+                $logs[] = $this->logRow(Transition::Publish, $from->state, $to, $revisions[$recordId], null, $actorId, $correlation, $now);
+            }
+        }
+        if ($next === []) {
+            return ['events' => [], 'changes' => []];
+        }
+        foreach (array_chunk($states, self::TOGETHER) as $chunk) {
+            // The rows are there, held since publishedTogether() read them, so none is made here: the date each was made on stays.
+            $this->connection->table(self::STATES_TABLE)->upsert($chunk, ['publication_id'], array_values(array_diff(array_keys($chunk[0]), ['publication_id', 'created_at'])));
+        }
+        foreach (array_chunk($logs, self::TOGETHER) as $chunk) {
+            $this->connection->table(self::LOG_TABLE)->insert($chunk);
+        }
+        $logged = [];
+        foreach (array_chunk(array_column($states, 'publication_id'), self::TOGETHER) as $chunk) {
+            $logged += $this->connection->table(self::LOG_TABLE)->whereIn('publication_id', $chunk)
+                ->groupBy('publication_id')->selectRaw('publication_id, max(id) as last_id')->pluck('last_id', 'publication_id')->all();
+        }
+        if ($this->index instanceof PublicationIndexTogether) {
+            $this->index->publicationsWritten(array_column($next, 1));
+        }
+        $events = [];
+        $changes = [];
+        foreach ($next as [$from, $to, $correlation]) {
+            $logId = (int) $logged[$to->publicationId];
+            $events[$to->recordId][] = $this->event(Transition::Publish, $from->state, $to, $to->publishedRevision, null, $actorId, $correlation, $logId);
+            $changes[] = ['state' => $to, 'transition' => $logId];
+        }
+
+        return ['events' => $events, 'changes' => $changes];
+    }
+
+    /** @param list<array{state: PublicationState, transition: int}> $changes of one storage and scope */
+    public function tellTogether(string $schemaId, array $changes): void
+    {
+        if ($this->observer === null || $changes === []) {
+            return;
+        }
+        try {
+            $versions = ProjectionVersion::together($this->connection, $schemaId, $changes);
+            $heard = array_map(static fn (array $change, int $version): array => [$change['state'], $version], $changes, $versions);
+            if ($this->observer instanceof PublicationObserverTogether) {
+                $this->observer->publicationsChanged($heard);
+
+                return;
+            }
+        } catch (\Throwable $failure) {
+            StorageTransaction::assertStands($this->connection, $failure);
+
+            return;
+        }
+        foreach ($heard as [$state, $version]) {
+            try {
+                $this->observer->publicationChanged($state, $version);
+            } catch (\Throwable $failure) {
+                StorageTransaction::assertStands($this->connection, $failure);
+            }
+        }
     }
 
     /** The actor works with the schema's records and in the site they are published in. */
@@ -507,27 +646,7 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
             $now = $this->now();
 
             $next = $this->applyTransition($transition, $existing, $revision, $scheduledAt, $now, $publicationId, $schemaId, $recordId, $scopeRef, $locale);
-            // A schedule on a published record stays published: the log says so.
-            $to = $next->state;
-
-            $payload = [
-                'schema_id' => $schemaId,
-                'record_id' => $recordId,
-                'scope_ref' => $scopeRef,
-                'locale' => $locale,
-                'state' => $next->state->value,
-                'published_revision' => $next->publishedRevision,
-                'previous_published_revision' => $next->previousPublishedRevision,
-                'scheduled_at' => $next->scheduledAt,
-                'published_at' => $next->publishedAt,
-                'archived_at' => $next->archivedAt,
-                'updated_by' => $actorId,
-                'correlation_id' => $correlationId,
-                'updated_at' => $now,
-            ];
-            if ($this->scheduledRevisionColumn) {
-                $payload['scheduled_revision'] = $next->scheduledRevision;
-            }
+            $payload = $this->stateRow($next, $actorId, $correlationId, $now);
 
             if ($existing === null) {
                 $this->connection->table(self::STATES_TABLE)->insert(
@@ -542,21 +661,9 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
             // One log row per transition, in the same transaction as the state write:
             // a state change nobody can account for is not acceptable in a system whose
             // whole point is sanitized attribution.
-            $logId = (int) $this->connection->table(self::LOG_TABLE)->insertGetId([
-                'publication_id' => $publicationId,
-                'schema_id' => $schemaId,
-                'record_id' => $recordId,
-                'scope_ref' => $scopeRef,
-                'locale' => $locale,
-                'transition' => $transition->value,
-                'from_state' => $from->value,
-                'to_state' => $to->value,
-                'revision' => $revision,
-                'scheduled_at' => $scheduledAt,
-                'actor_id' => $actorId,
-                'correlation_id' => $correlationId,
-                'created_at' => $now,
-            ]);
+            $logId = (int) $this->connection->table(self::LOG_TABLE)->insertGetId(
+                $this->logRow($transition, $from, $next, $revision, $scheduledAt, $actorId, $correlationId, $now),
+            );
 
             // The derived indexes move with the head, in this transaction, after the log row
             // (the projection version of an entry counts it): a key another publish took in
@@ -571,28 +678,7 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
                 ($this->siteViews ??= new PublishedSiteViewRegistry($this->connection, 0.0))->silenceScope($schemaId, $scopeRef);
             }
 
-            $this->securityEvents?->emit(new StorageSecurityEvent(
-                'publication',
-                self::auditEvent($transition),
-                $actorId,
-                'storage-record:' . $recordId,
-                $correlationId,
-                [
-                    'schema_id' => $schemaId,
-                    'record_id' => $recordId,
-                    'scope_ref' => $scopeRef,
-                    'locale' => $locale,
-                    'transition' => $transition->value,
-                    'from_state' => $from->value,
-                    'to_state' => $to->value,
-                    'revision' => $revision,
-                    'published_revision' => $next->publishedRevision,
-                    'previous_published_revision' => $next->previousPublishedRevision,
-                    'scheduled_at' => $scheduledAt,
-                    'scheduled_revision' => $next->scheduledRevision,
-                    'log_id' => $logId,
-                ],
-            ));
+            $this->securityEvents?->emit($this->event($transition, $from, $next, $revision, $scheduledAt, $actorId, $correlationId, $logId));
 
             $result = $next;
         });
@@ -754,17 +840,77 @@ final class DatabasePublicationLifecycle implements PublicationLifecycle
         );
     }
 
+    /** @return array<string, int|string|null> the state row but its identity and the date it was made on */
+    private function stateRow(PublicationState $next, string $actorId, string $correlationId, string $now): array
+    {
+        $row = [
+            'schema_id' => $next->schemaId,
+            'record_id' => $next->recordId,
+            'scope_ref' => $next->scopeRef,
+            'locale' => $next->locale,
+            'state' => $next->state->value,
+            'published_revision' => $next->publishedRevision,
+            'previous_published_revision' => $next->previousPublishedRevision,
+            'scheduled_at' => $next->scheduledAt,
+            'published_at' => $next->publishedAt,
+            'archived_at' => $next->archivedAt,
+            'updated_by' => $actorId,
+            'correlation_id' => $correlationId,
+            'updated_at' => $now,
+        ];
+
+        return $this->scheduledRevisionColumn ? $row + ['scheduled_revision' => $next->scheduledRevision] : $row;
+    }
+
+    /** @return array<string, int|string|null> a schedule on a published record stays published: the log says so */
+    private function logRow(Transition $transition, State $from, PublicationState $next, ?int $revision, ?string $scheduledAt, string $actorId, string $correlationId, string $now): array
+    {
+        return [
+            'publication_id' => $next->publicationId,
+            'schema_id' => $next->schemaId,
+            'record_id' => $next->recordId,
+            'scope_ref' => $next->scopeRef,
+            'locale' => $next->locale,
+            'transition' => $transition->value,
+            'from_state' => $from->value,
+            'to_state' => $next->state->value,
+            'revision' => $revision,
+            'scheduled_at' => $scheduledAt,
+            'actor_id' => $actorId,
+            'correlation_id' => $correlationId,
+            'created_at' => $now,
+        ];
+    }
+
+    private function event(Transition $transition, State $from, PublicationState $next, ?int $revision, ?string $scheduledAt, string $actorId, string $correlationId, int $logId): StorageSecurityEvent
+    {
+        return new StorageSecurityEvent('publication', self::auditEvent($transition), $actorId, 'storage-record:' . $next->recordId, $correlationId, [
+            'schema_id' => $next->schemaId,
+            'record_id' => $next->recordId,
+            'scope_ref' => $next->scopeRef,
+            'locale' => $next->locale,
+            'transition' => $transition->value,
+            'from_state' => $from->value,
+            'to_state' => $next->state->value,
+            'revision' => $revision,
+            'published_revision' => $next->publishedRevision,
+            'previous_published_revision' => $next->previousPublishedRevision,
+            'scheduled_at' => $scheduledAt,
+            'scheduled_revision' => $next->scheduledRevision,
+            'log_id' => $logId,
+        ]);
+    }
+
     /** @phpstan-impure */
     private function assertSchema(): void
     {
-        $schema = $this->connection->getSchemaBuilder();
-        if (!$schema->hasTable(self::STATES_TABLE) || !$schema->hasTable(self::LOG_TABLE)) {
+        if (!KnownTables::has($this->connection, self::STATES_TABLE) || !KnownTables::has($this->connection, self::LOG_TABLE)) {
             throw new PublicationRejected('schema_missing', 'The publication tables are not migrated.');
         }
         // Tables migrated before the pending revision had a column keep it in the log only;
         // once the column is there it stays.
         $this->scheduledRevisionColumn = $this->scheduledRevisionColumn
-            || $schema->hasColumn(self::STATES_TABLE, 'scheduled_revision');
+            || $this->connection->getSchemaBuilder()->hasColumn(self::STATES_TABLE, 'scheduled_revision');
     }
 
     private function now(): string

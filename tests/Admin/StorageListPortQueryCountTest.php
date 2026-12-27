@@ -427,7 +427,7 @@ try {
         $port = new StorageWorkbenchDataviewPort($gateway, $workbench, $newLabels(), $lists, $translator,
             new UrlGenerator(new RouteCollection(), Request::create('http://localhost/')), $exceptions);
 
-        return $port->raise($who, $scope, 'workbench.items', 'query.change', ['sequence' => 1, 'query' => ['page' => 1] + $asked]);
+        return $port->raise($who, $scope, 'workbench.items', 'query.change', ['sequence' => 1, 'query' => $asked + ['page' => 1]]);
     };
     $connection->listen(static function () use ($access): void {
         $access->query();
@@ -458,6 +458,11 @@ try {
     $cost = [];
     foreach ([1, 20, 50] as $rows) {
         $run = $measure($actor, ['per_page' => $rows]);
+        // Records made in one moment stand in the order of their random ids. The root has no parent to read, so a page of
+        // it alone asks less than any other row does: one row is measured on a record with a parent.
+        if ($rows === 1 && ($run['answer']['data']['records'][0]['id'] ?? null) === $root) {
+            $run = $measure($actor, ['per_page' => 1, 'page' => 2]);
+        }
         storageViewExpect($run['answer']['answer'] === 'applied' && count($run['answer']['data']['records']) === $rows, 'the list of ' . $rows . ' rows: '
             . json_encode($run['answer'], JSON_UNESCAPED_UNICODE));
         foreach ($run['answer']['data']['records'] as $record) {

@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Storage\Admin\DataviewListPreferences;
 use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Admin\StorageSectionPublicationActions;
 use Throwable;
@@ -89,7 +90,8 @@ final readonly class StorageSectionPublicationPortController
             return self::answer(match ($intent) {
                 'query.change', 'view.open' => $this->query($request, $actor, $scope, $structure, $binding, $intent, $payload,
                     is_array($base['permissions'] ?? null) ? $base['permissions'] : []),
-                'record.open', 'view.save', 'view.save_shared', 'view.delete', 'settings.save_personal', 'settings.save_shared',
+                'settings.save_personal', 'settings.save_shared' => $this->settings($request, $scope, $structure, $intent, $payload),
+                'record.open', 'view.save', 'view.save_shared', 'view.delete',
                 'preferences.save' => $this->listPort($request, $scope, $structure, $intent, $payload),
                 'record.mutate' => $this->mutate($request, $actor, $scope, $structure, $binding, $payload),
                 'bulk.apply_selected' => $this->bulk($request, $actor, $scope, $structure, $binding, $payload),
@@ -131,13 +133,48 @@ final readonly class StorageSectionPublicationPortController
             ] + (is_array($record['display_values'] ?? null) ? $record['display_values'] : []);
         }
         $data['records'] = $records;
-        // Beside the name: a narrow list shows only its first columns, and where a record is out is what this list is about.
-        array_splice($data['columns'], 2, 0, [$publication->column()]);
+        $data['columns'] = $this->columns($data['columns'], $data['column_settings'] ?? null);
         $data['row_actions'] = $publication->rowActions($binding['site']);
         $data['capabilities'] = array_fill_keys(self::capabilities($permissions), true);
         $answer['data'] = $data;
 
         return $answer;
+    }
+
+    /**
+     * Saved column settings answer with the list's columns as they now are: the publication is one of them.
+     *
+     * @param array<mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function settings(Request $request, string $scope, string $structure, string $intent, array $payload): array
+    {
+        $answer = $this->listPort($request, $scope, $structure, $intent, $payload);
+        if (($answer['answer'] ?? null) === 'applied' && is_array($answer['data'] ?? null) && is_array($answer['data']['columns'] ?? null)) {
+            $answer['data']['columns'] = $this->columns($answer['data']['columns'], $answer['data']['column_settings'] ?? null);
+        }
+
+        return $answer;
+    }
+
+    /**
+     * The list's columns with the publication, laid out as its settings say: the person's own over everyone's, as the
+     * other columns ({@see DataviewListPreferences::columns()}).
+     *
+     * @param array<mixed> $columns
+     * @return list<mixed>
+     */
+    private function columns(array $columns, mixed $settings): array
+    {
+        $layout = [];
+        foreach (['personal', 'shared'] as $layer) {
+            $options = is_array($settings) ? ($settings['layers'][$layer]['columns'][StorageSectionPublication::COLUMN] ?? null) : null;
+            $layout += is_array($options) ? array_intersect_key($options, array_flip(DataviewListPreferences::COLUMN_OPTIONS)) : [];
+        }
+        // Beside the name: a narrow list shows only its first columns, and where a record is out is what this list is about.
+        array_splice($columns, 2, 0, [$layout + $this->actions->publication()->column()]);
+
+        return array_values($columns);
     }
 
     /**

@@ -312,9 +312,15 @@ final class PublishedKeyTable
     /** Removes a record's keys in a scope and locale, under every key field. */
     public function forgetRecord(string $schemaId, string $scopeRef, string $locale, string $recordId): void
     {
+        $this->forgetRecords($schemaId, $scopeRef, $locale, [$recordId]);
+    }
+
+    /** @param list<string> $recordIds */
+    public function forgetRecords(string $schemaId, string $scopeRef, string $locale, array $recordIds): void
+    {
         $this->connection->table(self::KEYS_TABLE)
             ->where('schema_id', $schemaId)
-            ->where('record_id', $recordId)
+            ->whereIn('record_id', $recordIds)
             ->where('scope_ref', $scopeRef)
             ->where('locale', $locale)
             ->delete();

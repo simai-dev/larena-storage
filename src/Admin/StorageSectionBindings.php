@@ -189,6 +189,7 @@ final class StorageSectionBindings
                 static fn (string $site, ?string $actor): bool => $person($actor) !== ''
                     && $app->make(\Larena\Storage\Sites\SchemaSites::class)->worksInScope($person($actor), $site),
                 static fn (?string $actor): ?array => $app->make(StorageOpenRecords::class)->of($person($actor)),
+                static fn (?string $actor): ?array => $app->make(StorageOpenRecords::class)->publishable($person($actor)),
             );
         });
         $app->scopedIf(StorageOpenRecords::class, static fn (Application $app): StorageOpenRecords => new StorageOpenRecords(

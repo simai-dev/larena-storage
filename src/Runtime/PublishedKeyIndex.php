@@ -7,7 +7,7 @@ namespace Larena\Storage\Runtime;
 use Illuminate\Database\Connection;
 use InvalidArgumentException;
 use Larena\Storage\Contracts\LocalizedValueObserver;
-use Larena\Storage\Contracts\PublicationIndex;
+use Larena\Storage\Contracts\PublicationIndexTogether;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Contracts\PublishedKeyPolicy;
 use Larena\Storage\Enums\PublicationStateValue;
@@ -31,7 +31,7 @@ use Larena\Storage\Exceptions\PublicationRejected;
  * A publication that bypasses this index — a lifecycle built without it — is not
  * seen until the rebuild; the composed application builds its lifecycle with it.
  */
-final class PublishedKeyIndex implements PublicationIndex, LocalizedValueObserver
+final class PublishedKeyIndex implements PublicationIndexTogether, LocalizedValueObserver
 {
     /** A set with at most this many other published records is built inline, inside the first publish. */
     public const INLINE_BUILD_LIMIT = 500;
@@ -71,6 +71,30 @@ final class PublishedKeyIndex implements PublicationIndex, LocalizedValueObserve
         }
 
         $this->place($state->schemaId, $state->scopeRef, $state->locale, $state->recordId, $state->publishedRevision, true);
+    }
+
+    /** @phpstan-impure */
+    public function publicationsWritten(array $states): void
+    {
+        if ($states === [] || !$this->table->available()) {
+            return;
+        }
+        // A key is claimed record by record; a storage without one has nothing to claim.
+        if ($this->keys->keyFieldFor($states[0]->schemaId, $states[0]->scopeRef) !== null) {
+            foreach ($states as $state) {
+                $this->publicationWritten($state);
+            }
+
+            return;
+        }
+        $records = [];
+        foreach ($states as $state) {
+            $records[$state->locale][] = $state->recordId;
+        }
+        foreach ($records as $locale => $recordIds) {
+            $this->table->forgetRecords($states[0]->schemaId, $states[0]->scopeRef, (string) $locale, $recordIds);
+            $this->dropSetsNoLongerKept($states[0]->schemaId, $states[0]->scopeRef, (string) $locale);
+        }
     }
 
     /** @phpstan-impure */

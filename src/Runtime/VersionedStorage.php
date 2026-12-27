@@ -42,6 +42,7 @@ use Larena\Storage\PackageSchemas\PackageSchemaRights;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
+use Larena\Storage\SiteRedirect\RightsAskedOnce;
 use Larena\Storage\View\Site\PublishedSiteViewRegistry;
 use Larena\Storage\View\StorageViewSync;
 use stdClass;
@@ -66,6 +67,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
     public const CHANGE_REASON_MAX = 500;
     /** The most records a group of switchPrimary() may hold. */
     public const PRIMARY_GROUP_LIMIT = 1000;
+    /** Records in one statement of updateTogether(). */
+    private const TOGETHER = 100;
 
     /** The field of a record its list is limited to a scope by. */
     private const RECORD_SCOPE_FIELD = 'scope_ref';
@@ -119,6 +122,14 @@ final readonly class VersionedStorage implements VersionedStorageContract
             ? $securityEvents
             : AuditStorageSecurityEventSink::fromObject($securityEvents);
         $this->converter = new StorageRecordConverter($database, $propertyTypes);
+    }
+
+    /** The same storage, whose rights are asked once for the person of $rights. */
+    public function askedOnce(RightsAskedOnce $rights, ShortTokenSchemas $schemas): self
+    {
+        return new self($this->database, $this->propertyTypes, $rights->authorizer('records', $this->authorizer), $this->securityEvents, $this->queryScopeProvider,
+            $this->recordListCursorKey, $this->relations, $this->views, $this->metrics, $this->sealer, $this->dataWrites, $this->rules, $schemas,
+            $this->compositionWrites, $this->scopeNames);
     }
 
     public function connection(): ConnectionInterface
@@ -315,6 +326,24 @@ final readonly class VersionedStorage implements VersionedStorageContract
     public function purge(array $current, string $actor, ?string $correlationId = null): int
     {
         return $this->metrics->timeWrite('purge', fn (): int => $this->purgeVersions($current, $actor, $correlationId));
+    }
+
+    /**
+     * The rights a read or a write of a storage's records asks, asked beforehand.
+     *
+     * @param 'read'|'create'|'update'|'archive' $operation
+     * @throws StorageRejected|AccessMutationRejected
+     */
+    public function assertMayWork(string $actor, string $schemaId, string $operation): void
+    {
+        [$right, $action] = match ($operation) {
+            'read' => ['storage.record.read', PackageSchemaRights::READ],
+            'create' => ['storage.record.create', PackageSchemaRights::CREATE],
+            'update' => ['storage.record.update', PackageSchemaRights::CHANGE],
+            'archive' => ['storage.record.delete', PackageSchemaRights::ARCHIVE],
+        };
+        $this->authorizer->assertAllowed($actor, $right);
+        $this->shortTokenSchemas->assertReachable($actor, $schemaId, $action);
     }
 
     /**
@@ -1365,6 +1394,194 @@ final readonly class VersionedStorage implements VersionedStorageContract
     }
 
     /**
+     * The records' current versions, locked for a change of all of them ({@see self::updateTogether()}); null when the
+     * storage or one of the records needs what only a change of its own asks: a record that is gone, damaged, archived
+     * or changed since it was read, and a storage with encrypted, composed or governed fields or a reason for a change.
+     *
+     * @param list<string> $recordIds
+     * @return array{schema: StorageSchemaVersion, versions: array<string, StorageRecordVersion>, created: array<string, string>}|null
+     */
+    public function lockTogether(StorageSchemaVersionRef $schema, array $recordIds, string $actor): ?array
+    {
+        $versions = $this->readAdminCurrentVersions($schema->schemaId, $recordIds, $actor);
+        $heads = [];
+        foreach ($this->database->table('larena_storage_records')
+            ->where('schema_id', $schema->schemaId)
+            ->whereIn('record_id', $recordIds)
+            ->orderBy('record_id')
+            ->lockForUpdate()
+            ->get() as $head) {
+            $heads[(string) $head->record_id] = $head;
+        }
+        $current = [];
+        $created = [];
+        foreach ($recordIds as $recordId) {
+            $version = $versions[$recordId] ?? null;
+            $head = $heads[$recordId] ?? null;
+            if ($version === null || $head === null
+                || (int) $head->current_revision !== $version->ref->revision
+                || (string) $head->owner_ref !== $version->ownerRef
+                || (int) $head->current_schema_version !== $version->schema->version
+                || $version->schema->version > $schema->version
+                || !hash_equals($version->contentHash, (string) $head->current_hash)
+                || $this->rules->whyNotChangeable($version->operation, 'update') !== null) {
+                return null;
+            }
+            $current[$recordId] = $version;
+            $created[$recordId] = (string) $head->created_at;
+        }
+        if ($this->rules->whyNotWritable($schema->schemaId, ...$recordIds) !== null) {
+            return null;
+        }
+        $schemaHead = $this->database->table('larena_storage_schemas')->where('schema_id', $schema->schemaId)->sharedLock()->first();
+        $schemaVersion = $this->loadSchemaVersion($schema, 'shared');
+        if (!$schemaHead instanceof stdClass
+            || (int) $schemaHead->current_version !== $schema->version
+            || !hash_equals((string) $schemaHead->current_hash, $schemaVersion->definitionHash)
+            || $schemaVersion->reasonRequired
+            || RecordWriteRules::governs($schemaVersion)
+            || StorageEncryptionPolicy::encryptedKeys($schemaVersion->fields) !== []
+            || self::compositionFields($schemaVersion) !== []) {
+            return null;
+        }
+
+        return ['schema' => $schemaVersion, 'versions' => $current, 'created' => $created];
+    }
+
+    /**
+     * The next version of each record locked by {@see self::lockTogether()}, in the same transaction: what
+     * compareAndSwap() writes for each, in a number of queries that does not grow with the records. The events are
+     * returned, not sent: their order among the caller's own is the caller's.
+     *
+     * @param array{schema: StorageSchemaVersion, versions: array<string, StorageRecordVersion>, created: array<string, string>} $locked
+     * @param array<string, array<string, mixed>> $values by record, every locked one
+     * @return array{versions: array<string, StorageRecordVersion>, events: array<string, StorageSecurityEvent>}
+     */
+    public function updateTogether(array $locked, #[\SensitiveParameter] array $values, string $actor, ?string $correlationId): array
+    {
+        $schema = $locked['schema'];
+        $this->assertActor($actor);
+        $this->authorizer->assertAllowed($actor, 'storage.record.update');
+        $this->shortTokenSchemas->assertReachable($actor, $schema->ref->schemaId, PackageSchemaRights::CHANGE);
+        // The site's data rules answer for a storage and a scope, not for a record.
+        $scopes = [];
+        foreach ($values as $next) {
+            $scopes[(string) ($next['larena_scope_ref'] ?? '')] ??= $next;
+        }
+        foreach ($scopes as $next) {
+            $this->assertDataWrite($schema->ref, $next, StorageDataWrites::EDIT);
+        }
+
+        try {
+            return $this->metrics->timeWrite('update', fn (): array => StorageTransaction::write($this->database,
+                fn (): array => $this->updateTogetherWithin($locked, $values, $actor, $correlationId)));
+        } catch (StorageRejected $exception) {
+            throw $exception;
+        } catch (QueryException $exception) {
+            if (DatabaseFailure::isConstraint($exception) || DatabaseFailure::isBusy($exception)) {
+                throw new StorageConflict('storage_record_revision_conflict', DatabaseFailure::isBusy($exception) ? $exception : null);
+            }
+            throw StoragePersistenceFailed::from($exception);
+        } catch (Throwable $exception) {
+            throw StoragePersistenceFailed::from($exception);
+        }
+    }
+
+    /**
+     * @param array{schema: StorageSchemaVersion, versions: array<string, StorageRecordVersion>, created: array<string, string>} $locked
+     * @param array<string, array<string, mixed>> $values
+     * @return array{versions: array<string, StorageRecordVersion>, events: array<string, StorageSecurityEvent>}
+     */
+    private function updateTogetherWithin(array $locked, #[\SensitiveParameter] array $values, string $actor, ?string $correlationId): array
+    {
+        $schema = $locked['schema'];
+        $now = $this->timestamp();
+        $written = [];
+        $rows = [];
+        $views = [];
+        foreach ($locked['versions'] as $recordId => $version) {
+            $next = $this->storedValues($schema, $recordId, $values[$recordId], []);
+            $json = $this->canonicalJson($next);
+            $record = new StorageRecordVersion(
+                new StorageRecordVersionRef($schema->ref->schemaId, $recordId, $version->ref->revision + 1),
+                $version->ownerRef,
+                $schema->ref,
+                $next,
+                hash('sha256', $json),
+                'update',
+                $actor,
+                $this->correlationId($correlationId, 'storage-record'),
+                $now,
+            );
+            $written[$recordId] = $record;
+            $rows[] = $this->versionRow($record, $json);
+            $views[] = ['record_id' => $recordId, 'revision' => $record->ref->revision, 'values' => $next, 'content_hash' => $record->contentHash,
+                'created_at' => $locked['created'][$recordId], 'updated_at' => $now];
+        }
+        foreach (array_chunk($written, self::TOGETHER) as $chunk) {
+            $this->moveHeads($schema->ref, $chunk, $now);
+        }
+        foreach (array_chunk($rows, self::TOGETHER) as $chunk) {
+            $this->database->table('larena_storage_record_versions')->insert($chunk);
+        }
+        $this->views?->recordsWritten($schema, $views);
+
+        return ['versions' => $written, 'events' => array_map(
+            fn (StorageRecordVersion $record): StorageSecurityEvent => $this->recordEvent('storage.record.updated', $record, $actor, (string) $record->correlationId),
+            $written,
+        )];
+    }
+
+    /**
+     * Each head to its next revision, from the one the change was made of: a head another change moved is not written,
+     * and the whole change is refused.
+     *
+     * @param list<StorageRecordVersion> $written
+     */
+    private function moveHeads(StorageSchemaVersionRef $schema, array $written, string $now): void
+    {
+        $grammar = $this->database->table('larena_storage_records')->getGrammar();
+        $column = static fn (string $name): string => $grammar->wrap($name);
+        $hashes = [];
+        $heads = [];
+        foreach ($written as $record) {
+            array_push($hashes, $record->ref->recordId, $record->contentHash);
+            array_push($heads, $record->ref->recordId, $record->ownerRef, $record->ref->revision - 1);
+        }
+        $moved = $this->database->affectingStatement(
+            'update ' . $grammar->wrapTable('larena_storage_records')
+            . ' set ' . $column('current_revision') . ' = ' . $column('current_revision') . ' + 1, '
+            . $column('current_schema_version') . ' = ?, ' . $column('updated_at') . ' = ?, '
+            . $column('current_hash') . ' = case ' . $column('record_id') . str_repeat(' when ? then ?', count($written)) . ' end'
+            . ' where ' . $column('schema_id') . ' = ? and ('
+            . implode(' or ', array_fill(0, count($written), '(' . $column('record_id') . ' = ? and ' . $column('owner_ref') . ' = ? and ' . $column('current_revision') . ' = ?)'))
+            . ')',
+            [$schema->version, $now, ...$hashes, $schema->schemaId, ...$heads],
+        );
+        if ($moved !== count($written)) {
+            throw new StorageConflict('storage_record_revision_conflict');
+        }
+    }
+
+    /** @return array<string, int|string|null> */
+    private function versionRow(StorageRecordVersion $record, string $valuesJson): array
+    {
+        return [
+            'schema_id' => $record->ref->schemaId,
+            'record_id' => $record->ref->recordId,
+            'revision' => $record->ref->revision,
+            'owner_ref' => $record->ownerRef,
+            'schema_version' => $record->schema->version,
+            'values_json' => $valuesJson,
+            'content_hash' => $record->contentHash,
+            'operation' => $record->operation,
+            'created_by' => $record->createdBy,
+            'correlation_id' => $record->correlationId,
+            'created_at' => $record->createdAt,
+        ];
+    }
+
+    /**
      * @param array<array-key, mixed> $values
      */
     private function writeNextVersion(
@@ -2085,6 +2302,11 @@ final readonly class VersionedStorage implements VersionedStorageContract
 
     private function emitRecord(string $eventType, StorageRecordVersion $record, string $actor, string $correlationId, ?string $reason = null): void
     {
+        $this->securityEvents->emit($this->recordEvent($eventType, $record, $actor, $correlationId, $reason));
+    }
+
+    private function recordEvent(string $eventType, StorageRecordVersion $record, string $actor, string $correlationId, ?string $reason = null): StorageSecurityEvent
+    {
         $payload = [
             'schema_id' => $record->ref->schemaId,
             'schema_version' => $record->schema->version,
@@ -2096,7 +2318,8 @@ final readonly class VersionedStorage implements VersionedStorageContract
         if ($reason !== null) {
             $payload['reason'] = $reason;
         }
-        $this->emit($eventType, $actor, 'storage-record:' . $record->ref->recordId, $correlationId, $payload);
+
+        return new StorageSecurityEvent('version', $eventType, $actor, 'storage-record:' . $record->ref->recordId, $correlationId, $payload);
     }
 
     /**

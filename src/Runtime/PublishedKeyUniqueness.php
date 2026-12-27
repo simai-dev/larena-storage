@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Runtime;
 
-use Larena\Storage\Contracts\PublicationGuard;
+use Larena\Storage\Contracts\PublicationGuardTogether;
 use Larena\Storage\Contracts\PublishedKeyPolicy;
 use Larena\Storage\Exceptions\PublicationRejected;
 
@@ -16,12 +16,18 @@ use Larena\Storage\Exceptions\PublicationRejected;
  * site has already lost the page. The key value is the one the revision would show
  * in that locale, translations included, which is what `resolveKey` compares.
  */
-final readonly class PublishedKeyUniqueness implements PublicationGuard
+final readonly class PublishedKeyUniqueness implements PublicationGuardTogether
 {
     public function __construct(
         private DatabaseReadContracts $readContracts,
         private PublishedKeyPolicy $keys,
     ) {
+    }
+
+    /** Without a key field every record passes. */
+    public function guards(string $schemaId, string $scopeRef): bool
+    {
+        return $this->keys->keyFieldFor($schemaId, $scopeRef) !== null;
     }
 
     public function assertMayPublish(string $schemaId, string $recordId, string $scopeRef, string $locale, int $revision): void

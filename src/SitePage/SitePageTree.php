@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Larena\Storage\SitePage;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Larena\Storage\Enums\PublicationStateValue;
 use Larena\Storage\Enums\RelationKind;
 use Larena\Storage\Enums\RelationStatus;
@@ -13,6 +15,7 @@ use Larena\Storage\Runtime\DatabasePublicationLifecycle;
 use Larena\Storage\Runtime\DatabaseReadContracts;
 use Larena\Storage\Runtime\DatabaseRecordRelations;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
+use Larena\Storage\Runtime\KnownTables;
 use Larena\Storage\Runtime\RelationPath;
 
 /**
@@ -181,10 +184,12 @@ final readonly class SitePageTree
     /** The top-level page whose current slug is `home`, the site's Home once published. */
     public function homeId(string $schemaId): ?string
     {
-        foreach (array_chunk($this->topLevel($schemaId), self::BATCH) as $chunk) {
-            $found = $this->holders($schemaId, $chunk, SitePagePath::HOME_SLUG);
-            if ($found !== []) {
-                return $found[0];
+        foreach ($this->withoutParent($schemaId)
+            ->join(self::VERSIONS . ' as v', self::currentRevision(...))
+            ->where('v.values_json->' . SitePagePath::SLUG_FIELD, SitePagePath::HOME_SLUG)
+            ->get(['r.record_id', 'v.values_json']) as $row) {
+            if (self::isActive((string) $row->values_json)) {
+                return (string) $row->record_id;
             }
         }
 
@@ -194,7 +199,9 @@ final readonly class SitePageTree
     /** Whether a page placed under $parent stands at the site's top level of addresses. */
     public function isTopLevel(string $schemaId, ?string $parent): bool
     {
-        return $parent === null || $parent === $this->homeId($schemaId);
+        // Home is looked for only when the page's own slug says it may be Home.
+        return $parent === null
+            || ($this->currentSlug($schemaId, $parent) === SitePagePath::HOME_SLUG && $parent === $this->homeId($schemaId));
     }
 
     /**
@@ -204,11 +211,59 @@ final readonly class SitePageTree
      */
     public function section(string $schemaId, ?string $parent, ?string $except = null): array
     {
-        $ids = $this->isTopLevel($schemaId, $parent)
-            ? [...$this->topLevel($schemaId), ...(($home = $this->homeId($schemaId)) === null ? [] : $this->children($schemaId, $home))]
-            : $this->children($schemaId, $parent);
+        if ($this->isTopLevel($schemaId, $parent)) {
+            $home = $parent ?? $this->homeId($schemaId);
+            $ids = [...$this->topLevel($schemaId), ...($home === null ? [] : $this->children($schemaId, $home))];
+        } else {
+            $ids = $this->children($schemaId, $parent);
+        }
 
         return array_values(array_unique(array_diff($ids, $except === null ? [] : [$except])));
+    }
+
+    /** Where a page under $parent stands among the others, $except (the page itself) aside. */
+    public function standing(string $schemaId, ?string $parent, ?string $except = null): SitePageSection
+    {
+        $top = $this->isTopLevel($schemaId, $parent);
+        $under = $parent ?? $this->homeId($schemaId);
+
+        return new SitePageSection($top, $under, fn (string $slug): array => $this->withSlug($schemaId, $top, $under, $slug, $except));
+    }
+
+    /**
+     * The pages of section() that may stand at $slug, in any language: those whose current or published shared slug it
+     * is, or that have it as a translation. The same few questions of the database however many pages the section has;
+     * whether one of them holds the address, and in which language, the caller asks of them alone.
+     *
+     * @return list<string>
+     */
+    private function withSlug(string $schemaId, bool $top, ?string $under, string $slug, ?string $except): array
+    {
+        $pages = fn (): Builder => ($top ? $this->withoutParent($schemaId, $under) : $this->under($schemaId, (string) $under))
+            ->when($except !== null, static fn (Builder $query): Builder => $query->where('r.record_id', '!=', $except));
+        $ids = [
+            ...$pages()->join(self::VERSIONS . ' as v', self::currentRevision(...))
+                ->where('v.values_json->' . SitePagePath::SLUG_FIELD, $slug)->pluck('r.record_id')->all(),
+            ...$pages()->join(DatabasePublicationLifecycle::STATES_TABLE . ' as s', static function ($join): void {
+                $join->on('s.schema_id', '=', 'r.schema_id')->on('s.record_id', '=', 'r.record_id')
+                    ->where('s.state', PublicationStateValue::Published->value);
+            })->join(self::VERSIONS . ' as v', static function ($join): void {
+                $join->on('v.schema_id', '=', 's.schema_id')->on('v.record_id', '=', 's.record_id')->on('v.revision', '=', 's.published_revision');
+            })->where('v.values_json->' . SitePagePath::SLUG_FIELD, $slug)->pluck('r.record_id')->all(),
+        ];
+        if (KnownTables::has($this->database, self::LOCALIZED)) {
+            $driver = $this->database->getDriverName();
+            $ids = [...$ids, ...$pages()->join(self::LOCALIZED . ' as l', static function ($join): void {
+                $join->on('l.schema_id', '=', 'r.schema_id')->on('l.record_id', '=', 'r.record_id')
+                    ->where('l.field_key', SitePagePath::SLUG_FIELD);
+            })
+                // Elsewhere every translated page of the section is a candidate, and the caller reads its slugs.
+                ->when(in_array($driver, ['mysql', 'mariadb'], true), static fn (Builder $query): Builder => $query->whereRaw('json_unquote(l.value_json) = ?', [$slug]))
+                ->when($driver === 'sqlite', static fn (Builder $query): Builder => $query->where('l.value_json', json_encode($slug)))
+                ->pluck('r.record_id')->all()];
+        }
+
+        return array_values(array_unique(array_map('strval', $ids)));
     }
 
     public function currentSlug(string $schemaId, string $recordId, ?string $locale = null): ?string
@@ -411,7 +466,7 @@ final readonly class SitePageTree
     /** How many times the site's addresses changed with no publication of the pages concerned; see the table's migration. */
     public function addressEpoch(string $site): int
     {
-        if (!$this->database->getSchemaBuilder()->hasTable(self::EPOCHS)) {
+        if (!KnownTables::has($this->database, self::EPOCHS)) {
             return 1;
         }
 
@@ -420,15 +475,15 @@ final readonly class SitePageTree
 
     public function nextAddressEpoch(string $site): void
     {
-        if (!$this->database->getSchemaBuilder()->hasTable(self::EPOCHS)) {
+        if (!KnownTables::has($this->database, self::EPOCHS)) {
             return;
         }
         $this->database->table(self::EPOCHS)->updateOrInsert(['site_ref' => $site],
             ['epoch' => $this->addressEpoch($site) + 1, 'updated_at' => gmdate('Y-m-d H:i:s')]);
     }
 
-    /** @return \Illuminate\Database\Query\Builder the active tree edges of the schema */
-    private function edges(string $schemaId): \Illuminate\Database\Query\Builder
+    /** @return Builder the active tree edges of the schema */
+    private function edges(string $schemaId): Builder
     {
         return $this->database->table(DatabaseRecordRelations::TABLE)
             ->where('relation_key', SitePagePath::RELATION)
@@ -447,7 +502,13 @@ final readonly class SitePageTree
     /** @return list<string> the pages with no parent, in one query however many pages sit below them */
     private function topLevel(string $schemaId): array
     {
-        return array_values(array_map('strval', $this->database->table(self::RECORDS . ' as r')
+        return array_values(array_map('strval', $this->withoutParent($schemaId)->pluck('r.record_id')->all()));
+    }
+
+    /** The records `r` with no parent, oldest first; with $orUnder, those right under it as well. */
+    private function withoutParent(string $schemaId, ?string $orUnder = null): Builder
+    {
+        return $this->database->table(self::RECORDS . ' as r')
             ->leftJoin(DatabaseRecordRelations::TABLE . ' as e', static function ($join): void {
                 $join->on('e.schema_id', '=', 'r.schema_id')->on('e.from_record_id', '=', 'r.record_id')
                     ->where('e.relation_key', SitePagePath::RELATION)
@@ -456,10 +517,34 @@ final readonly class SitePageTree
                     ->whereColumn('e.to_record_id', '!=', 'e.from_record_id');
             })
             ->where('r.schema_id', $schemaId)
-            ->whereNull('e.relation_id')
-            ->orderBy('r.created_at')->orderBy('r.record_id')
-            ->pluck('r.record_id')
-            ->all()));
+            ->where(static function (Builder $query) use ($orUnder): void {
+                $query->whereNull('e.relation_id')->when($orUnder !== null, static fn (Builder $query): Builder => $query->orWhere('e.to_record_id', $orUnder));
+            })
+            ->orderBy('r.created_at')->orderBy('r.record_id');
+    }
+
+    /** The records `r` right under a page. */
+    private function under(string $schemaId, string $parent): Builder
+    {
+        return $this->database->table(self::RECORDS . ' as r')
+            ->join(DatabaseRecordRelations::TABLE . ' as e', static function ($join): void {
+                $join->on('e.schema_id', '=', 'r.schema_id')->on('e.from_record_id', '=', 'r.record_id');
+            })
+            ->where('e.relation_key', SitePagePath::RELATION)->where('e.schema_id', $schemaId)
+            ->where('e.kind', RelationKind::TreeParent->value)->where('e.status', RelationStatus::Active->value)
+            ->where('e.to_record_id', $parent)->where('e.from_record_id', '!=', $parent);
+    }
+
+    private static function currentRevision(JoinClause $join): void
+    {
+        $join->on('v.schema_id', '=', 'r.schema_id')->on('v.record_id', '=', 'r.record_id')->on('v.revision', '=', 'r.current_revision');
+    }
+
+    private static function isActive(string $valuesJson): bool
+    {
+        $values = json_decode($valuesJson, true);
+
+        return !is_array($values) || ($values[self::STATE_FIELD] ?? null) !== self::ARCHIVED;
     }
 
     /**
@@ -495,7 +580,7 @@ final readonly class SitePageTree
      */
     private function translatedSlugsOf(string $schemaId, array $ids): array
     {
-        if ($ids === [] || !$this->database->getSchemaBuilder()->hasTable(self::LOCALIZED)) {
+        if ($ids === [] || !KnownTables::has($this->database, self::LOCALIZED)) {
             return [];
         }
         $revisions = [];

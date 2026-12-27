@@ -7,7 +7,7 @@ namespace Larena\Storage\SiteRedirect;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
-use Larena\Storage\Contracts\PublicationObserver;
+use Larena\Storage\Contracts\PublicationObserverTogether;
 use Larena\Storage\Contracts\PublicationState;
 
 /**
@@ -17,7 +17,7 @@ use Larena\Storage\Contracts\PublicationState;
  * The publication lifecycle takes one observer: Storage composes this one with the application's
  * (PublicationObserverChain).
  */
-final readonly class SiteRedirectInvalidation implements PublicationObserver
+final readonly class SiteRedirectInvalidation implements PublicationObserverTogether
 {
     /** @param Closure(): SiteRedirectCache $cache the request's map cache */
     public function __construct(
@@ -31,6 +31,14 @@ final readonly class SiteRedirectInvalidation implements PublicationObserver
     {
         if ($this->rules->holdsRules($state->schemaId, $state->scopeRef)) {
             self::forgetAfterCommit($this->database, $this->cache, $state->scopeRef);
+        }
+    }
+
+    /** The maps are the site's: forgotten once for all the changes of one storage. */
+    public function publicationsChanged(array $changes): void
+    {
+        if ($changes !== []) {
+            $this->publicationChanged(...$changes[0]);
         }
     }
 

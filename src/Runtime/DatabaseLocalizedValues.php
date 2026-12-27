@@ -963,7 +963,7 @@ final class DatabaseLocalizedValues implements LocalizedValues, LocalizedValuesB
     /** @phpstan-impure */
     private function assertSchema(): void
     {
-        if (!$this->connection->getSchemaBuilder()->hasTable(self::TABLE)) {
+        if (!KnownTables::has($this->connection, self::TABLE)) {
             throw new LocalizedValueRejected('schema_missing', 'The localized values table is not migrated.');
         }
     }

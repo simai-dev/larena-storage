@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Larena\Storage\SiteRedirect;
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\Query\Builder;
 use Larena\Storage\Enums\PublicationStateValue;
 use Larena\Storage\Runtime\DatabasePublicationLifecycle;
 use Larena\Storage\Runtime\DatabaseStructureRoleRegistry;
+use Larena\Storage\Runtime\KnownTables;
 use Larena\Storage\Runtime\StarterStructureRoles;
 
 /**
@@ -30,17 +32,19 @@ final readonly class SiteRedirectRules
     /** @return list<string> the schemas bound to the role in the site */
     public function schemas(string $siteRef): array
     {
-        if (!$this->database->getSchemaBuilder()->hasTable(DatabaseStructureRoleRegistry::BINDINGS_TABLE)) {
+        if (!KnownTables::has($this->database, DatabaseStructureRoleRegistry::BINDINGS_TABLE)) {
             return [];
         }
 
-        return array_values(array_map('strval', $this->database->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)
+        return array_values(array_map('strval', $this->bound($siteRef)->orderBy('schema_id')->pluck('schema_id')->all()));
+    }
+
+    private function bound(string $siteRef): Builder
+    {
+        return $this->database->table(DatabaseStructureRoleRegistry::BINDINGS_TABLE)
             ->where('role_ref', StarterStructureRoles::SITE_REDIRECT_REF)
             ->where('scope_ref', $siteRef)
-            ->where('status', 'active')
-            ->orderBy('schema_id')
-            ->pluck('schema_id')
-            ->all()));
+            ->where('status', 'active');
     }
 
     /** Whether the schema holds redirect rules of the site. */
@@ -56,13 +60,12 @@ final readonly class SiteRedirectRules
      */
     public function storages(string $siteRef): array
     {
-        $schemas = $this->schemas($siteRef);
-        if ($schemas === []) {
+        if (!KnownTables::has($this->database, DatabaseStructureRoleRegistry::BINDINGS_TABLE)) {
             return [];
         }
         $storages = [];
         foreach ($this->database->table(self::STRUCTURES)
-            ->whereIn('storage_schema_id', $schemas)
+            ->whereIn('storage_schema_id', $this->bound($siteRef)->select('schema_id'))
             ->whereNull('archived_at')
             ->whereNull('import_run_ref')
             ->orderBy('created_at')
@@ -77,8 +80,7 @@ final readonly class SiteRedirectRules
     /** @return list<SiteRedirectRule> the current rules of the site's active records */
     public function current(string $siteRef): array
     {
-        $schemas = $this->schemas($siteRef);
-        if ($schemas === []) {
+        if (!KnownTables::has($this->database, DatabaseStructureRoleRegistry::BINDINGS_TABLE)) {
             return [];
         }
         $rows = $this->database->table(self::RECORDS . ' as heads')
@@ -87,7 +89,7 @@ final readonly class SiteRedirectRules
                     ->on('versions.record_id', '=', 'heads.record_id')
                     ->on('versions.revision', '=', 'heads.current_revision');
             })
-            ->whereIn('heads.schema_id', $schemas)
+            ->whereIn('heads.schema_id', $this->bound($siteRef)->select('schema_id'))
             ->orderBy('heads.schema_id')
             ->orderBy('heads.record_id')
             ->get(['heads.schema_id', 'heads.record_id', 'versions.values_json']);
@@ -109,7 +111,7 @@ final readonly class SiteRedirectRules
     public function published(string $siteRef): array
     {
         $schemas = $this->schemas($siteRef);
-        if ($schemas === [] || !$this->database->getSchemaBuilder()->hasTable(DatabasePublicationLifecycle::STATES_TABLE)) {
+        if ($schemas === [] || !KnownTables::has($this->database, DatabasePublicationLifecycle::STATES_TABLE)) {
             return [];
         }
         $rows = $this->database->table(DatabasePublicationLifecycle::STATES_TABLE . ' as states')
@@ -141,10 +143,29 @@ final readonly class SiteRedirectRules
         return array_values($rules);
     }
 
+    /**
+     * Whether any of the records is published in the site.
+     *
+     * @param list<string> $recordIds
+     */
+    public function anyPublished(string $schemaId, array $recordIds, string $siteRef): bool
+    {
+        if ($recordIds === [] || !KnownTables::has($this->database, DatabasePublicationLifecycle::STATES_TABLE)) {
+            return false;
+        }
+
+        return $this->database->table(DatabasePublicationLifecycle::STATES_TABLE)
+            ->where('schema_id', $schemaId)
+            ->whereIn('record_id', $recordIds)
+            ->where('scope_ref', $siteRef)
+            ->where('state', PublicationStateValue::Published->value)
+            ->exists();
+    }
+
     /** @return list<string> the languages a record is published in, in the site */
     public function publishedLocales(string $schemaId, string $recordId, string $siteRef): array
     {
-        if (!$this->database->getSchemaBuilder()->hasTable(DatabasePublicationLifecycle::STATES_TABLE)) {
+        if (!KnownTables::has($this->database, DatabasePublicationLifecycle::STATES_TABLE)) {
             return [];
         }
 

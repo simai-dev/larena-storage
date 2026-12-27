@@ -19,9 +19,12 @@ use Larena\Storage\Sites\SchemaSites;
 final class StorageOpenRecords
 {
     /** One of them is enough. */
-    public const RIGHTS = ['storage.workbench.record.read', 'storage.publication.publish'];
+    public const RIGHTS = ['storage.workbench.record.read', self::PUBLISH];
 
-    /** @var array<string, array{schemas: list<string>, roots: list<string>}|null> by actor */
+    /** The right to put a record out. */
+    public const PUBLISH = 'storage.publication.publish';
+
+    /** @var array<string, array{schemas: list<string>, roots: list<string>}|null> by the rights asked and the actor */
     private array $open = [];
 
     /**
@@ -41,21 +44,44 @@ final class StorageOpenRecords
      */
     public function of(string $actor): ?array
     {
+        return $this->byAnyOf(self::RIGHTS, $actor);
+    }
+
+    /**
+     * Those of them the person may put out, named as of() names them.
+     *
+     * @return array{schemas: list<string>, roots: list<string>}|null
+     */
+    public function publishable(string $actor): ?array
+    {
+        return $this->byAnyOf([self::PUBLISH], $actor);
+    }
+
+    /**
+     * @param non-empty-list<string> $rights
+     * @return array{schemas: list<string>, roots: list<string>}|null
+     */
+    private function byAnyOf(array $rights, string $actor): ?array
+    {
         if (in_array($actor, SchemaSites::INTERNAL, true)) {
             return null;
         }
-        if (!array_key_exists($actor, $this->open)) {
-            $this->open[$actor] = $this->read($actor);
+        $key = implode(',', $rights) . '|' . $actor;
+        if (!array_key_exists($key, $this->open)) {
+            $this->open[$key] = $this->read($rights, $actor);
         }
 
-        return $this->open[$actor];
+        return $this->open[$key];
     }
 
-    /** @return array{schemas: list<string>, roots: list<string>}|null */
-    private function read(string $actor): ?array
+    /**
+     * @param non-empty-list<string> $rights
+     * @return array{schemas: list<string>, roots: list<string>}|null
+     */
+    private function read(array $rights, string $actor): ?array
     {
         $scopes = [];
-        foreach (self::RIGHTS as $right) {
+        foreach ($rights as $right) {
             $area = ($this->areaOf)($actor, $right);
             if ($area->whole) {
                 return null;

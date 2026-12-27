@@ -6,6 +6,7 @@ namespace Larena\Storage\Runtime;
 
 use InvalidArgumentException;
 use Larena\Storage\Contracts\PublicationIndex;
+use Larena\Storage\Contracts\PublicationIndexTogether;
 use Larena\Storage\Contracts\PublicationState;
 
 /**
@@ -14,7 +15,7 @@ use Larena\Storage\Contracts\PublicationState;
  * transition back. The lifecycle asks the chain which indexes it holds, and silences
  * the ones it does not (their tables cannot follow a transition they never hear of).
  */
-final readonly class PublicationIndexChain implements PublicationIndex
+final readonly class PublicationIndexChain implements PublicationIndexTogether
 {
     /** @var list<PublicationIndex> */
     private array $indexes;
@@ -35,6 +36,20 @@ final readonly class PublicationIndexChain implements PublicationIndex
     {
         foreach ($this->indexes as $index) {
             $index->publicationWritten($state);
+        }
+    }
+
+    /** @phpstan-impure */
+    public function publicationsWritten(array $states): void
+    {
+        foreach ($this->indexes as $index) {
+            if ($index instanceof PublicationIndexTogether) {
+                $index->publicationsWritten($states);
+                continue;
+            }
+            foreach ($states as $state) {
+                $index->publicationWritten($state);
+            }
         }
     }
 

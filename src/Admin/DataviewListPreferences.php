@@ -84,6 +84,8 @@ final readonly class DataviewListPreferences
         // The schemas packages declare for the admin's lists (StorageSchemaScreens): their views and columns live here
         // too, under the schema id; without it only workbench storages have lists.
         private ?StorageSchemaRecords $schemas = null,
+        // A storage with publication lists one column more than its fields ({@see StorageSectionPublication::COLUMN}).
+        private ?StorageSectionPublication $publication = null,
     ) {
         $this->settings->registerSchemaPack(new SettingSchemaPack(self::NAMESPACE, 'larena/storage', [
             new SettingSchemaField(
@@ -224,10 +226,10 @@ final readonly class DataviewListPreferences
     /** @phpstan-assert array<string, array<string, mixed>> $columns */
     public function assertColumns(StorageWorkbenchStructure $structure, mixed $columns): void
     {
-        if (! is_array($columns) || ($columns !== [] && array_is_list($columns)) || count($columns) > count($structure->fields)) {
+        $known = is_array($columns) ? $this->columnKeys($structure, $columns) : [];
+        if (! is_array($columns) || ($columns !== [] && array_is_list($columns)) || count($columns) > count($known)) {
             throw new InvalidArgumentException('dataview_list_columns_invalid');
         }
-        $known = array_column($structure->fields, 'key');
         foreach ($columns as $key => $options) {
             if (! in_array($key, $known, true) || ! is_array($options)
                 || array_diff(array_keys($options), self::COLUMN_OPTIONS) !== []) {
@@ -766,6 +768,22 @@ final readonly class DataviewListPreferences
     }
 
     /**
+     * The columns the list has: the storage's fields and, in a storage with publication, the publication the list adds.
+     * The binding is read only when the columns name that column, so other lists ask nothing more.
+     *
+     * @param  array<mixed>  $columns
+     * @return list<string>
+     */
+    private function columnKeys(StorageWorkbenchStructure $structure, array $columns): array
+    {
+        $keys = array_map('strval', array_column($structure->fields, 'key'));
+
+        return array_key_exists(StorageSectionPublication::COLUMN, $columns)
+            && $this->publication?->siteOf($structure->schema->schemaId) !== null
+            ? [...$keys, StorageSectionPublication::COLUMN] : $keys;
+    }
+
+    /**
      * A removed field must not make an existing collection inaccessible.
      *
      * @param  array<mixed>  $stored
@@ -773,7 +791,7 @@ final readonly class DataviewListPreferences
      */
     private function knownColumns(array $stored, StorageWorkbenchStructure $structure): array
     {
-        $known = array_column($structure->fields, 'key');
+        $known = $this->columnKeys($structure, $stored);
 
         return array_filter($stored, static fn (mixed $key): bool => in_array($key, $known, true), ARRAY_FILTER_USE_KEY);
     }
