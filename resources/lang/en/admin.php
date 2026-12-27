@@ -901,6 +901,7 @@ return [
         'signed_out' => 'You are not signed in to the admin. Sign in and try again.',
         // The list refuses a longer search with these words instead of a bare refusal.
         'search_too_long' => 'Search is limited to :max characters. Shorten the query.',
+        'view_name_required' => '“All records” is the list without a view. Save the view under another name.',
         // What the list says about its sort (StorageSortHint): a large list sorted by a field without an index of its own,
         // or the list's own order when no sort is chosen.
         'sort_hint' => [

@@ -901,6 +901,7 @@ return [
         'signed_out' => 'Вы не вошли в админку. Войдите и повторите.',
         // The list refuses a longer search with these words instead of a bare refusal.
         'search_too_long' => 'Поиск не длиннее :max символов. Сократите запрос.',
+        'view_name_required' => '«Все записи» — это список без вида. Сохраните вид под другим именем.',
         // What the list says about its sort (StorageSortHint): a large list sorted by a field without an index of its own,
         // or the list's own order when no sort is chosen.
         'sort_hint' => [

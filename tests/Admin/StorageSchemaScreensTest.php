@@ -211,6 +211,22 @@ try {
     $opened = $raise('registration.client', 'view.open', ['key' => $saved['key']]);
     storageViewExpect($opened['answer'] === 'applied' && $opened['data']['total'] === 2, 'the view opens with its query: ' . json_encode($opened['data']['total'] ?? $opened));
     storageViewExpect(array_column($query()['data']['saved_views'], 'label') === ['Ромашки'], 'the view is listed');
+    // «Все записи», the filter window's entry of the page itself, is the list without a view.
+    $plain = $raise('registration.client', 'view.open', ['key' => 'default']);
+    storageViewExpect($plain['answer'] === 'applied' && $plain['data']['total'] === $query()['data']['total']
+        && $plain['data']['column_settings']['target']['kind'] !== 'saved_view', 'all records open: ' . json_encode($plain['reason'] ?? null));
+    storageViewExpect($raise('registration.client', 'view.open', ['key' => 'default', 'query' => []])['reason'] === 'view_unknown', 'nothing but the key');
+    $translator->words['larena-admin::admin.record_list.all_records'] = 'Все записи';
+    foreach ([['label' => 'Все записи'], ['label' => ' все записи '], []] as $named) {
+        $unnamed = $raise('registration.client', 'view.save', ['key' => 'default', 'query' => ['per_page' => 50]] + $named);
+        storageViewExpect($unnamed['answer'] === 'refused' && $unnamed['reason'] === 'view_name_required' && $unnamed['message'] !== '', 'no view of the page\'s entry: ' . json_encode($unnamed));
+    }
+    storageViewExpect(count($query()['data']['saved_views']) === 1, 'nothing was made');
+    storageViewExpect($raise('registration.client', 'view.delete', ['key' => 'default'])['reason'] === 'view_unknown', 'nothing to delete');
+    $own = $raise('registration.client', 'view.save', ['key' => 'default', 'label' => 'Свой', 'query' => ['per_page' => 50]]);
+    storageViewExpect($own['answer'] === 'applied' && $own['key'] !== 'default', 'a name of its own makes a view');
+    storageViewExpect($raise('registration.client', 'view.delete', ['key' => $own['key']])['answer'] === 'applied', 'and it goes');
+    storageViewExpect($raise('registration.client', 'view.open', ['key' => 'unknown'])['reason'] === 'view_unknown', 'another unknown view is refused');
     $revision = $query()['data']['column_settings']['layers']['personal']['revision'];
     $columns = $raise('registration.client', 'settings.save_personal', ['columnSettings' => ['email' => ['visible' => false]], 'base_revision' => $revision]);
     storageViewExpect($columns['answer'] === 'applied', 'column settings: ' . json_encode($columns));

@@ -304,6 +304,20 @@ try {
         'views.reset: ' . json_encode($reset, JSON_UNESCAPED_UNICODE));
     storageViewExpect($store->view($list, ViewConfigLevel::Personal, '2026-q4', $actor) === null
         && $store->view($list, ViewConfigLevel::Shared, '2026-q4')['revision'] === 1, 'only the person\'s copy went');
+    // «Все записи», the page's own entry: the list without a view, under the person's own page size.
+    $before = $query()['data'];
+    $plain = $raise('view.open', ['key' => 'default']);
+    storageViewExpect($plain['answer'] === 'applied' && $plain['data']['total'] === $before['total'] && $plain['data']['echo']['sort'] === []
+        && $plain['data']['echo']['per_page'] === ($before['preferences']['page_size'] ?? 20)
+        && $plain['data']['column_settings']['target']['kind'] === 'personal', 'all records: ' . json_encode($plain['data']['echo'] ?? $plain));
+    // A stored view of that id is a view as any other.
+    $named = StorageViewConfigCodec::document(['saved_view_id' => 'default', 'structure_id' => $id, 'name' => 'Основной', 'revision' => 1, 'roles' => [],
+        'layout' => ['columns' => []], 'settings' => [], 'query' => ['per_page' => 100]]);
+    $store->save($list, ViewConfigLevel::Shared, $named, 0);
+    $opened = $raise('view.open', ['key' => 'default']);
+    storageViewExpect($opened['answer'] === 'applied' && $opened['data']['echo']['per_page'] === 100
+        && $opened['data']['column_settings']['target']['key'] === 'default', 'the stored view opens: ' . json_encode($opened['data']['column_settings']['target'] ?? $opened));
+    $store->remove($list, ViewConfigLevel::Shared, 'default');
     $nothing = $raise('views.reset', ['key' => $mine['key'], 'level' => 'personal']);
     storageViewExpect($nothing['answer'] === 'refused' && $nothing['reason'] === 'nothing_above' && $nothing['message'] !== '',
         'a view kept on one level only: ' . json_encode($nothing, JSON_UNESCAPED_UNICODE));
