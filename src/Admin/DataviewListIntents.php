@@ -53,6 +53,12 @@ final readonly class DataviewListIntents
         return trim($reason) === '' ? null : $reason;
     }
 
+    /** The key the admin page gives «All records», the entry every list's filter window starts with (form-state.js). */
+    private const ALL_RECORDS = 'default';
+
+    /** The entry's words on the page (the admin layout's data-larena-all-records). */
+    private const ALL_RECORDS_WORDS = 'larena-admin::admin.record_list.all_records';
+
     public function __construct(
         private DataviewListPreferences $lists,
         private Translator $translator,
@@ -289,6 +295,15 @@ final readonly class DataviewListIntents
         }
         $existing = $this->lists->savedView($views, preg_match(DataviewListPreferences::SAVED_VIEW_ID, $key) === 1 ? $key : null);
         if ($intent === 'view.open') {
+            // The list without a saved view, the filter window's first tab: the page's own entry, not a stored view. It
+            // opens as the page opens it: no condition, no search, no order, the person's own columns and page size.
+            if ($existing === null && $payload === ['key' => self::ALL_RECORDS]) {
+                $answer = ($this->answer)($actor, $scopeRef, $structureId,
+                    ['page' => 1, 'per_page' => $this->viewState($actor, $scopeRef, $structureId)['preferences']['page_size'] ?? 20]);
+
+                return $answer['answer'] === 'applied' ? $answer
+                    : ['answer' => 'unavailable', 'reason' => $answer['reason'] ?? 'view_unavailable'];
+            }
             // The view opens as the person reads it: their own copy when they have one, else the one everyone has,
             // else the package's (simai.view-config/1 §4).
             $existing = $existing === null ? null : $this->lists->resolvedView($actor, $scopeRef, $structureId, $existing['saved_view_id']);
@@ -330,6 +345,12 @@ final readonly class DataviewListIntents
         $label = is_string($payload['label'] ?? null) && trim($payload['label']) !== '' ? trim($payload['label']) : $key;
         if (mb_strlen($label) > DataviewListPreferences::NAME_MAX) {
             return ['answer' => 'refused', 'reason' => 'view_name_too_long', 'limit' => DataviewListPreferences::NAME_MAX];
+        }
+        // «All records» is the list without a view: what the person set there is kept under a name of its own.
+        if ($existing === null && $key === self::ALL_RECORDS
+            && in_array(mb_strtolower($label), [self::ALL_RECORDS, mb_strtolower((string) $this->translator->get(self::ALL_RECORDS_WORDS))], true)) {
+            return ['answer' => 'refused', 'reason' => 'view_name_required',
+                'message' => $this->translator->get('larena-storage::admin.section.view_name_required')];
         }
         // A view of the other level is not rewritten in place: saving a view for everyone as one's
         // own (or the other way round) makes a new view with the same contents.
