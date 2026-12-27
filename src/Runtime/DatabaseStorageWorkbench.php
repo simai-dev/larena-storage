@@ -65,6 +65,7 @@ use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Contracts\StorageWorkbenchEncryption;
 use Larena\Storage\Contracts\StorageWorkbenchEncryptionRun;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\OptionalFieldCompatibilityAnalyzer;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SchemaEvolution\StorageFieldChangeRow;
@@ -74,6 +75,7 @@ use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SchemaEvolution\StorageSchemaEvolutionOwnerPolicyRegistry;
 use Larena\Storage\SitePage\ArchivedSpaceMaintenance;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\SiteRedirect\RightsAskedOnce;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
 use Larena\Storage\View\StorageViewBoard;
 use Larena\Storage\View\StorageViewCalendar;
@@ -214,6 +216,128 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
         $this->fieldChanges = new StorageFieldChanges($database);
         $this->encryptionRuns = new StorageFieldEncryptionRuns($database);
         $this->queryNormalizer = new StorageRecordQueryNormalizer($propertyTypes);
+    }
+
+    /**
+     * The same workbench, whose rights are asked once for the person of $rights, with the roles' rules of
+     * $recordValidators.
+     *
+     * @param Closure(): list<StructureRoleRecordValidator> $recordValidators
+     */
+    public function askedOnce(RightsAskedOnce $rights, ShortTokenSchemas $schemas, Closure $recordValidators): self
+    {
+        return new self($this->database, $this->propertyTypes, $rights->authorizer('workbench', $this->authorizer), $rights->scopes($this->scopeProvider),
+            $this->storage->askedOnce($rights, $schemas), $this->ownerPolicies, $this->cursorKey, $this->events, $this->views, $this->counter, $this->metrics,
+            $this->viewBuilds, $this->fieldChangeJobs, $this->inlineFieldChangeLimit, $this->inlineViewBuildLimit, $this->encryption, $this->encryptionJobs,
+            $this->inlineEncryptionRunLimit, $recordValidators, $this->translations, $this->area, $this->archivedSpaces);
+    }
+
+    /** @return list<StructureRoleRecordValidator> the roles' own record rules */
+    public function recordValidators(): array
+    {
+        return $this->recordValidators === null ? [] : ($this->recordValidators)();
+    }
+
+    /**
+     * Asks every right a change of a storage's records asks, before anything is written: the same questions the change
+     * itself puts, refused with the same codes.
+     *
+     * @param 'read'|'create'|'update'|'archive' $operation
+     */
+    public function assertMayWork(string $scopeRef, string $schemaId, string $actor, string $operation): void
+    {
+        $this->assertScope($actor, 'storage.workbench.record.' . $operation, $scopeRef, self::RECORD_RESOURCE);
+        $this->area?->assertStorageOpen($actor, $schemaId, 'storage.workbench.record.' . $operation);
+        $this->storage->assertMayWork($actor, $schemaId, $operation);
+    }
+
+    /**
+     * Records of one storage read and locked for a change of all of them in the caller's transaction, each held to
+     * what readRecord() and updateRecord() hold it to: the scope, the state, the owner, the revision. Null when the
+     * storage or one of the records needs what only a change of its own asks (its translations, its history's limit,
+     * another role's rule, a person limited to spaces); the caller then changes them one by one, and is refused there.
+     *
+     * @param list<string> $recordIds
+     */
+    public function lockTogether(string $scopeRef, string $structureId, array $recordIds, string $roleRef, string $roleScopeRef, string $actor): ?RecordsTogether
+    {
+        $this->assertStructureId($structureId);
+        $this->assertScope($actor, 'storage.workbench.record.read', $scopeRef, self::RECORD_RESOURCE);
+        $this->assertScope($actor, 'storage.workbench.record.update', $scopeRef, self::RECORD_RESOURCE);
+        if ($recordIds === [] || count($recordIds) > self::MAX_RECORDS || $this->database->transactionLevel() === 0
+            || ($this->area !== null && ($this->area->isLimited($actor, 'storage.workbench.record.read') || $this->area->isLimited($actor, 'storage.workbench.record.update')))) {
+            return null;
+        }
+        $structure = $this->readStructureInternal($scopeRef, $structureId, self::LOCK_SHARED, true);
+        $schemaId = $structure->schema->schemaId;
+        $this->storage->assertReachable($actor, $schemaId, PackageSchemaRights::CHANGE);
+        if ($structure->historyKeep !== null) {
+            return null;
+        }
+        foreach ($structure->fields as $field) {
+            if (($field['localized'] ?? false) === true || ($field['type'] ?? null) === 'record') {
+                return null;
+            }
+        }
+        $validators = array_map(static fn (StructureRoleRecordValidator $validator): string => $validator->roleRef(), $this->recordValidators());
+        $ruled = array_values(array_filter($this->roleBindings($schemaId), static fn (array $binding): bool => in_array($binding['role_ref'], $validators, true)));
+        if (count($ruled) !== 1 || $ruled[0]['role_ref'] !== $roleRef || $ruled[0]['scope_ref'] !== $roleScopeRef) {
+            return null;
+        }
+        $locked = $this->storage->lockTogether($structure->schema, $recordIds, $actor);
+        if ($locked === null) {
+            return null;
+        }
+        foreach ($locked['schema']->fields as $field) {
+            if (($field['localized'] ?? false) === true) {
+                return null;
+            }
+        }
+        $records = [];
+        foreach ($locked['versions'] as $recordId => $version) {
+            if ($this->recordScope($structure, $version->values) !== $scopeRef) {
+                return null;
+            }
+            try {
+                $records[$recordId] = $this->workbenchRecord($structure, $version);
+            } catch (StorageRejected) {
+                return null;
+            }
+            if ($records[$recordId]->state !== self::STATE_ACTIVE) {
+                return null;
+            }
+        }
+
+        return new RecordsTogether($structure, $locked['schema'], $locked['versions'], $locked['created'], $records);
+    }
+
+    /**
+     * What the roles' rules make of a record's values, held to what updateRecord() holds them to.
+     *
+     * @param array<array-key, mixed> $values
+     */
+    public function assertValues(#[\SensitiveParameter] array $values): void
+    {
+        $this->assertUserValues($values);
+    }
+
+    /**
+     * updateRecord() of every record locked by {@see self::lockTogether()}, with values its role's rule has passed
+     * already. The events are returned for the caller to send in the order of its own change.
+     *
+     * @param array<string, array<string, mixed>> $values by record, every locked one
+     * @return array{revisions: array<string, int>, events: array<string, StorageSecurityEvent>}
+     */
+    public function updateTogether(RecordsTogether $locked, #[\SensitiveParameter] array $values, string $actor, ?string $correlationId): array
+    {
+        $scopeRef = $locked->structure->scopeRef;
+        $this->assertScope($actor, 'storage.workbench.record.update', $scopeRef, self::RECORD_RESOURCE);
+        foreach ($values as $recordId => $next) {
+            $values[$recordId] = [self::SCOPE_FIELD => $scopeRef, self::STATE_FIELD => self::STATE_ACTIVE] + $next;
+        }
+        $written = $this->storage->updateTogether(['schema' => $locked->schema, 'versions' => $locked->versions, 'created' => $locked->created], $values, $actor, $correlationId);
+
+        return ['revisions' => array_map(static fn (StorageRecordVersion $version): int => $version->ref->revision, $written['versions']), 'events' => $written['events']];
     }
 
     public function filterOperators(): array
@@ -5211,6 +5335,6 @@ final readonly class DatabaseStorageWorkbench implements StorageWorkbenchContrac
     // table, so a check it cannot run never turns into a skipped one.
     private function tableExists(string $table): bool
     {
-        return !$this->database instanceof Connection || $this->database->getSchemaBuilder()->hasTable($table);
+        return !$this->database instanceof Connection || KnownTables::has($this->database, $table);
     }
 }

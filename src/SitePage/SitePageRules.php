@@ -94,7 +94,7 @@ final readonly class SitePageRules
             return self::SLUG_INVALID;
         }
 
-        return $this->whyNotInSection($schemaId, $recordId, $parent, $slug, $locale);
+        return $this->whyNotInSection($schemaId, $recordId, $this->tree->standing($schemaId, $parent, $recordId), $slug, $locale);
     }
 
     /**
@@ -121,27 +121,29 @@ final readonly class SitePageRules
     /** Why a page may not go under $newParent. */
     public function whyNotMove(string $schemaId, string $recordId, ?string $newParent): ?string
     {
-        if ($this->isPublishedHome($schemaId, $recordId)) {
+        $places = $this->tree->publishedPlaces($schemaId, $recordId);
+        if ($this->isPublishedHome($schemaId, $recordId, $places)) {
             return self::HOME_FIXED;
         }
+        $section = $this->tree->standing($schemaId, $newParent, $recordId);
         $slug = $this->tree->currentSlug($schemaId, $recordId);
         if ($slug !== null && SitePagePath::isSlug($slug)) {
-            $why = $this->whyNotInSection($schemaId, $recordId, $newParent, $slug);
+            $why = $this->whyNotInSection($schemaId, $recordId, $section, $slug);
             if ($why !== null) {
                 return $why;
             }
         }
         foreach ($this->tree->translatedSlugs($schemaId, $recordId) as $locale => $translated) {
-            $why = SitePagePath::isSlug($translated) ? $this->whyNotInSection($schemaId, $recordId, $newParent, $translated, (string) $locale) : null;
+            $why = SitePagePath::isSlug($translated) ? $this->whyNotInSection($schemaId, $recordId, $section, $translated, (string) $locale) : null;
             if ($why !== null) {
                 return $why;
             }
         }
         // Each language it is out in: a sibling there may show an older slug than its current one.
-        foreach ($this->tree->publishedPlaces($schemaId, $recordId) as $place) {
+        foreach ($places as $place) {
             $revision = $this->read->publishedRevisions($schemaId, $place['site'], $place['locale'], [$recordId])[$recordId] ?? null;
             $published = $revision === null ? null : ($this->read->keyValuesAt($schemaId, [['record_id' => $recordId, 'revision' => $revision]], $place['locale'], SitePagePath::SLUG_FIELD)[$recordId] ?? null);
-            if ($published !== null && $this->publishedSiblingHolds($schemaId, $place['site'], $place['locale'], $recordId, $newParent, $published)) {
+            if ($published !== null && $this->publishedSiblingHolds($schemaId, $place['site'], $place['locale'], $recordId, $section, $published)) {
                 return self::ADDRESS_TAKEN;
             }
         }
@@ -176,7 +178,8 @@ final readonly class SitePageRules
             return self::HOME_FIXED;
         }
         $parent = $this->tree->parentOf($schemaId, $recordId);
-        if ($this->isReserved($schemaId, $parent, $slug)) {
+        $section = $this->tree->standing($schemaId, $parent, $recordId);
+        if ($this->isReserved($schemaId, $section, $slug)) {
             return self::SLUG_RESERVED;
         }
         // A section's records stand beside its pages.
@@ -184,16 +187,16 @@ final readonly class SitePageRules
             return self::ADDRESS_TAKEN;
         }
 
-        return $this->publishedSiblingHolds($schemaId, $site, $locale, $recordId, $parent, $slug) ? self::ADDRESS_TAKEN : null;
+        return $this->publishedSiblingHolds($schemaId, $site, $locale, $recordId, $section, $slug) ? self::ADDRESS_TAKEN : null;
     }
 
-    private function whyNotInSection(string $schemaId, ?string $recordId, ?string $parent, string $slug, ?string $locale = null): ?string
+    private function whyNotInSection(string $schemaId, ?string $recordId, SitePageSection $section, string $slug, ?string $locale = null): ?string
     {
-        if ($this->isReserved($schemaId, $parent, $slug)) {
+        if ($this->isReserved($schemaId, $section, $slug)) {
             return self::SLUG_RESERVED;
         }
 
-        return $this->tree->slugTaken($schemaId, $this->tree->section($schemaId, $parent, $recordId), $slug, $locale, $recordId) ? self::ADDRESS_TAKEN : null;
+        return $this->tree->slugTaken($schemaId, $section->withSlug($slug), $slug, $locale, $recordId) ? self::ADDRESS_TAKEN : null;
     }
 
     /** Whether a first segment of an address is the application's or a language's folder, not a page of the site. */
@@ -208,9 +211,9 @@ final readonly class SitePageRules
         return in_array(strtolower($segment), $this->languages === null ? $reserved : SitePageReservedSlugs::withLanguages($reserved, $this->languages->languages($site)), true);
     }
 
-    private function isReserved(string $schemaId, ?string $parent, string $slug): bool
+    private function isReserved(string $schemaId, SitePageSection $section, string $slug): bool
     {
-        if ($slug === SitePagePath::HOME_SLUG || !$this->tree->isTopLevel($schemaId, $parent)) {
+        if ($slug === SitePagePath::HOME_SLUG || !$section->top) {
             return false;
         }
         $reserved = ($this->reserved)();
@@ -229,9 +232,9 @@ final readonly class SitePageRules
         return $isHome ? $slug !== SitePagePath::HOME_SLUG : $slug === SitePagePath::HOME_SLUG;
     }
 
-    private function publishedSiblingHolds(string $schemaId, string $site, string $locale, string $recordId, ?string $parent, string $slug): bool
+    private function publishedSiblingHolds(string $schemaId, string $site, string $locale, string $recordId, SitePageSection $section, string $slug): bool
     {
-        $revisions = $this->read->publishedRevisions($schemaId, $site, $locale, $this->tree->section($schemaId, $parent, $recordId));
+        $revisions = $this->read->publishedRevisions($schemaId, $site, $locale, $section->withSlug($slug));
         if ($revisions === []) {
             return false;
         }
@@ -243,9 +246,10 @@ final readonly class SitePageRules
         return in_array($slug, $this->read->keyValuesAt($schemaId, $heads, $locale, SitePagePath::SLUG_FIELD), true);
     }
 
-    private function isPublishedHome(string $schemaId, string $recordId): bool
+    /** @param list<array{site: string, locale: string}>|null $places where it is out, when read already */
+    private function isPublishedHome(string $schemaId, string $recordId, ?array $places = null): bool
     {
-        foreach ($this->tree->publishedPlaces($schemaId, $recordId) as $place) {
+        foreach ($places ?? $this->tree->publishedPlaces($schemaId, $recordId) as $place) {
             if ($this->addresses->addressOf($schemaId, $place['site'], $place['locale'], $recordId) === SitePagePath::HOME_ADDRESS) {
                 return true;
             }

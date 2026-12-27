@@ -451,7 +451,7 @@ final class DatabaseStructureRoleRegistry implements StructureRoleRegistry
     /** @phpstan-impure */
     private function assertSchema(): void
     {
-        if (!$this->connection->getSchemaBuilder()->hasTable(self::ROLES_TABLE)) {
+        if (!KnownTables::has($this->connection, self::ROLES_TABLE)) {
             throw new StructureRoleRejected('schema_missing', 'Structure role tables are not migrated.');
         }
     }

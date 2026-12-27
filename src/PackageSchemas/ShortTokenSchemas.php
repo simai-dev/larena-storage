@@ -95,6 +95,16 @@ final class ShortTokenSchemas
         $this->opened[$schemaId] = $package;
     }
 
+    /** The same schemas opened, with the sites asked by $sites. */
+    public function withSites(SchemaSites $sites): self
+    {
+        $same = new self($this->database, $this->issuerOf, $this->anyInForce, $sites);
+        $same->opened = $this->opened;
+        $same->confirmed = $this->confirmed;
+
+        return $same;
+    }
+
     /** Whether the schema is opened by the package that owns it (read from the schema's stored versions). */
     public function isOpen(string $schemaId): bool
     {

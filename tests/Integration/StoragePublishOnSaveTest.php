@@ -212,6 +212,31 @@ foreach ($more as $record) {
 assert(count($listed($openTo([$page->recordId]))) === 32);
 assert($few === [$queries(static fn (): int => $openTo([$page->recordId])->count(['site:main'], 'user:reader')),
     $queries(static fn (): array => $openTo([$page->recordId])->pending(['site:main'], actor: 'user:reader'))]);
+// Each row says whether the person may put it out, when the queue is told how to ask: by that right's own pages, at any
+// depth; one query more at most, and none where the right opens the whole list or nothing.
+assert(!array_key_exists('may_publish', $openTo(null)->heads(['site:main'], actor: 'user:reader')[0]));
+/** @param list<string>|null $roots */
+$area = static fn (?array $roots): ?array => $roots === null ? null : ['schemas' => $roots === [] ? [] : [$schemaId], 'roots' => $roots];
+/**
+ * @param list<string>|null $open
+ * @param list<string>|null $publishable
+ */
+$putOut = static fn (?array $open, ?array $publishable): StoragePublicationQueue => new StoragePublicationQueue($connection, static fn (): bool => true,
+    static fn (): ?array => $area($open), static fn (): ?array => $area($publishable));
+/**
+ * @param list<string>|null $open
+ * @param list<string>|null $publishable
+ */
+$publishes = static fn (?array $open, ?array $publishable): array => $sorted(array_column(array_filter($putOut($open, $publishable)->pending(['site:main'], actor: 'user:reader'),
+    static fn (array $row): bool => $row['may_publish'] ?? throw new LogicException('the row does not say it')), 'record_id'));
+$everything = $sorted([$page->recordId, $second, ...$more]);
+assert($publishes([$page->recordId], [$page->recordId]) === $everything && $publishes([$page->recordId], null) === $everything);
+assert($publishes([$page->recordId], []) === [] && $publishes(null, []) === []);
+assert($publishes([$page->recordId], [$second]) === [$second] && $publishes(null, [$second, $deep]) === $sorted([$second, $deep]));
+assert($publishes([$second], [$page->recordId]) === [$second], 'a row the list does not have is not added');
+/** @param list<string>|null $publishable */
+$asked = static fn (?array $publishable): int => $queries(static fn (): array => $putOut([$page->recordId], $publishable)->heads(['site:main'], actor: 'user:reader'));
+assert($asked([$page->recordId]) === $asked(null) && $asked([]) === $asked(null) && $asked([$second]) === $asked(null) + 1);
 $failed = false;
 try {
     (new StoragePublicationQueue($connection, static fn (): bool => true, static fn (): array => throw new RuntimeException('unread')))->pending(['site:main']);

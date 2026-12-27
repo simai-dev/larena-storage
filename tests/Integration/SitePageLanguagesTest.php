@@ -244,6 +244,118 @@ try {
     $spaceChanges->spaceChanged('record-' . str_repeat('0', 32));
     storageViewExpect(count($observer->heard) === $quiet, 'a record that is no page is not heard');
 
+    // A branch that leaves a space: whoever follows the pages is asked what they have there, before the new place, and gets it back.
+    $mover = new class implements Larena\Storage\Contracts\SitePageMovesObserver {
+        /** @var list<?Larena\Storage\Contracts\SitePagesMoved> */
+        public array $moves = [];
+
+        /** @var list<array{0: string, 1: list<string>, 2: string}> */
+        public array $asked = [];
+
+        public function pagesLeaving(string $site, array $pages, string $space): Larena\Storage\Contracts\SitePagesMoved
+        {
+            $locales = array_keys($pages);
+            sort($locales);
+            $this->asked[] = [$site, $locales, $space];
+
+            return new Larena\Storage\Contracts\SitePagesMoved($space, ['one' => [$pages['ru'][0], 'below'], 'two' => ['below']]);
+        }
+
+        public function addressesChanged(string $site, string $locale, array $recordIds): void
+        {
+        }
+
+        public function placesChanged(string $site, array $pages): Larena\Storage\Enums\SitePageFilesAccess
+        {
+            $this->moves[] = null;
+
+            return Larena\Storage\Enums\SitePageFilesAccess::Current;
+        }
+
+        public function pagesMoved(string $site, array $pages, Larena\Storage\Contracts\SitePagesMoved $moved): Larena\Storage\Enums\SitePageFilesAccess
+        {
+            $this->moves[] = $moved;
+
+            return Larena\Storage\Enums\SitePageFilesAccess::Current;
+        }
+    };
+    $spaces = ['space:inner', 'space:outer'];
+    $moves = new SitePageAddressChanges($site['tree'], $site['addresses'], $rules,
+        static fn (): SitePageAddressCache => new SitePageAddressCache($site['tree'], $site['addresses']), static fn () => throw new RuntimeException('no redirects here'), static fn () => $mover,
+        spaces: static function (string $of, string $record) use (&$spaces): array { return $spaces; });
+    $relation = Larena\Storage\SitePage\SitePagePath::RELATION;
+    $moves->placing($relation, $schema, $about->recordId, null);
+    $spaces = [];
+    $moves->placed($relation, $schema, $about->recordId, null, SITE_LANGUAGES_ADMIN, null);
+    $left = $mover->moves[0] ?? null;
+    storageViewExpect($left?->toArray() === ['space' => 'space:inner', 'files' => ['one' => [$about->recordId, 'below'], 'two' => ['below']]]
+        && $mover->asked === [[SITE_LANGUAGES_SITE, ['de', 'en', 'ru'], 'space:inner']], 'what it had in the space it stood in: ' . json_encode([$mover->asked, $mover->moves]));
+    storageViewExpect(Larena\Storage\Contracts\SitePagesMoved::from(json_decode((string) json_encode($left->toArray()), true)) == $left
+        && Larena\Storage\Contracts\SitePagesMoved::from(['space' => 'space:inner']) === null, 'as a job keeps it');
+    storageViewExpect(array_map(static fn ($part): array => $part->files, $left->parts(2)) === [['one' => [$about->recordId, 'below']], ['two' => ['below']]]
+        && array_map(static fn ($part): array => $part->files, $left->parts(1)) === [['one' => [$about->recordId]], ['one' => ['below']], ['two' => ['below']]]
+        && count($left->parts(3)) === 1, 'in parts, with nothing left out');
+    $moves->placing($relation, $schema, $about->recordId, null);
+    $moves->placed($relation, $schema, $about->recordId, null, SITE_LANGUAGES_ADMIN, null);
+    storageViewExpect(count($mover->moves) === 2 && $mover->moves[1] === null, 'a page of no space left none');
+    // The same before a page becomes the root of a space; once, for that page alone.
+    $spaces = ['space:outer'];
+    $moves->spaceCreating($about->recordId);
+    $spaces = ['space:' . $about->recordId, 'space:outer'];
+    $moves->spaceChanged($shop->recordId);
+    $moves->spaceChanged($about->recordId);
+    $moves->spaceChanged($about->recordId);
+    $heard = array_map(static fn ($move): ?string => $move?->space, array_slice($mover->moves, 2));
+    storageViewExpect(count(array_keys($heard, 'space:outer', true)) === 1 && end($heard) === null, 'a page that becomes a space: ' . json_encode($heard));
+
+    // A change taken back leaves nothing for the next one over the same page; one done inside another that stands does.
+    // (An outer transaction taken back after the inner one was done: MovedPageBranchTest of the application.)
+    $spaces = ['space:outer'];
+    $begin = [
+        'a move' => static fn () => $moves->placing($relation, $schema, $about->recordId, null),
+        'a space' => static fn () => $moves->spaceCreating($about->recordId),
+    ];
+    $end = [
+        'a move' => static fn () => $moves->placed($relation, $schema, $about->recordId, null, SITE_LANGUAGES_ADMIN, null),
+        'a space' => static fn () => $moves->spaceChanged($about->recordId),
+    ];
+    $taken = [
+        'the transaction' => [static function (Closure $change) use ($connection): void {
+            $connection->beginTransaction();
+            $change();
+            $connection->rollBack();
+        }, null],
+        'the savepoint in one that stands' => [static function (Closure $change) use ($connection): void {
+            $connection->beginTransaction();
+            $connection->beginTransaction();
+            $change();
+            $connection->rollBack();
+            $connection->commit();
+        }, null],
+        'nothing: both are done' => [static function (Closure $change) use ($connection): void {
+            $connection->beginTransaction();
+            $connection->beginTransaction();
+            $change();
+            $connection->commit();
+            $connection->commit();
+        }, 'space:outer'],
+        'a savepoint beside it' => [static function (Closure $change) use ($connection): void {
+            $connection->beginTransaction();
+            $change();
+            $connection->beginTransaction();
+            $connection->rollBack();
+            $connection->commit();
+        }, 'space:outer'],
+    ];
+    foreach ($taken as $what => [$around, $kept]) {
+        foreach ($begin as $change => $begins) {
+            $around($begins);
+            $end[$change]();
+            $last = $mover->moves[count($mover->moves) - 1];
+            storageViewExpect($last?->space === $kept, $change . ', taken back: ' . $what . ': ' . json_encode($last));
+        }
+    }
+
     // A move checks each language's slug in the new section.
     storageViewExpect($rules->whyNotMove($schema, $shop->recordId, null) === null, 'a move to where the translations are free');
 

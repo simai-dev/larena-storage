@@ -10,6 +10,7 @@ use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Contracts\StoragePackageSchemas;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\PackageSchemaRights;
+use Larena\Storage\SiteRedirect\RightsAskedOnce;
 
 /**
  * A person who works in one site works with the records of that site: whose storage a schema is, and whether the actor
@@ -68,6 +69,16 @@ final readonly class SchemaSites
         private ?Closure $holds = null,
         private array $asked = [],
     ) {
+    }
+
+    /** The same questions, each asked of Access once for the person of $rights. */
+    public function askedOnce(RightsAskedOnce $rights): self
+    {
+        $holds = $this->holds;
+
+        return new self($this->database, $this->works === null ? null : $rights->sites($this->works), $this->siteOf, $this->sites, $this->rights,
+            $holds === null ? null : static fn (string $actor, string $right): bool => $rights->once($actor, 'holds|' . $right,
+                static fn (): bool => $holds($actor, $right), static fn (bool $held): bool => $held), $this->asked);
     }
 
     /** The same question for the one service that asks these schemas' sites itself, by the record. */

@@ -50,8 +50,11 @@ final readonly class StoragePublicationQueue
      * @param (Closure(?string): (array{schemas: list<string>, roots: list<string>}|null))|null $open the records open to the
      *     actor ({@see StorageOpenRecords::of()}): null for all of them, else the pages named and those under them; without
      *     it every record of the sites is
+     * @param (Closure(?string): (array{schemas: list<string>, roots: list<string>}|null))|null $publishable those of them the
+     *     actor may put out ({@see StorageOpenRecords::publishable()}), named the same way: each row then says `may_publish`;
+     *     without it the rows say nothing of it
      */
-    public function __construct(private Connection $database, private ?Closure $works = null, private ?Closure $open = null)
+    public function __construct(private Connection $database, private ?Closure $works = null, private ?Closure $open = null, private ?Closure $publishable = null)
     {
     }
 
@@ -61,7 +64,7 @@ final readonly class StoragePublicationQueue
      *
      * @param list<string> $sites
      * @param string|null $actor none: the person of the request
-     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, title: string}>
+     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, may_publish?: bool, title: string}>
      *
      * @phpstan-impure
      */
@@ -75,7 +78,7 @@ final readonly class StoragePublicationQueue
      *
      * @param list<string> $sites
      * @param string|null $actor none: the person of the request
-     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string}>
+     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, may_publish?: bool}>
      *
      * @phpstan-impure
      */
@@ -97,6 +100,7 @@ final readonly class StoragePublicationQueue
             })
             ->orderByDesc('waiting.updated_at')->orderBy('waiting.publication_id')
             ->get(['waiting.*', 'versions.created_by as version_by', 'versions.created_at as version_at']);
+        $publishable = $this->mayPublish(array_map(static fn (\stdClass $row): string => (string) $row->publication_id, $rows->all()), $actor);
         $heads = [];
         foreach ($rows as $row) {
             $current = (int) $row->current_revision;
@@ -113,6 +117,7 @@ final readonly class StoragePublicationQueue
                 'scheduled_at' => $scheduled ? (string) $row->scheduled_at : null,
                 'changed_by' => (string) ($row->version_by ?? ''),
                 'changed_at' => (string) ($row->version_at ?? $row->updated_at),
+                ...($publishable === null ? [] : ['may_publish' => isset($publishable[(string) $row->publication_id])]),
             ];
         }
 
@@ -148,10 +153,42 @@ final readonly class StoragePublicationQueue
             return null;
         }
         $open = $this->open === null ? null : ($this->open)($actor);
-        $query = $this->inSites($sites);
-        if ($open === null) {
-            return $query;
+
+        return $open === null ? $this->inSites($sites) : $this->under($this->inSites($sites), $open);
+    }
+
+    /**
+     * Which of the heads listed the actor may put out, by publication id, in one query at most whatever their number. Null
+     * when nobody told how to ask.
+     *
+     * @param list<string> $ids
+     * @return array<string, true>|null
+     */
+    private function mayPublish(array $ids, ?string $actor): ?array
+    {
+        if ($this->publishable === null) {
+            return null;
         }
+        if ($ids === []) {
+            return [];
+        }
+        $area = ($this->publishable)($actor);
+        // Most often it is everything the list has: nothing more is asked then.
+        if ($area === null || ($area['roots'] !== [] && $this->open !== null && $area === ($this->open)($actor))) {
+            return array_fill_keys($ids, true);
+        }
+        $query = $this->under($this->database->table(DatabasePublicationLifecycle::STATES_TABLE.' as states')->whereIn('states.publication_id', $ids), $area);
+
+        return $query === null ? [] : array_fill_keys(array_map('strval', $query->pluck('states.publication_id')->all()), true);
+    }
+
+    /**
+     * The heads of `states` that are of the pages of `roots` or of those under them. Null when there are none by the answer.
+     *
+     * @param array{schemas: list<string>, roots: list<string>} $open
+     */
+    private function under(Builder $query, array $open): ?Builder
+    {
         $roots = array_values(array_filter($open['roots'], static fn (string $root): bool => preg_match(self::RECORD_ID, $root) === 1));
         if ($roots === [] || $open['schemas'] === []) {
             return null;
@@ -200,8 +237,8 @@ final readonly class StoragePublicationQueue
     /**
      * The heads with their titles: of the record's current version its `title`, else `name`, else `label`, else the record's id.
      *
-     * @param list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string}> $heads
-     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, title: string}>
+     * @param list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, may_publish?: bool}> $heads
+     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, kind: string, revision: int, current_revision: int, published_revision: ?int, scheduled_at: ?string, changed_by: string, changed_at: string, may_publish?: bool, title: string}>
      *
      * @phpstan-impure
      */

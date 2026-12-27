@@ -1086,7 +1086,7 @@ final class DatabaseReadContracts implements ReadContracts, PublishedListReads
      */
     private function projectionVersions(string $schemaId, string $scopeRef, string $locale, array $recordIds, bool $lock = false): array
     {
-        $localizedTable = $this->connection->getSchemaBuilder()->hasTable(DatabaseLocalizedValues::TABLE);
+        $localizedTable = KnownTables::has($this->connection, DatabaseLocalizedValues::TABLE);
         $versions = [];
 
         foreach (array_chunk($recordIds, self::BATCH) as $chunk) {

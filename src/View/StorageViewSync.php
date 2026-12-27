@@ -210,7 +210,18 @@ final class StorageViewSync
         string $createdAt,
         string $updatedAt,
     ): void {
-        if (!$this->enabled()) {
+        $this->recordsWritten($schema, [['record_id' => $recordId, 'revision' => $revision, 'values' => $values, 'content_hash' => $contentHash,
+            'created_at' => $createdAt, 'updated_at' => $updatedAt]]);
+    }
+
+    /**
+     * recordWritten() of several records of one storage, each once.
+     *
+     * @param list<array{record_id: string, revision: int, values: array<string, mixed>, content_hash: string, created_at: string, updated_at: string}> $records
+     */
+    public function recordsWritten(StorageSchemaVersion $schema, array $records): void
+    {
+        if ($records === [] || !$this->enabled()) {
             return;
         }
         $schemaId = $schema->ref->schemaId;
@@ -228,17 +239,17 @@ final class StorageViewSync
 
             return;
         }
-        $this->writer->upsert($registration->tableName, [$this->projector->project(
+        $this->writer->upsert($registration->tableName, array_map(fn (array $record): array => $this->projector->project(
             $registration->layout,
-            $recordId,
-            $revision,
+            $record['record_id'],
+            $record['revision'],
             $schema->ref->version,
-            $contentHash,
-            $values,
-            $createdAt,
-            $updatedAt,
+            $record['content_hash'],
+            $record['values'],
+            $record['created_at'],
+            $record['updated_at'],
         // Revision 1 is the record's create: it has no earlier side rows.
-        )], self::hasMulti($registration->layout), $revision === 1);
+        ), $records), self::hasMulti($registration->layout), array_filter($records, static fn (array $record): bool => $record['revision'] !== 1) === []);
     }
 
     /**

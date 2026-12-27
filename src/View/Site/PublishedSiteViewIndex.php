@@ -7,7 +7,7 @@ namespace Larena\Storage\View\Site;
 use Illuminate\Database\Connection;
 use JsonException;
 use Larena\Storage\Contracts\LocalizedValueObserver;
-use Larena\Storage\Contracts\PublicationIndex;
+use Larena\Storage\Contracts\PublicationIndexTogether;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Enums\PublicationStateValue;
 use Larena\Storage\Exceptions\StorageRejected;
@@ -45,7 +45,7 @@ use Throwable;
  * ready slot through PublishedSiteViewReader, and build the rows written here from
  * the versions (`entriesForHeads`), never from the slot.
  */
-final class PublishedSiteViewIndex implements PublicationIndex, LocalizedValueObserver
+final class PublishedSiteViewIndex implements PublicationIndexTogether, LocalizedValueObserver
 {
     /** A new slot with at most this many published records is filled inside the publication that makes it. */
     public const INLINE_BUILD_LIMIT = 500;
@@ -168,6 +168,34 @@ final class PublishedSiteViewIndex implements PublicationIndex, LocalizedValueOb
         }
         if ($this->current($slot)) {
             $this->write($registration, $slot, $state->recordId, $state->publishedRevision);
+        }
+    }
+
+    /** @phpstan-impure */
+    public function publicationsWritten(array $states): void
+    {
+        $heads = [];
+        foreach ($states as $state) {
+            if (!$state->isPublished() || $state->publishedRevision === null) {
+                foreach ($states as $each) {
+                    $this->publicationWritten($each);
+                }
+
+                return;
+            }
+            $heads[$state->locale][] = ['record_id' => $state->recordId, 'revision' => $state->publishedRevision];
+        }
+        $registration = $states === [] ? null : $this->writable($states[0]->schemaId);
+        if ($registration === null) {
+            return;
+        }
+        foreach ($heads as $locale => $published) {
+            [$slot, $created] = $this->registry->slotFor($states[0]->schemaId, $states[0]->scopeRef, (string) $locale);
+            if ($created) {
+                $this->buildInline($registration, $slot);
+            } elseif ($this->current($slot)) {
+                $this->writeHeads($registration, $slot, $published);
+            }
         }
     }
 
@@ -370,17 +398,29 @@ final class PublishedSiteViewIndex implements PublicationIndex, LocalizedValueOb
      */
     private function write(PublishedSiteViewRegistration $registration, PublishedSiteViewSlot $slot, string $recordId, ?int $revision): void
     {
-        $projections = [];
-        if ($revision !== null) {
-            $projections = $this->projections($registration, $slot, [['record_id' => $recordId, 'revision' => $revision]]);
-            if ($projections === null) {
-                $this->registry->silenceSlot($slot);
+        if ($revision === null) {
+            $this->writer->deleteSlotRecords($registration->tableName, $slot->id, [$recordId], $registration->layout->searchTable());
 
-                return;
-            }
+            return;
         }
-        $search = $registration->layout->searchTable();
-        $this->writer->deleteSlotRecords($registration->tableName, $slot->id, [$recordId], $search);
+        $this->writeHeads($registration, $slot, [['record_id' => $recordId, 'revision' => $revision]]);
+    }
+
+    /**
+     * write() of several published records.
+     *
+     * @param list<array{record_id: string, revision: int}> $heads
+     * @phpstan-impure
+     */
+    private function writeHeads(PublishedSiteViewRegistration $registration, PublishedSiteViewSlot $slot, array $heads): void
+    {
+        $projections = $this->projections($registration, $slot, $heads);
+        if ($projections === null) {
+            $this->registry->silenceSlot($slot);
+
+            return;
+        }
+        $this->writer->deleteSlotRecords($registration->tableName, $slot->id, array_column($heads, 'record_id'), $registration->layout->searchTable());
         // The rows are gone already: the side rows need no second delete.
         $this->writer->upsert($registration->tableName, $projections, self::hasMulti($registration->layout), true, StorageViewTableShape::Site);
     }

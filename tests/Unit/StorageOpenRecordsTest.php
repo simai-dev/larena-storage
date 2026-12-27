@@ -41,6 +41,15 @@ assert($of([$read => $in('space:archived'), $publish => $in('site:main')]) === $
 // Larena's own actor is no person.
 assert($of([], 'system:scheduler') === null);
 
+// Those the person may put out: by that right alone, whatever they may read.
+$out = static fn (array $areas, string $actor = 'user:person'): ?array => $records($areas)->publishable($actor);
+assert($out([$read => $none, $publish => $whole]) === null && $out([], 'system:scheduler') === null);
+assert($out([$read => $whole, $publish => $none]) === $nothing && $out([$read => $in('space:b'), $publish => $none]) === $nothing);
+assert($out([$read => $whole, $publish => $in('space:a')]) === ['schemas' => ['pages'], 'roots' => ['a']]);
+$both = $records([$read => $in('space:a', 'space:b'), $publish => $in('space:a')]);
+$answers = [$both->of($person), $both->publishable($person), $both->of($person)];
+assert(array_column($answers, 'roots') === [['a', 'b'], ['a'], ['a', 'b']], 'one answer does not stand in for the other');
+
 // Asked once for a person, however many times the answer is needed.
 $asked->exchangeArray([]);
 $once = $records([$read => $in('space:a'), $publish => $none]);

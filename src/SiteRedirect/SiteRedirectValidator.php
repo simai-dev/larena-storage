@@ -40,6 +40,8 @@ final readonly class SiteRedirectValidator implements StructureRoleRecordValidat
         private SiteRedirectRules $rules,
         private PublicationLifecycle $publication,
         private Closure $cache,
+        // The change this validator belongs to, when it is one move's own ({@see SiteRedirectPack}).
+        private ?SiteRedirectPack $pack = null,
     ) {
     }
 
@@ -49,6 +51,17 @@ final readonly class SiteRedirectValidator implements StructureRoleRecordValidat
     }
 
     public function validate(StructureRoleRecordWrite $write): array
+    {
+        return self::validated($write, fn (): array => $this->rules->current($write->roleScopeRef));
+    }
+
+    /**
+     * validate() among rules given by the caller, asked for only when the values are ones a rule could have.
+     *
+     * @param Closure(): list<SiteRedirectRule> $current the site's current rules, the written one's former self too
+     * @return array<array-key, mixed>
+     */
+    public static function validated(StructureRoleRecordWrite $write, Closure $current): array
     {
         $values = $write->values;
         $from = $values['from_address'] ?? null;
@@ -66,9 +79,10 @@ final readonly class SiteRedirectValidator implements StructureRoleRecordValidat
         if (!SiteRedirectPath::isAbsolute($to) && SiteRedirectPath::split($to)[0] === $from) {
             throw new StorageRejected('site_redirect_same_path');
         }
-        $others = $this->others($write->roleScopeRef, $write->schemaId, $write->recordId);
+        $rules = $current();
+        $others = self::others($rules, $write->schemaId, $write->recordId);
         if ($match === SiteRedirectPath::MATCH_SITE_ROOT) {
-            foreach ($this->rules->current($write->roleScopeRef) as $other) {
+            foreach ($rules as $other) {
                 if ($other->match === $match && ($other->schemaId !== $write->schemaId || $other->recordId !== $write->recordId)) {
                     throw new StorageRejected('site_redirect_duplicate');
                 }
@@ -107,21 +121,20 @@ final readonly class SiteRedirectValidator implements StructureRoleRecordValidat
         if ($rule === null || $rule->match === SiteRedirectPath::MATCH_SITE_ROOT) {
             return;
         }
-        $current = self::chained($this->rules->current($siteRef));
-        $map = SiteRedirectMap::of($current);
-        $storages = [];
-        foreach ($this->rules->storages($siteRef) as $storage) {
-            $storages[$storage['schema_id']] = $storage;
+        $current = $this->rules->current($siteRef);
+        $led = self::led($rule, $current);
+        if ($led === []) {
+            return;
         }
-        foreach ($current as $other) {
-            if (($other->schemaId === $rule->schemaId && $other->recordId === $rule->recordId) || !self::answers($rule, $other->to)) {
-                continue;
-            }
-            $target = self::follow($other->to, $map);
-            $storage = $storages[$other->schemaId] ?? null;
-            if ($target === $other->to || $storage === null) {
-                continue;
-            }
+        $storages = array_column($this->rules->storages($siteRef), null, 'schema_id');
+        $led = array_values(array_filter($led, static fn (array $one): bool => isset($storages[$one[0]->schemaId])));
+        if ($this->pack?->rewrite($siteRef, $led, $current, $storages, $write->correlationId) === true) {
+            SiteRedirectInvalidation::forgetAfterCommit($this->database, $this->cache, $siteRef);
+
+            return;
+        }
+        foreach ($led as [$other, $target]) {
+            $storage = $storages[$other->schemaId];
             $read = $workbench->readRecord($storage['scope_ref'], $storage['structure_id'], $other->recordId, $write->actor);
             $values = array_filter($read->values, static fn (string|int $key): bool => !str_starts_with((string) $key, 'larena_'), ARRAY_FILTER_USE_KEY);
             $values['to_address'] = $target;
@@ -134,19 +147,52 @@ final readonly class SiteRedirectValidator implements StructureRoleRecordValidat
     }
 
     /**
+     * The rules whose target a rule answers now, each with where it leads from here on, in the order they are rewritten.
+     *
+     * @param list<SiteRedirectRule> $current the site's current rules, $rule among them
+     * @return list<array{0: SiteRedirectRule, 1: string}>
+     */
+    public static function led(SiteRedirectRule $rule, array $current): array
+    {
+        $current = self::chained($current);
+        $map = null;
+        $led = [];
+        foreach ($current as $other) {
+            if (($other->schemaId === $rule->schemaId && $other->recordId === $rule->recordId) || !self::answers($rule, $other->to)) {
+                continue;
+            }
+            $target = self::follow($other->to, $map ??= SiteRedirectMap::of($current));
+            if ($target !== $other->to) {
+                $led[] = [$other, $target];
+            }
+        }
+
+        return $led;
+    }
+
+    /**
      * Where a target ends after the site's current rules but the one of $recordId (the rule being written): the
      * target itself when no rule answers it. Refused with `site_redirect_cycle` when the rules come back on
      * themselves.
      */
     public function target(string $siteRef, string $target, ?string $schemaId = null, ?string $recordId = null): string
     {
-        return self::follow($target, SiteRedirectMap::of($this->others($siteRef, $schemaId, $recordId)));
+        return self::targetAmong($this->rules->current($siteRef), $target, $schemaId, $recordId);
     }
 
-    /** @return list<SiteRedirectRule> the site's current rules but the one written */
-    private function others(string $siteRef, ?string $schemaId, ?string $recordId): array
+    /** @param list<SiteRedirectRule> $current */
+    public static function targetAmong(array $current, string $target, ?string $schemaId, ?string $recordId): string
     {
-        return array_values(array_filter(self::chained($this->rules->current($siteRef)),
+        return self::follow($target, SiteRedirectMap::of(self::others($current, $schemaId, $recordId)));
+    }
+
+    /**
+     * @param list<SiteRedirectRule> $current
+     * @return list<SiteRedirectRule> the site's current rules but the one written
+     */
+    private static function others(array $current, ?string $schemaId, ?string $recordId): array
+    {
+        return array_values(array_filter(self::chained($current),
             static fn (SiteRedirectRule $rule): bool => $recordId === null || $rule->schemaId !== $schemaId || $rule->recordId !== $recordId));
     }
 
