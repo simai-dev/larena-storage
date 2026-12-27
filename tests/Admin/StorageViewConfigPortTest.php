@@ -504,6 +504,75 @@ try {
     }
     storageViewExpect($store->view($list, ViewConfigLevel::System, 'orders-board')['revision'] === 1, 'the system view keeps its revision');
 
+    // Every saved view and «Все записи» keep a set of columns of their own: a change of several columns in one of them is
+    // read back whole there, and the other two stay as they were, column by column and by revision.
+    $own = [];
+    foreach (['A' => 'filter_template_51', 'B' => 'filter_template_52'] as $name => $key) {
+        $made = $as($reader, 'view.save', ['key' => $key, 'label' => 'Столбцы ' . $name, 'query' => ['per_page' => 20]]);
+        storageViewExpect($made['answer'] === 'applied', 'view ' . $name . ' of the person: ' . json_encode($made, JSON_UNESCAPED_UNICODE));
+        $own[$name] = (string) $made['key'];
+    }
+    $own['all'] = null;
+    $sorted = static function (mixed $columns): array {
+        $columns = array_map(static function (mixed $options): array {
+            $options = (array) $options;
+            ksort($options);
+
+            return $options;
+        }, (array) $columns);
+        ksort($columns);
+
+        return $columns;
+    };
+    // What the person's layer holds, its revision, and what the list draws.
+    $stateOf = static function (string $name) use ($as, $reader, $own, $sorted): array {
+        $opened = $as($reader, 'view.open', ['key' => $own[$name] ?? 'default']);
+        $settings = $opened['data']['column_settings'] ?? [];
+        $target = $settings['target'] ?? [];
+        storageViewExpect($opened['answer'] === 'applied' && ($target['kind'] ?? null) === ($own[$name] === null ? 'personal' : 'saved_view')
+            && ($target['key'] ?? null) === $own[$name] && $settings['layers']['personal']['revision'] === $target['revision'],
+            'the columns of ' . $name . ' are named by their own target: ' . json_encode($settings));
+
+        return ['columns' => $sorted($settings['layers']['personal']['columns']), 'revision' => $target['revision'], 'drawn' => $opened['data']['columns']];
+    };
+    $states = static fn (): array => ['A' => $stateOf('A'), 'B' => $stateOf('B'), 'all' => $stateOf('all')];
+    $before = $states();
+    storageViewExpect(array_column($before, 'columns') === [[], [], []], 'no columns are set yet: ' . json_encode($before));
+    $sets = [
+        'A' => ['title' => ['visible' => true, 'width' => '310px', 'order' => 30], 'status' => ['visible' => false, 'width' => '110px', 'order' => 10],
+            'amount' => ['visible' => true, 'width' => '120px', 'order' => 20]],
+        'B' => ['title' => ['visible' => true, 'width' => '220px', 'order' => 20], 'status' => ['visible' => true, 'width' => '140px', 'order' => 30],
+            'amount' => ['visible' => false, 'order' => 10]],
+        'all' => ['title' => ['width' => '260px', 'order' => 10], 'status' => ['visible' => true, 'order' => -5], 'amount' => ['visible' => false, 'width' => '90px']],
+    ];
+    // The last round changes A once more: one option of one column, the rest of the set sent with it.
+    $again = $sets['A'];
+    $again['amount']['width'] = '180px';
+    foreach ([['A', $sets['A']], ['B', $sets['B']], ['all', $sets['all']], ['A', $again]] as [$name, $columns]) {
+        $saved = $as($reader, 'settings.save_personal', ['columnSettings' => $columns, 'base_revision' => $before[$name]['revision']]
+            + ($own[$name] === null ? [] : ['saved_view_id' => $own[$name]]));
+        storageViewExpect($saved['answer'] === 'applied' && $sorted($saved['data']['column_settings']['layers']['personal']['columns']) === $sorted($columns),
+            'the save answers with the whole set of ' . $name . ': ' . json_encode($saved['data']['column_settings'] ?? $saved));
+        $after = $states();
+        storageViewExpect($after[$name]['columns'] === $sorted($columns) && $after[$name]['revision'] === $before[$name]['revision'] + 1,
+            $name . ' reads its own set back whole: ' . json_encode($after[$name]));
+        foreach ($after[$name]['drawn'] as $column) {
+            foreach (($columns[$column['key']] ?? []) as $option => $value) {
+                storageViewExpect(($column[$option] ?? null) === $value, $name . ' draws ' . $column['key'] . '.' . $option . ': ' . json_encode($column));
+            }
+        }
+        foreach (array_diff(['A', 'B', 'all'], [$name]) as $other) {
+            storageViewExpect(json_encode($after[$other]) === json_encode($before[$other]), 'a change in ' . $name . ' leaves ' . $other . ' as it was: '
+                . json_encode(['before' => $before[$other], 'after' => $after[$other]]));
+        }
+        $before = $after;
+    }
+    // The list read with the view in its query draws the same set as opening it.
+    foreach ($own as $name => $key) {
+        $read = $as($reader, 'query.change', ['sequence' => 3, 'query' => ['page' => 1, 'per_page' => 20] + ($key === null ? [] : ['saved_view_id' => $key])]);
+        storageViewExpect($read['answer'] === 'applied' && json_encode($read['data']['columns']) === json_encode($before[$name]['drawn']), 'the list of ' . $name . ': ' . json_encode($read['data']['columns'] ?? $read));
+    }
+
     // «Сегодня» of a date filter is the day of the site («Общие»), the last moment of it included: 22:30 UTC is the next
     // day in Moscow. A zone that cannot be read leaves UTC.
     $visits = $workbench->readStructure($scope, $workbench->createStructure($scope, ['structure_id' => 'workbench.visits', 'label' => 'Visits', 'fields' => [
