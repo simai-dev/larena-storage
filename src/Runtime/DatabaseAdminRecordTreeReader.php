@@ -399,6 +399,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
             $values[(string) $key] = $value;
         }
         $recordId = (string) $record->record_id;
+        // A record moved to the top keeps its edge, which then names the record itself: it has no parent.
+        $edge = ($parents[$recordId][0] ?? $recordId) === $recordId ? null : $parents[$recordId];
         $version = (int) $record->current_schema_version;
         $currentVersion = (int) $record->latest_schema_version;
         if ($version < $currentVersion) {
@@ -407,8 +409,8 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
 
         return [
             'record_id' => $recordId,
-            'parent_record_id' => $parents[$recordId][0] ?? null,
-            'order_index' => $parents[$recordId][1] ?? 0,
+            'parent_record_id' => $edge[0] ?? null,
+            'order_index' => $edge[1] ?? 0,
             'revision' => (int) $record->current_revision,
             'schema_version' => $version,
             'owner_ref' => (string) $record->owner_ref,

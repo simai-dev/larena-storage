@@ -70,6 +70,11 @@ function relationTreePathsRaceCases(Closure $connect, int $rounds = 12): string
         'move under move' => [[['aa', 'a'], ['a', 'd'], ['b', 'c']], [$move('a', 'b'), $move('b', 'd')]],
         'move towards move' => [[['a', 'd'], ['aa', 'a'], ['b', 'c'], ['bb', 'b']], [$move('a', 'bb'), $move('b', 'aa')]],
         'the same page twice' => [[['aa', 'a'], ['a', 'd']], [$move('a', 'b'), $move('a', 'c')]],
+        // One goes back to the top level with its branch, while somebody puts it elsewhere or does the same.
+        'to the top and elsewhere' => [[['aa', 'a'], ['a', 'd']], [$move('a', null), $move('a', 'b')]],
+        'to the top twice' => [[['aa', 'a'], ['a', 'd']], [$move('a', null), $move('a', null)]],
+        // The page above goes to the top while the one below does.
+        'to the top under the top' => [[['aa', 'a'], ['aaa', 'aa'], ['a', 'd']], [$move('a', null), $move('aa', null)]],
         // The paths are put right while a page moves.
         'repair and move' => [[['aa', 'a'], ['aaa', 'aa'], ['a', 'd']], [$repair, $move('a', 'b')]],
         // A page leaves the branch while the branch is placed.
@@ -90,7 +95,7 @@ function relationTreePathsRaceCases(Closure $connect, int $rounds = 12): string
             $answers = relationTreePathsRace($connect, $round % 2 === 0 ? $jobs : array_reverse($jobs));
             $connection = $connect();
             foreach ($answers as $answer) {
-                larena_storage_role_assert(in_array($answer, ['written', 'busy', 'refused:cycle_detected'], true), $name . ': ' . $answer);
+                larena_storage_role_assert(in_array($answer, ['written', 'busy', 'refused:cycle_detected', 'refused:tree_parent_changed'], true), $name . ': ' . $answer);
                 $said[$name . ' ' . $answer] = ($said[$name . ' ' . $answer] ?? 0) + 1;
             }
             relationTreePathsRaceCheck($connection, $name);
@@ -164,8 +169,11 @@ function relationTreePathsRaceCheck(Connection $connection, string $name): void
     $rows = $connection->table(DatabaseRecordRelations::TABLE)->get()->all();
     $parents = [];
     foreach ($rows as $row) {
+        larena_storage_role_assert(!isset($parents[(string) $row->from_record_id]), $name . ': two places of ' . $row->from_record_id);
         $parents[(string) $row->from_record_id] = (string) $row->to_record_id;
     }
+    // A record of the top level that was once below another one points at itself.
+    $parents = array_filter($parents, static fn (string $parent, int|string $child): bool => $parent !== (string) $child, ARRAY_FILTER_USE_BOTH);
     foreach ($rows as $row) {
         $chain = [(string) $row->from_record_id];
         while (isset($parents[$chain[0]])) {
