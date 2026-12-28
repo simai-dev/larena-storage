@@ -9,13 +9,15 @@ use Larena\Core\Site\SiteLanguageFolders;
 use Larena\Storage\Contracts\PublishedReadVisibility;
 use Larena\Storage\SitePage\SitePageAddressCache;
 use Larena\Storage\SitePage\SitePagePath;
+use Larena\Storage\SitePage\SitePageTree;
 
 /**
  * Whether a redirect's target is shown to a reader (security remark 2026-12-08): a rule that leads to a page of the
  * site told everyone the page's new address, an automatic rule after a rename above all, though the page lies in a
  * closed or an archived space and answers them 404. A target that is a page of the site, a record a dynamic node gives
  * out, or a state of such a node is shown to whom Storage's PublishedReadVisibility shows it — the check the page
- * itself makes. Any other target (an address no page has, another site's) is shown to everyone, as before.
+ * itself makes. An address no page has is shown to whom the nearest page above it is shown; with none above it, and
+ * for another site's address, to everyone.
  *
  * The target is found in the site's address map (SitePageAddressCache, the cache a site page is found in), in the
  * language whose folder it stands in, and in the site's main language, whose text stands in for another's.
@@ -26,40 +28,118 @@ final readonly class SiteRedirectTargets
         private SitePageAddressCache $addresses,
         private PublishedReadVisibility $visibility,
         private SiteLanguages $languages,
+        private SitePageTree $tree,
     ) {
     }
 
-    /** Whether $reader may be sent to $target, an address inside the site (a rule's target, not an absolute one). */
+    /**
+     * Whether $reader may be sent to $target, an address inside the site (a rule's target, not an absolute one). An
+     * address no page has is shown to whom the nearest page above it is shown.
+     */
     public function shows(string $site, string $target, string $reader): bool
     {
-        [$path] = SiteRedirectPath::split($target);
-        $path = SitePagePath::normalize($path);
-        if ($path === null) {
-            return true;
-        }
-        foreach ($this->places($site, $path) as [$locale, $address]) {
-            $page = $this->addresses->resolve($site, $locale, $address);
-            if ($page !== null) {
-                return $this->reads($reader, SitePagePath::ROLE, $site, $page);
+        $filters = [];
+        $at = $this->at($site, $target);
+        foreach ($at === null ? $this->above($site, $target) : [$at] as [$role, $recordId]) {
+            if (!array_key_exists($role, $filters)) {
+                $filters[$role] = $this->visibility->filterFor($reader, $role, $site);
             }
-            $item = $this->addresses->itemAt($site, $locale, $address);
-            if ($item !== null) {
-                return $this->reads($reader, $item['schema'], $site, $item['record']);
-            }
-            $state = $this->addresses->stateAt($site, $locale, $address);
-            if ($state !== null) {
-                return $this->reads($reader, SitePagePath::ROLE, $site, $state['section']);
+            if ($filters[$role] !== null && $filters[$role]($recordId) !== true) {
+                return false;
             }
         }
 
         return true;
     }
 
-    private function reads(string $reader, string $target, string $site, string $recordId): bool
+    /**
+     * Whether a rule with this own target ($to) answers $reader: it is shown to them. What a prefix puts after it is
+     * the visitor's own words, so an address of a closed page below an open one answers as one nobody has. A page that
+     * is not out is shown to nobody, so a rule to one answers as no rule does; so does a rule Larena wrote itself
+     * ($auto) once no page is out at its target.
+     */
+    public function follows(string $site, string $to, bool $auto, string $reader): bool
     {
-        $filter = $this->visibility->filterFor($reader, $target, $site);
+        return $this->leads($site, $to, $auto) && $this->shows($site, $to, $reader);
+    }
 
-        return $filter === null || $filter($recordId) === true;
+    /** Whether a rule's own target is an address to lead to: a page that is out, the site's Home, or nobody's. */
+    private function leads(string $site, string $to, bool $auto): bool
+    {
+        if ($this->at($site, $to) !== null) {
+            return true;
+        }
+        $path = SitePagePath::normalize(SiteRedirectPath::split($to)[0]);
+        $addresses = $path === null ? [] : array_unique(array_column($this->places($site, $path), 1));
+        if (in_array(SitePagePath::HOME_ADDRESS, $addresses, true)) {
+            return true;
+        }
+        $schemaId = $auto ? null : $this->tree->schemaOf($site);
+        foreach ($schemaId === null ? [] : $addresses as $address) {
+            if ($this->tree->anyAt($schemaId, $address)) {
+                return false;
+            }
+        }
+
+        return !$auto;
+    }
+
+    /**
+     * What stands at an address: a page, a record a node gives out, or a state of a node (its section).
+     *
+     * @return array{0: string, 1: string}|null the role or schema its reading is asked for, and the record
+     */
+    private function at(string $site, string $target): ?array
+    {
+        [$path] = SiteRedirectPath::split($target);
+        $path = SitePagePath::normalize($path);
+        foreach ($path === null ? [] : $this->places($site, $path) as [$locale, $address]) {
+            $page = $this->addresses->resolve($site, $locale, $address);
+            if ($page !== null) {
+                return [SitePagePath::ROLE, $page];
+            }
+            $item = $this->addresses->itemAt($site, $locale, $address);
+            if ($item !== null) {
+                return [$item['schema'], $item['record']];
+            }
+            $state = $this->addresses->stateAt($site, $locale, $address);
+            if ($state !== null) {
+                return [SitePagePath::ROLE, $state['section']];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The nearest page above an address in each language it may stand in, whatever the address is written with: a rest
+     * no page could have (a capital, a dot) still names what stands above it.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private function above(string $site, string $target): array
+    {
+        [$path] = SiteRedirectPath::split($target);
+        $above = [];
+        while (($cut = strrpos($path, '/')) !== false && $cut > 0) {
+            $path = substr($path, 0, $cut);
+            $normal = SitePagePath::normalize($path);
+            foreach ($normal === null ? [] : $this->places($site, $normal) as [$locale, $address]) {
+                $above[$locale][] = $address;
+            }
+        }
+        $nearest = [];
+        foreach ($above as $locale => $addresses) {
+            $pages = $this->addresses->resolveMany($site, (string) $locale, $addresses);
+            foreach ($addresses as $address) {
+                if (isset($pages[$address])) {
+                    $nearest[$pages[$address]] = [SitePagePath::ROLE, $pages[$address]];
+                    break;
+                }
+            }
+        }
+
+        return array_values($nearest);
     }
 
     /**

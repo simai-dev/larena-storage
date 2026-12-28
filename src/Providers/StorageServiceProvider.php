@@ -1162,7 +1162,7 @@ final class StorageServiceProvider extends ServiceProvider
             $app->bound(SiteLanguageFolders::class) ? $app->make(SiteLanguageFolders::class) : null,
             $app->bound(SiteMapStore::class) ? $app->make(SiteMapStore::class) : null,
             // Asked only when a rule answers: a rule to a page of the site leads only the reader the page is shown to.
-            static fn (): SiteRedirectTargets => new SiteRedirectTargets($app->make(SitePageAddressCache::class), $app->make(PublishedReadVisibility::class), $app->make(SiteLanguages::class)),
+            static fn (): SiteRedirectTargets => new SiteRedirectTargets($app->make(SitePageAddressCache::class), $app->make(PublishedReadVisibility::class), $app->make(SiteLanguages::class), $app->make(SitePageTree::class)),
             // The reader the site's sign-in put on the request, where it has run before this middleware; else the visitor.
             static function (Request $request) use ($app): string {
                 $actor = $request->attributes->get((string) $app->make('config')->get('larena-auth.admin_entry.access_actor_attribute', 'larena_access_actor'));

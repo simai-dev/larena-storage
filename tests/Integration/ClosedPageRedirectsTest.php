@@ -186,6 +186,8 @@ try {
     $about = $page('about');
     $room = $page('room');
     $salaries = $page('salaries-2026', $room);
+    $moved = $page('moved', $about);
+    $page('draft', $about, publish: false);
     $page('news', $room, 'workbench.news');
     $record('workbench.news', $newsSchema, 'secret');
 
@@ -209,15 +211,26 @@ try {
     $auto('/old-about', '/about');
     $auto('/old-secret', '/room/news/secret');
     $auto('/old-room', '/room', 'prefix');
+    $auto('/shelf', '/room', 'prefix');
+    $auto('/old-open', '/about', 'prefix');
+    $auto('/old-draft', '/about/moved', 'prefix');
     $manual('/promo', '/room/salaries-2026');
+    $manual('/promo-none', '/room/none');
+    $manual('/about-none', '/about/none');
+    $manual('/to-moved', '/about/moved');
+    $manual('/to-draft', '/about/draft');
+    $auto('/old-home', '/', 'prefix');
     $manual('/partner', 'https://example.org/partner');
+    // The full address of this site's own closed page, and of its open one.
+    $manual('/full', 'https://localhost/room/salaries-2026');
+    $manual('/full-open', 'https://localhost/about');
     $manual('/gone', '/nowhere');
     $manual('/to-about', '/about');
 
     $decisionVisibility = $visibility;
     $addressCache = new SitePageAddressCache($tree, new SitePageAddresses($tree, $read), $store, null,
         new SiteRecordAddresses($tree, new SitePageAddresses($tree, $read), $read));
-    $targets = new SiteRedirectTargets($addressCache, $decisionVisibility, new ConfiguredSiteLanguages(['en'], 'en'));
+    $targets = new SiteRedirectTargets($addressCache, $decisionVisibility, new ConfiguredSiteLanguages(['en'], 'en'), $tree);
     // The middleware as the provider binds it; $reader is who the application names for the request, null when it
     // names nobody (the middleware runs ahead of the session). $guarded false is the middleware as it was.
     $ask = static function (string $uri, ?string $reader, bool $guarded = true, string $method = 'GET') use ($rules, $store, $targets): array {
@@ -230,8 +243,17 @@ try {
     };
     $passes = [200, null];
     $closedRules = ['/room/pay' => [301, '/room/salaries-2026'], '/promo' => [302, '/room/salaries-2026'], '/old-secret' => [301, '/room/news/secret'],
-        '/old-room/salaries-2026' => [301, '/room/salaries-2026'], '/old-room' => [301, '/room']];
-    $openRules = ['/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere']];
+        '/old-room/salaries-2026' => [301, '/room/salaries-2026'], '/old-room' => [301, '/room'],
+        // The rest of the address names no page: what stands above it answers for it, whatever the rest is written with.
+        '/old-room/none' => [301, '/room/none'], '/old-room/none/X.pdf' => [301, '/room/none/X.pdf'], '/old-room/salaries-2026/x' => [301, '/room/salaries-2026/x'],
+        '/full' => [302, 'https://localhost/room/salaries-2026'],
+        '/promo-none' => [302, '/room/none'], '/shelf/x' => [301, '/room/x']];
+    $openRules = ['/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere'],
+        '/full-open' => [302, 'https://localhost/about'],
+        // Below an open target the rest is the visitor's own words: a closed page there and none at all answer alike.
+        '/old-home/room/salaries-2026' => [301, '/room/salaries-2026'], '/old-home/room/none' => [301, '/room/none'],
+        '/old-open/x' => [301, '/about/x'], '/old-open/X.pdf' => [301, '/about/X.pdf'], '/about-none' => [302, '/about/none'],
+        '/to-moved' => [302, '/about/moved'], '/old-home' => [301, '/'], '/old-draft' => [301, '/about/moved'], '/old-draft/x' => [301, '/about/moved/x']];
     $everyone = [SpaceReadDecision::ANONYMOUS => 'the anonymous reader', CLOSED_REDIRECT_STRANGER => 'a signed-in stranger', CLOSED_REDIRECT_MEMBER => 'a member'];
 
     // ===== No space yet: every rule answers everyone, as before. =====
@@ -288,6 +310,17 @@ try {
     $extra = $queries('/room/pay', true) - $queries('/room/pay', false);
     storageViewExpect($extra >= 1 && $extra <= 12, 'a rule that leads to a page of a space costs ' . $extra . ' reads more');
 
+    // The site in two languages: a language's folder stands for the same pages, closed and open alike.
+    $two = new SiteRedirectTargets($addressCache, $decisionVisibility, new ConfiguredSiteLanguages(['en', 'ru'], 'en'), $tree);
+    foreach (['/ru/room/salaries-2026', '/ru/room/none', '/ru/room/none/X.pdf'] as $target) {
+        foreach ([SpaceReadDecision::ANONYMOUS, CLOSED_REDIRECT_STRANGER] as $actor) {
+            storageViewExpect(!$two->follows(CLOSED_REDIRECT_SITE, $target, false, $actor), $actor . ' is led to ' . $target . ' of a closed space');
+        }
+        storageViewExpect($two->follows(CLOSED_REDIRECT_SITE, $target, false, CLOSED_REDIRECT_MEMBER), 'a member is not led to ' . $target);
+    }
+    storageViewExpect($two->follows(CLOSED_REDIRECT_SITE, '/ru/about', true, SpaceReadDecision::ANONYMOUS)
+        && $two->follows(CLOSED_REDIRECT_SITE, '/ru', true, SpaceReadDecision::ANONYMOUS), 'the visitor is not led to an open page of a language');
+
     // ===== The space archived: a rule to its pages answers nobody, the member included. =====
     $scopes->archive($spaceRef($room), CLOSED_REDIRECT_ADMIN);
     foreach ($closedRules as $from => $answer) {
@@ -298,6 +331,16 @@ try {
     foreach ($openRules as $from => $answer) {
         storageViewExpect($ask($from, SpaceReadDecision::ANONYMOUS) === $answer, 'the anonymous reader is no longer led from ' . $from . ' after the archive');
     }
+
+    // ===== A page taken off: no rule leads anybody to it, nor to a draft; a rule by hand to no page at all stays. =====
+    $publication->unpublish(StarterSite::SCHEMA_ID, $moved, CLOSED_REDIRECT_SITE, 'en', CLOSED_REDIRECT_ADMIN);
+    $addressCache->forget(CLOSED_REDIRECT_SITE);
+    foreach (['/old-draft', '/old-draft/x', '/old-draft/X.pdf', '/to-moved', '/to-draft'] as $from) {
+        foreach ($everyone as $actor => $who) {
+            storageViewExpect($ask($from, (string) $actor) === $passes, $who . ' is led from ' . $from . ' to a page taken off: ' . json_encode($ask($from, (string) $actor)));
+        }
+    }
+    storageViewExpect($ask('/gone', SpaceReadDecision::ANONYMOUS) === [302, '/nowhere'], 'a rule written by hand to no page stopped answering');
     storageViewExpect($about !== $salaries, 'the fixture lost a page');
 } finally {
     Container::setInstance($previousContainer);

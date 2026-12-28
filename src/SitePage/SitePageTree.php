@@ -231,6 +231,28 @@ final readonly class SitePageTree
     }
 
     /**
+     * Whether a page stands at an address by the tree itself, whatever its state: a draft, one taken off or archived
+     * too, by its current or published slug in any language. A few questions for each segment of the address.
+     */
+    public function anyAt(string $schemaId, string $address): bool
+    {
+        $found = [];
+        foreach (explode('/', trim($address, '/')) as $depth => $slug) {
+            $under = $found;
+            $found = [];
+            foreach ($depth === 0 ? [null] : $under as $parent) {
+                $found = [...$found, ...$this->withSlug($schemaId, $parent === null, $parent ?? $this->homeId($schemaId), $slug, null)];
+            }
+            $found = array_values(array_unique($found));
+            if ($found === []) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The pages of section() that may stand at $slug, in any language: those whose current or published shared slug it
      * is, or that have it as a translation. The same few questions of the database however many pages the section has;
      * whether one of them holds the address, and in which language, the caller asks of them alone.
