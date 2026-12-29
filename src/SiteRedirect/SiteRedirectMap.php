@@ -17,9 +17,9 @@ use Closure;
 final readonly class SiteRedirectMap
 {
     /**
-     * @param array<string, array{0: string, 1: int, 2: string}> $exact path => [target, code, record id]
-     * @param array<string, array{0: string, 1: int, 2: string}> $prefix prefix => [target, code, record id]
-     * @param array{0: string, 1: int, 2: string}|null $root the site-root rule
+     * @param array<string, array{0: string, 1: int, 2: string, 3: bool}> $exact path => [target, code, record id, whether Larena wrote the rule itself]
+     * @param array<string, array{0: string, 1: int, 2: string, 3: bool}> $prefix prefix => [target, code, record id, whether Larena wrote the rule itself]
+     * @param array{0: string, 1: int, 2: string, 3: bool}|null $root the site-root rule
      */
     private function __construct(private array $exact, private array $prefix, private ?array $root = null)
     {
@@ -33,11 +33,11 @@ final readonly class SiteRedirectMap
         $root = null;
         foreach ($rules as $rule) {
             if ($rule->match === SiteRedirectPath::MATCH_SITE_ROOT) {
-                $root ??= [$rule->to, $rule->code, $rule->recordId];
+                $root ??= [$rule->to, $rule->code, $rule->recordId, $rule->origin === SiteRedirectRule::ORIGIN_AUTO];
             } elseif ($rule->match === SiteRedirectPath::MATCH_PREFIX) {
-                $prefix[$rule->from] ??= [$rule->to, $rule->code, $rule->recordId];
+                $prefix[$rule->from] ??= [$rule->to, $rule->code, $rule->recordId, $rule->origin === SiteRedirectRule::ORIGIN_AUTO];
             } else {
-                $exact[$rule->from] ??= [$rule->to, $rule->code, $rule->recordId];
+                $exact[$rule->from] ??= [$rule->to, $rule->code, $rule->recordId, $rule->origin === SiteRedirectRule::ORIGIN_AUTO];
             }
         }
 
@@ -51,14 +51,14 @@ final readonly class SiteRedirectMap
         $prefix = self::entries($data['prefix'] ?? null);
 
         $root = $data['root'] ?? null;
-        if ($exact === null || $prefix === null || ($root !== null && (!is_array($root) || !is_string($root[0] ?? null) || !is_int($root[1] ?? null) || !is_string($root[2] ?? null)))) {
+        if ($exact === null || $prefix === null || ($root !== null && (!is_array($root) || !is_string($root[0] ?? null) || !is_int($root[1] ?? null) || !is_string($root[2] ?? null) || !is_bool($root[3] ?? null)))) {
             return null;
         }
 
-        return new self($exact, $prefix, $root === null ? null : [$root[0], $root[1], $root[2]]);
+        return new self($exact, $prefix, $root === null ? null : [$root[0], $root[1], $root[2], $root[3]]);
     }
 
-    /** @return array{exact: array<string, array{0: string, 1: int, 2: string}>, prefix: array<string, array{0: string, 1: int, 2: string}>, root: array{0: string, 1: int, 2: string}|null} */
+    /** @return array{exact: array<string, array{0: string, 1: int, 2: string, 3: bool}>, prefix: array<string, array{0: string, 1: int, 2: string, 3: bool}>, root: array{0: string, 1: int, 2: string, 3: bool}|null} */
     public function toArray(): array
     {
         return ['exact' => $this->exact, 'prefix' => $this->prefix, 'root' => $this->root];
@@ -75,25 +75,25 @@ final readonly class SiteRedirectMap
     }
 
     /**
-     * Where $path (normalized) is sent: the target, the status code and the rule's record id; null when no rule
-     * answers it.
+     * Where $path (normalized) is sent: the target, the status code, the rule's record id, the rule's own target (the
+     * address its rest is put after) and whether Larena wrote the rule itself; null when no rule answers it.
      *
      * @param (Closure(string): bool)|null $kept whether a first segment stays out of the site-root rule
-     * @return array{target: string, code: int, record_id: string}|null
+     * @return array{target: string, code: int, record_id: string, to: string, auto: bool}|null
      */
     public function resolve(string $path, ?Closure $kept = null): ?array
     {
         if (isset($this->exact[$path])) {
-            [$target, $code, $recordId] = $this->exact[$path];
+            [$target, $code, $recordId, $auto] = $this->exact[$path];
 
-            return ['target' => $target, 'code' => $code, 'record_id' => $recordId];
+            return ['target' => $target, 'code' => $code, 'record_id' => $recordId, 'to' => $target, 'auto' => $auto];
         }
         $candidate = $this->prefix === [] ? null : $path;
         while ($candidate !== null) {
             if (isset($this->prefix[$candidate])) {
-                [$target, $code, $recordId] = $this->prefix[$candidate];
+                [$target, $code, $recordId, $auto] = $this->prefix[$candidate];
 
-                return ['target' => SiteRedirectPath::apply($candidate, $target, SiteRedirectPath::MATCH_PREFIX, $path), 'code' => $code, 'record_id' => $recordId];
+                return ['target' => SiteRedirectPath::apply($candidate, $target, SiteRedirectPath::MATCH_PREFIX, $path), 'code' => $code, 'record_id' => $recordId, 'to' => $target, 'auto' => $auto];
             }
             if ($candidate === '/') {
                 break;
@@ -104,16 +104,16 @@ final readonly class SiteRedirectMap
         if ($this->root === null) {
             return null;
         }
-        [$target, $code, $recordId] = $this->root;
+        [$target, $code, $recordId, $auto] = $this->root;
         $segment = explode('/', ltrim($path, '/'), 2)[0];
         if ($path === $target || str_starts_with($path, $target . '/') || ($segment !== '' && $kept !== null && $kept($segment))) {
             return null;
         }
 
-        return ['target' => $path === '/' ? $target : $target . $path, 'code' => $code, 'record_id' => $recordId];
+        return ['target' => $path === '/' ? $target : $target . $path, 'code' => $code, 'record_id' => $recordId, 'to' => $target, 'auto' => $auto];
     }
 
-    /** @return array<string, array{0: string, 1: int, 2: string}>|null */
+    /** @return array<string, array{0: string, 1: int, 2: string, 3: bool}>|null */
     private static function entries(mixed $entries): ?array
     {
         if (!is_array($entries)) {
@@ -121,10 +121,10 @@ final readonly class SiteRedirectMap
         }
         $valid = [];
         foreach ($entries as $path => $entry) {
-            if (!is_string($path) || !is_array($entry) || !is_string($entry[0] ?? null) || !is_int($entry[1] ?? null) || !is_string($entry[2] ?? null)) {
+            if (!is_string($path) || !is_array($entry) || !is_string($entry[0] ?? null) || !is_int($entry[1] ?? null) || !is_string($entry[2] ?? null) || !is_bool($entry[3] ?? null)) {
                 return null;
             }
-            $valid[$path] = [$entry[0], $entry[1], $entry[2]];
+            $valid[$path] = [$entry[0], $entry[1], $entry[2], $entry[3]];
         }
 
         return $valid;

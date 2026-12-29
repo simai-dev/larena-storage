@@ -464,9 +464,13 @@ try {
     $late = siteRedirectCreate($site, ['from_address' => '/late', 'to_address' => '/later']);
     siteRedirectPublish($site, $late);
     storageViewExpect(siteRedirectAsk($site, '/late') === [301, '/later'], 'a published rule did not answer at once');
-    $site['store']->put(SiteRedirectCache::KEY_PREFIX . SITE_REDIRECTS_SITE, ['exact' => ['/stale' => ['/x', 301, 'record-0']], 'prefix' => []]);
+    $site['store']->put(SiteRedirectCache::KEY_PREFIX . SITE_REDIRECTS_SITE, ['exact' => ['/stale' => ['/x', 301, 'record-0', false]], 'prefix' => []]);
     siteRedirectNextRequest($site);
     storageViewExpect(siteRedirectAsk($site, '/stale')[0] === 301, 'the map was not read from the cache');
+    // A map kept before the rules said who wrote them is built anew, not read without it.
+    $site['store']->put(SiteRedirectCache::KEY_PREFIX . SITE_REDIRECTS_SITE, ['exact' => ['/stale' => ['/x', 301, 'record-0']], 'prefix' => []]);
+    siteRedirectNextRequest($site);
+    storageViewExpect(siteRedirectAsk($site, '/stale')[0] !== 301 && siteRedirectAsk($site, '/late') === [301, '/later'], 'a map of the former shape was read');
     siteRedirectUpdate($site, siteRedirectRead($site, $late->recordId), ['note' => 'checked']);
     siteRedirectNextRequest($site);
     storageViewExpect(siteRedirectAsk($site, '/stale') === [200, null] && siteRedirectAsk($site, '/late') === [301, '/later'], 'a rule\'s write did not drop the map');

@@ -11,6 +11,7 @@ use Larena\Core\Site\CurrentSite;
 use Larena\Core\Site\SiteLanguageFolders;
 use Larena\Core\Site\SiteMap;
 use Larena\Core\Site\SiteMapStore;
+use Larena\Core\Enums\SiteMatch;
 use Larena\Storage\Contracts\RequestSiteScope;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -104,9 +105,10 @@ final readonly class SiteRedirectMiddleware
             return null;
         }
         $target = $hit['target'];
-        // A target inside the site is a page's address or nobody's; a page is led to only for whom it is shown.
-        if ($this->targets !== null && !SiteRedirectPath::isAbsolute($target)
-            && !($this->targets)()->shows($site, $target, $this->reader === null ? SpaceReadDecision::ANONYMOUS : ($this->reader)($request))) {
+        // A rule's own target inside a site is led to only for whom it, or the page above it, is shown.
+        [$of, $to] = $this->inside($request, $site, $hit['to']);
+        if ($this->targets !== null && $to !== null
+            && !($this->targets)()->follows($of, $to, $hit['auto'], $this->reader === null ? SpaceReadDecision::ANONYMOUS : ($this->reader)($request))) {
             return null;
         }
         $location = SiteRedirectPath::isAbsolute($target) ? $target : $this->location($request, $current, $site, $folder, $language, $target);
@@ -123,6 +125,30 @@ final readonly class SiteRedirectMiddleware
         }
 
         return new RedirectResponse($location, $hit['code']);
+    }
+
+    /**
+     * The site a target lies in and its address there: a full address on a domain of this installation is the address
+     * of that domain's site, as if it were written without the domain; null for anybody else's.
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    private function inside(Request $request, string $site, string $target): array
+    {
+        if (!SiteRedirectPath::isAbsolute($target)) {
+            return [$site, $target];
+        }
+        $host = strtolower((string) parse_url($target, PHP_URL_HOST));
+        $path = SiteRedirectPath::request((string) parse_url($target, PHP_URL_PATH)) ?? '/';
+        [$binding] = $this->domains?->get()->match($host, $path) ?? [null];
+        if ($binding === null) {
+            return [$site, $host === strtolower($request->getHost()) ? $path : null];
+        }
+        $of = $binding->site->toString();
+        $path = (new CurrentSite($binding->site, $binding, $binding->locale, $binding->folder ?? '', SiteMatch::Exact))->pathInSite($path);
+        $language = $binding->locale === null || $this->folders === null ? '' : $this->folders->prefix($of, $binding->locale);
+
+        return [$of, SiteLanguageFolders::under($language, $path)];
     }
 
     private function location(Request $request, mixed $current, string $site, string $folder, string $language, string $target): string
