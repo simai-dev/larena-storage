@@ -7,6 +7,7 @@ namespace Larena\Storage\Admin;
 use Closure;
 use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Contracts\StorageWorkbench;
@@ -52,13 +53,8 @@ final readonly class StorageEncryptedFieldReveal
         if ($this->reveal === null || $this->authorizer === null) {
             return false;
         }
-        try {
-            $this->authorizer->assertAllowed($actor, StorageFieldReveal::OPERATION);
 
-            return true;
-        } catch (Throwable) {
-            return false;
-        }
+        return ShownRight::held($this->authorizer, $actor, StorageFieldReveal::OPERATION);
     }
 
     /**

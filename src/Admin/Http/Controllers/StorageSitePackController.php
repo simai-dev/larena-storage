@@ -127,7 +127,7 @@ final readonly class StorageSitePackController
     {
         try {
             $state = $this->gateway->snapshot($actor, null, ['surface' => 'storage_section', 'structure_id' => $structure,
-                'include_archived_structures' => true, 'records' => 'skip']);
+                'include_archived_structures' => true, 'records' => 'skip', 'permissions' => []]);
         } catch (AccessDeniedHttpException $exception) {
             throw $exception;
         } catch (Throwable) {

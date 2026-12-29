@@ -45,7 +45,8 @@ final class StorageStructurePropertyViewPort extends PropertyViewPort
     protected function readCollection(string $actor, string $scope, string $collection): array
     {
         $this->seen = null;
-        $state = $this->gateway->snapshot($actor, $scope, ['surface' => 'storage_section']);
+        $state = StorageShownRights::every($this->gateway, $actor, $scope, ['surface' => 'storage_section'],
+            $this->asksStrictly('create') ? ['structure.create'] : []);
         if (($state['status'] ?? null) === 'denied') {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }
@@ -59,7 +60,8 @@ final class StorageStructurePropertyViewPort extends PropertyViewPort
     /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
     protected function readObject(string $actor, string $scope, string $collection, string $recordId): array
     {
-        $state = $this->gateway->snapshot($actor, $scope, ['structure_id' => $recordId, 'surface' => 'storage_section', 'records' => 'skip']);
+        $state = StorageShownRights::every($this->gateway, $actor, $scope, ['structure_id' => $recordId, 'surface' => 'storage_section', 'records' => 'skip'],
+            $this->asksStrictly('update') ? ['structure.configure'] : []);
         if (($state['status'] ?? null) === 'denied') {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }

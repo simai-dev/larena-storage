@@ -78,8 +78,8 @@ final class StoragePropertyViewPort extends PropertyViewPort
             ? array_map('strval', array_keys($payload['values'])) : [];
         try {
             return match ($intent) {
-                'record.history' => $this->history($actor, $scope, $payload),
-                'record.neighbours' => $this->neighbours($actor, $scope, $payload),
+                'record.history' => $this->during($intent, fn (): array => $this->history($actor, $scope, $payload)),
+                'record.neighbours' => $this->during($intent, fn (): array => $this->neighbours($actor, $scope, $payload)),
                 default => parent::raise($actor, $scope, $intent, $payload),
             };
         } finally {
@@ -388,7 +388,9 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
     protected function readObject(string $actor, string $scope, string $collection, string $recordId): array
     {
-        $base = $this->gateway->snapshot($actor, $scope, ['structure_id' => $collection, 'surface' => 'storage_section', 'records' => 'skip']);
+        $base = StorageShownRights::every($this->gateway, $actor, $scope, ['structure_id' => $collection, 'surface' => 'storage_section', 'records' => 'skip'],
+            [...($this->asksStrictly('update') ? ['record.update'] : []),
+                ...($this->asksStrictly('delete') ? ['record.archive'] : [])]);
         if (($base['status'] ?? null) === 'denied') {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }
@@ -426,7 +428,8 @@ final class StoragePropertyViewPort extends PropertyViewPort
     /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
     protected function readCollection(string $actor, string $scope, string $collection): array
     {
-        $base = $this->gateway->snapshot($actor, $scope, ['structure_id' => $collection, 'surface' => 'storage_section', 'records' => 'skip']);
+        $base = StorageShownRights::every($this->gateway, $actor, $scope, ['structure_id' => $collection, 'surface' => 'storage_section', 'records' => 'skip'],
+            $this->asksStrictly('create') ? ['record.create'] : []);
         if (($base['status'] ?? null) === 'denied') {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }
@@ -515,7 +518,7 @@ final class StoragePropertyViewPort extends PropertyViewPort
      */
     protected function relatedGroups(string $actor, string $scope, string $collection, string $recordId): array
     {
-        $state = $this->gateway->snapshot($actor, $scope, ['surface' => 'storage_section']);
+        $state = $this->gateway->snapshot($actor, $scope, ['surface' => 'storage_section', 'permissions' => []]);
         $groups = [];
         foreach (($state['status'] ?? null) === 'ok' && is_array($state['structures'] ?? null) ? $state['structures'] : [] as $structure) {
             if (!is_array($structure) || !is_string($structure['structure_id'] ?? null) || ($structure['archived'] ?? false) === true) {

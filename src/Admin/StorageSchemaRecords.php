@@ -6,6 +6,7 @@ namespace Larena\Storage\Admin;
 
 use Illuminate\Contracts\Translation\Translator;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Storage\Contracts\StorageRecordSearch;
 use Larena\Storage\Contracts\StorageRecordSearchPage;
 use Larena\Storage\Contracts\StorageRecordSearchQuery;
@@ -143,7 +144,8 @@ final readonly class StorageSchemaRecords
 
     /**
      * What this person may do in a related list beside opening its rows: the declared `create` and `actions`, less what
-     * the related schema or the person's rights do not allow. Whether the owner is archived is the caller's to ask.
+     * the related schema or the person's rights do not allow. Whether the owner is archived is the caller's to ask, and so
+     * is recording a refusal: an action refused by this answer asks {@see may()}.
      *
      * @param array<string,mixed> $related an entry of related()
      * @return array{create:bool,actions:list<string>}
@@ -154,10 +156,10 @@ final readonly class StorageSchemaRecords
         $screen = $this->screen($schemaId);
         $page = is_string($screen['page']);
         $declared = $related['actions'] ?? [];
-        $changes = $declared !== [] && $this->may($actor, 'storage.record.update', $schemaId);
+        $changes = $declared !== [] && $this->shows($actor, 'storage.record.update', $schemaId);
 
         return ['create' => ($related['create'] ?? false) === true && $page && is_string($screen['owner_prefix'])
-                && $this->may($actor, 'storage.record.create', $schemaId),
+                && $this->shows($actor, 'storage.record.create', $schemaId),
             'actions' => $changes ? array_values(array_filter($declared, fn (string $action): bool => match ($action) {
                 'edit' => $page,
                 'make_primary' => $this->primary($schemaId) !== null,
@@ -270,12 +272,27 @@ final readonly class StorageSchemaRecords
      */
     public function may(string $actor, string $operation, ?string $schemaId = null): bool
     {
+        return $this->asks($actor, $operation, $schemaId, false);
+    }
+
+    /** The same answer for a screen that only shows it: a right not held is not recorded as a refusal. */
+    public function shows(string $actor, string $operation, ?string $schemaId = null): bool
+    {
+        return $this->asks($actor, $operation, $schemaId, true);
+    }
+
+    private function asks(string $actor, string $operation, ?string $schemaId, bool $display): bool
+    {
         // A `readonly` screen's schema is never written here, whatever the person's rights (T-040).
         if ($schemaId !== null && in_array($operation, self::WRITES, true) && $this->readonly($schemaId)) {
             return false;
         }
         try {
-            $this->authorizer->assertAllowed($actor, $operation);
+            if (!$display) {
+                $this->authorizer->assertAllowed($actor, $operation);
+            } elseif (!ShownRight::held($this->authorizer, $actor, $operation)) {
+                return false;
+            }
             if ($schemaId !== null) {
                 $this->shortTokenSchemas->assertReachable($actor, $schemaId, self::action($operation));
             }
@@ -295,7 +312,10 @@ final readonly class StorageSchemaRecords
     public function undeclared(string $actor, string $operation, string $schemaId): ?array
     {
         try {
-            $this->authorizer->assertAllowed($actor, $operation);
+            // Asked after the refusal it explains, which is recorded already.
+            if (!ShownRight::held($this->authorizer, $actor, $operation)) {
+                return null;
+            }
             $this->shortTokenSchemas->assertReachable($actor, $schemaId, self::action($operation));
         } catch (StorageRejected $refused) {
             return $refused->reasonCode !== PackageSchemaRights::UNDECLARED ? null

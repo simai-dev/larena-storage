@@ -34,7 +34,8 @@ final readonly class StorageImportRights
         } catch (RuntimeException) {
             return 'storage_import_denied';
         }
-        $state = $this->gateway->snapshot($actor, $scope, ['surface' => 'storage_section', 'structure_id' => $structureId, 'records' => 'skip']);
+        $state = StorageShownRights::either($this->gateway, $actor, $scope, ['surface' => 'storage_section', 'structure_id' => $structureId, 'records' => 'skip'],
+            ['record.create', 'record.update']);
         if (($state['status'] ?? null) !== 'ok') {
             return in_array($state['status'] ?? null, ['denied', 'rejected'], true) ? 'storage_import_denied' : 'storage_import_unavailable';
         }

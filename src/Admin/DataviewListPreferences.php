@@ -8,6 +8,7 @@ use Illuminate\Container\Container;
 use Illuminate\Support\Facades\Date;
 use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Dataview\Enums\DataviewViewType;
 use Larena\Dataview\Runtime\DataviewRoleBinder;
 use Larena\Setting\Contracts\SettingKey;
@@ -97,6 +98,12 @@ final readonly class DataviewListPreferences
                 new SettingValue(SettingValueKind::Array, []),
             ),
         ]));
+    }
+
+    /** Whether the list offers views for everyone: {@see maySaveShared()} without a record of a refusal. */
+    public function offersShared(string $actor): bool
+    {
+        return ShownRight::held($this->authorizer, $actor, self::SHARED_RIGHT);
     }
 
     public function maySaveShared(string $actor): bool

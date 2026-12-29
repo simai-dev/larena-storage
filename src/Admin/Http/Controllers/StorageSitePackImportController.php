@@ -15,6 +15,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Redirector;
 use Illuminate\Support\HtmlString;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
+use Larena\Storage\Admin\StorageShownRights;
 use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageSitePackImports;
 use Larena\Admin\Runtime\AdminElement;
@@ -43,6 +44,9 @@ final readonly class StorageSitePackImportController
     public const string RUN_PATTERN = 'storage-sitepack-[0-9a-f]{32}';
     /** Choices of a local storage for the storages of the source site, at most. */
     private const int MAX_REFERENCES = 100;
+
+    /** What «Загрузить хранилище» needs, all of it: section actions of StorageSectionGateway::permissions(). */
+    private const array IMPORT = ['sitepack.import', 'structure.create', 'record.create'];
 
     public function __construct(
         private ConfigRepository $config,
@@ -240,7 +244,7 @@ final readonly class StorageSitePackImportController
     {
         $actor = $this->actor($request);
         try {
-            $state = $this->gateway->snapshot($actor, null, ['surface' => 'storage_section', 'records' => 'skip']);
+            $state = StorageShownRights::every($this->gateway, $actor, null, ['surface' => 'storage_section', 'records' => 'skip'], self::IMPORT);
         } catch (AccessDeniedHttpException $exception) {
             throw $exception;
         } catch (Throwable) {
@@ -276,9 +280,13 @@ final readonly class StorageSitePackImportController
      */
     public static function mayImport(array $permissions): bool
     {
-        return ($permissions['sitepack.import'] ?? false) === true
-            && ($permissions['structure.create'] ?? false) === true
-            && ($permissions['record.create'] ?? false) === true;
+        foreach (self::IMPORT as $action) {
+            if (($permissions[$action] ?? false) !== true) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function imports(): ?StorageSitePackImports
