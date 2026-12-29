@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\PublicationObserverTogether;
 use Larena\Storage\Contracts\PublicationState;
 use Larena\Storage\Contracts\RecordTreeListener;
 use Larena\Storage\Contracts\SitePageAddressObserver;
+use Larena\Storage\Contracts\SitePageBranchesObserver;
 use Larena\Storage\Contracts\SitePageMovesObserver;
 use Larena\Storage\Contracts\SitePagePlacesObserver;
 use Larena\Storage\Contracts\SitePagesMoved;
@@ -400,7 +401,7 @@ final class SitePageAddressChanges implements PublicationGuardTogether, Publicat
     }
 
     /**
-     * The pages of a branch, each in the sites and languages it is out in.
+     * The pages of a branch, each in the sites and languages it is out in, then the branch whole, its drafts with it.
      *
      * @param list<string> $recordIds
      * @param array<string, SitePagesMoved> $moved what the branch had where it stood before, by site
@@ -409,6 +410,24 @@ final class SitePageAddressChanges implements PublicationGuardTogether, Publicat
     {
         foreach ($this->bySite($schemaId, $recordIds) as $site => $pages) {
             $this->tell($schemaId, (string) $site, $pages, $moved[$site] ?? null);
+        }
+        foreach ($recordIds === [] ? [] : $this->tree->sitesOf($schemaId) as $site) {
+            $this->tellBranch($schemaId, $site, $recordIds);
+        }
+    }
+
+    /** @param list<string> $recordIds */
+    private function tellBranch(string $schemaId, string $site, array $recordIds): void
+    {
+        try {
+            $observer = ($this->observer)();
+            if ($observer instanceof SitePageBranchesObserver) {
+                $this->filesAccess = $this->filesAccess->worse($observer->branchChanged($site, $recordIds));
+            }
+        } catch (Throwable $failure) {
+            StorageTransaction::assertStands($this->tree->connection(), $failure);
+            $this->filesAccess = SitePageFilesAccess::NotUpdated;
+            $this->log?->error('site_page_address_observer_failed', ['schema' => $schemaId, 'site' => $site, 'reason' => DatabaseFailure::words($failure)]);
         }
     }
 

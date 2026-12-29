@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\SitePage;
 
+use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
@@ -261,8 +262,22 @@ final readonly class SitePageTree
      */
     private function withSlug(string $schemaId, bool $top, ?string $under, string $slug, ?string $except): array
     {
-        $pages = fn (): Builder => ($top ? $this->withoutParent($schemaId, $under) : $this->under($schemaId, (string) $under))
-            ->when($except !== null, static fn (Builder $query): Builder => $query->where('r.record_id', '!=', $except));
+        return $this->slugAmong(fn (): Builder => ($top ? $this->withoutParent($schemaId, $under) : $this->under($schemaId, (string) $under))
+            ->when($except !== null, static fn (Builder $query): Builder => $query->where('r.record_id', '!=', $except)), $slug);
+    }
+
+    /** Whether a page has this slug, wherever it stands and whatever its state, as anyAt() reads slugs. */
+    public function anyNamed(string $schemaId, string $slug): bool
+    {
+        return $this->slugAmong(fn (): Builder => $this->database->table(self::RECORDS . ' as r')->where('r.schema_id', $schemaId), $slug) !== [];
+    }
+
+    /**
+     * @param Closure(): Builder $pages
+     * @return list<string>
+     */
+    private function slugAmong(Closure $pages, string $slug): array
+    {
         $ids = [
             ...$pages()->join(self::VERSIONS . ' as v', self::currentRevision(...))
                 ->where('v.values_json->' . SitePagePath::SLUG_FIELD, $slug)->pluck('r.record_id')->all(),
