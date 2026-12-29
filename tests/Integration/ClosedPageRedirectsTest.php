@@ -226,6 +226,11 @@ try {
     $manual('/full-open', 'https://localhost/about');
     $manual('/gone', '/nowhere');
     $manual('/to-about', '/about');
+    // An address of the kind before the tree is judged by the page it leads on to.
+    $auto('/older-about', '/site/en/about', 'exact');
+    $auto('/older-pay', '/site/en/salaries-2026', 'exact');
+    $manual('/older-promo', '/site/en/salaries-2026');
+    $auto('/older-none', '/site/en/nothing', 'exact');
 
     $decisionVisibility = $visibility;
     $addressCache = new SitePageAddressCache($tree, new SitePageAddresses($tree, $read), $store, null,
@@ -247,8 +252,9 @@ try {
         // The rest of the address names no page: what stands above it answers for it, whatever the rest is written with.
         '/old-room/none' => [301, '/room/none'], '/old-room/none/X.pdf' => [301, '/room/none/X.pdf'], '/old-room/salaries-2026/x' => [301, '/room/salaries-2026/x'],
         '/full' => [302, 'https://localhost/room/salaries-2026'],
-        '/promo-none' => [302, '/room/none'], '/shelf/x' => [301, '/room/x']];
-    $openRules = ['/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere'],
+        '/promo-none' => [302, '/room/none'], '/shelf/x' => [301, '/room/x'],
+        '/older-pay' => [301, '/site/en/salaries-2026'], '/older-promo' => [302, '/site/en/salaries-2026']];
+    $openRules = ['/older-about' => [301, '/site/en/about'], '/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere'],
         '/full-open' => [302, 'https://localhost/about'],
         // Below an open target the rest is the visitor's own words: a closed page there and none at all answer alike.
         '/old-home/room/salaries-2026' => [301, '/room/salaries-2026'], '/old-home/room/none' => [301, '/room/none'],
@@ -340,6 +346,7 @@ try {
             storageViewExpect($ask($from, (string) $actor) === $passes, $who . ' is led from ' . $from . ' to a page taken off: ' . json_encode($ask($from, (string) $actor)));
         }
     }
+    storageViewExpect($ask('/older-none', SpaceReadDecision::ANONYMOUS) === $passes, 'an automatic rule to an old address of no page answers');
     storageViewExpect($ask('/gone', SpaceReadDecision::ANONYMOUS) === [302, '/nowhere'], 'a rule written by hand to no page stopped answering');
     storageViewExpect($about !== $salaries, 'the fixture lost a page');
 } finally {

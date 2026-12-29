@@ -85,7 +85,8 @@ final readonly class SiteRedirectTargets
     }
 
     /**
-     * What stands at an address: a page, a record a node gives out, or a state of a node (its section).
+     * What stands at an address: a page, a record a node gives out, a state of a node (its section), or the page an
+     * address of the kind before the tree leads on to.
      *
      * @return array{0: string, 1: string}|null the role or schema its reading is asked for, and the record
      */
@@ -107,8 +108,31 @@ final readonly class SiteRedirectTargets
                 return [SitePagePath::ROLE, $state['section']];
             }
         }
+        $page = $path === null ? null : $this->former($site, $path);
 
-        return null;
+        return $page === null ? null : [SitePagePath::ROLE, $page];
+    }
+
+    /**
+     * The page an address of the kind before the tree (`/site/{language}/{slug}`) leads on to: the shallowest page with
+     * that slug in that language; null when two stand at one depth, as the site answers it.
+     */
+    private function former(string $site, string $path): ?string
+    {
+        $parts = explode('/', $path);
+        if (count($parts) !== 4 || $parts[1] !== 'site' || !in_array($parts[2], $this->languages->languages($site), true)) {
+            return null;
+        }
+        $found = [];
+        foreach ($this->addresses->all($site, $parts[2]) as $recordId => $address) {
+            if ($address === SitePagePath::top($parts[3]) || str_ends_with($address, '/' . $parts[3])) {
+                $found[substr_count($address, '/')][] = (string) $recordId;
+            }
+        }
+        ksort($found);
+        $nearest = reset($found);
+
+        return $nearest === false || count($nearest) !== 1 ? null : $nearest[0];
     }
 
     /**
