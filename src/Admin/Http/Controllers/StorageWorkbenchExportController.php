@@ -55,6 +55,10 @@ final readonly class StorageWorkbenchExportController
             // The export only pages on: no count, and the end is the first short page.
             $answer = $this->port->raise($actor, $scope, $structure, 'query.change', ['sequence' => $page,
                 'query' => $query + ['page' => $page, 'per_page' => self::PAGE, 'count' => 'skip']]);
+            // A condition the list cannot apply: a file of every record is not what was asked.
+            if (($answer['reason'] ?? null) === 'filters_invalid') {
+                return $this->refused($request, $structure, 'export_query_refused');
+            }
             if (($answer['answer'] ?? null) !== 'applied' || ! is_array($answer['data'] ?? null)) {
                 throw new HttpException(($answer['answer'] ?? null) === 'refused' ? 403 : 503, 'storage_export_unavailable');
             }
@@ -135,7 +139,7 @@ final readonly class StorageWorkbenchExportController
             ->with('error', $words);
     }
 
-    /** @return array{search:string,filters:array<string,mixed>,sort:list<array<string,string>>} the list's query, as the page sent it */
+    /** @return array{search:string,filters:array<string,mixed>,sort:list<array<string,string>>,context?:array<mixed>} the list's query, as the page sent it */
     private function query(mixed $raw): array
     {
         $query = is_string($raw) ? json_decode($raw, true) : null;
@@ -145,7 +149,7 @@ final readonly class StorageWorkbenchExportController
             'search' => is_string($query['search'] ?? null) ? $query['search'] : '',
             'filters' => is_array($query['filters'] ?? null) && ! array_is_list($query['filters']) ? $query['filters'] : [],
             'sort' => is_array($query['sort'] ?? null) && array_is_list($query['sort']) ? array_slice(array_values(array_filter($query['sort'], 'is_array')), 0, 3) : [],
-        ];
+        ] + (is_array($query['context'] ?? null) ? ['context' => $query['context']] : []);
     }
 
     /**

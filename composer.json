@@ -118,6 +118,7 @@
         "test": [
             "php tests/Support/own-sources-guard.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/AccessScopedStorageRuntimeTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/DataviewDateFilterTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/InMemoryStorageRuntimeTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/SiteDataBlocksTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Unit/LaravelDatabaseStorageAdapterContractTest.php",

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Larena\Storage\Contracts\StorageWorkbenchRecordQuery;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Schema;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
@@ -271,6 +272,46 @@ function storageViewParity(Connection $connection, StorageViewSync $views, strin
  * stays ready), the list still answers, and StorageViewSync::addMissingIndexes and
  * a rebuild add the index in place, keeping the rows.
  */
+function storageViewFilterConditionChecks(DatabaseStorageWorkbench $workbench, string $scope, string $actor): void
+{
+    $workbench->createStructure($scope, ['structure_id' => 'workbench.conditions', 'label' => 'Conditions', 'fields' => [
+        storageViewField('title', 10, 'string', ['max_length' => 200], true),
+        storageViewField('paid', 20, 'boolean'),
+        storageViewField('site', 30, 'url'),
+        storageViewField('at', 40, 'datetime'),
+    ]], $actor);
+    foreach ([
+        ['title' => 'Yes', 'paid' => true, 'site' => 'https://example.org/a_b', 'at' => '2026-12-29T21:00'],
+        ['title' => 'No', 'paid' => false, 'site' => 'https://example.org/aXb', 'at' => '2026-12-29T20:59'],
+        ['title' => 'Unset', 'site' => 'https://example.org/100%25', 'at' => '2026-12-30T20:59'],
+        ['title' => 'Bare', 'at' => '2026-12-30T21:00'],
+    ] as $values) {
+        $workbench->createRecord($scope, 'workbench.conditions', $values, $actor);
+    }
+    $found = static function (array $filters) use ($workbench, $scope, $actor): array {
+        $titles = array_map(static fn (object $record): string => (string) $record->values['title'],
+            $workbench->listRecords(new StorageWorkbenchRecordQuery(scopeRef: $scope, structureId: 'workbench.conditions', filters: $filters), $actor)->items);
+        sort($titles);
+
+        return $titles;
+    };
+    $paid = static fn (mixed ...$values): array => $found(['paid' => ['operator' => 'in', 'values' => $values]]);
+    storageViewExpect($paid(null) === ['Bare', 'Unset'] && $paid(true, null) === ['Bare', 'Unset', 'Yes'] && $paid(true) === ['Yes']
+        && $paid(false) === ['No'], '«Да / Нет» with «Не задано» found other records');
+    $site = static fn (string $part): array => $found(['site' => ['operator' => 'contains', 'value' => $part]]);
+    storageViewExpect($site('a_b') === ['Yes'] && $site('100%') === ['Unset'] && $site('%') === ['Unset'] && $site('_') === ['Yes']
+        && $site('example.org') === ['No', 'Unset', 'Yes'], 'the signs % and _ of a link are not read as they are');
+    // «Сегодня» of a person in Moscow on a site that lives by UTC: from 21:00 of the day before to 20:59.
+    \Illuminate\Support\Facades\Date::setTestNow('2026-12-29 22:30:00 UTC');
+    try {
+        $today = \Larena\Storage\Admin\DataviewDateFilter::of(['timeZone' => 'Europe/Moscow', 'weekStart' => 1], 'UTC')
+            ->condition('datetime', ['operator' => 'today']);
+    } finally {
+        \Illuminate\Support\Facades\Date::setTestNow();
+    }
+    storageViewExpect($found(['at' => $today]) === ['Unset', 'Yes'], 'the day of a person in another zone has other bounds: ' . json_encode($found(['at' => $today])));
+}
+
 function storageViewCreatedAtChecks(Connection $connection, StorageViewDdl $ddl, DatabaseStorageWorkbench $workbench, StorageViewSync $views, string $scope, string $actor): void
 {
     $structure = $workbench->createStructure($scope, ['structure_id' => 'workbench.created', 'label' => 'Created',

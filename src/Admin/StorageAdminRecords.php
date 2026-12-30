@@ -251,8 +251,8 @@ final readonly class StorageAdminRecords
             throw new InvalidArgumentException('cms_sort_invalid');
         }
         $continuation = self::nullableId($query['continuation'] ?? null, '/^[A-Za-z0-9_-]{1,2048}$/');
-        // A filter from an old link or a changed field must not take the list down: it is dropped
-        // and the page says so.
+        // A filter from an old link or a changed field must not take the page down, nor widen the list: the page says so
+        // and shows no records.
         $filtersRejected = false;
         try {
             $filters = $this->queryFilters($structure, $query['filters'] ?? null);
@@ -278,16 +278,16 @@ final readonly class StorageAdminRecords
             page: $continuation === null ? $pageNumber : null,
         ), $actor);
         try {
-            $page = $list($filters);
+            $page = $filtersRejected ? null : $list($filters);
         } catch (StorageRejected $exception) {
             if ($filters === [] || ! str_contains($exception->reasonCode, 'filter')) {
                 throw $exception;
             }
             $filters = [];
             $filtersRejected = true;
-            $page = $list([]);
+            $page = null;
         }
-        $items = array_map(fn (StorageWorkbenchRecord $item): array => $this->record($item, $permissions), $page->items);
+        $items = array_map(fn (StorageWorkbenchRecord $item): array => $this->record($item, $permissions), $page->items ?? []);
         $recordId = self::nullableId($query['record_id'] ?? null, '/^record-[a-f0-9]{32}$/');
         $history = $recordId === null ? [] : array_map(
             fn (StorageWorkbenchRecord $item): array => $this->record($item, $permissions),
@@ -296,9 +296,9 @@ final readonly class StorageAdminRecords
 
         return [
             'items' => $items,
-            'matched_count' => $page->matchedCount,
-            'matched_count_exact' => $page->countExact,
-            'continuation' => $page->continuation,
+            'matched_count' => $page->matchedCount ?? 0,
+            'matched_count_exact' => $page->countExact ?? true,
+            'continuation' => $page?->continuation,
             'history' => $history,
             'query' => [
                 ...$queryState,
@@ -345,7 +345,7 @@ final readonly class StorageAdminRecords
             $operator = (string) ($filter['operator'] ?? '');
             $filters[] = ['field' => $field, 'operator' => $operator, 'value' => match (true) {
                 in_array($operator, DataviewQuery::RELATIVE_OPERATORS, true) => null,
-                in_array($operator, ['in', 'between'], true) => array_values((array) ($filter['values'] ?? [])),
+                in_array($operator, ['in', 'between', FileKindFilter::OPERATOR], true) => array_values((array) ($filter['values'] ?? [])),
                 default => $filter['value'] ?? null,
             }];
         }
@@ -428,7 +428,7 @@ final readonly class StorageAdminRecords
             $operator = $filter['operator'];
             $map[$filter['field']] = match (true) {
                 in_array($operator, DataviewQuery::RELATIVE_OPERATORS, true) => ['operator' => $operator],
-                in_array($operator, ['in', 'between'], true) => ['operator' => $operator, 'values' => $filter['value']],
+                in_array($operator, ['in', 'between', FileKindFilter::OPERATOR], true) => ['operator' => $operator, 'values' => $filter['value']],
                 default => ['operator' => $operator, 'value' => $filter['value']],
             };
         }

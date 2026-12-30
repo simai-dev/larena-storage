@@ -10,7 +10,7 @@ namespace Larena\Storage\View;
  * sort. The site list's fallback (and the tests' reference list) use it, with the
  * semantics the витрина compiles to SQL (StorageViewQueryCompiler):
  *
- * - a missing or null value never matches a filter;
+ * - a missing or null value never matches a filter, but a boolean's `in` that asks for null;
  * - eq/in compare exactly; gt/gte/lt/lte/between compare integers as numbers,
  *   numbers as decimals and every other type as strings;
  * - contains/starts_with compare the lowercased value with the lowercased fragment;
@@ -28,8 +28,7 @@ final class StorageRecordQueryMatcher
     public static function filtersMatch(array $values, array $filters, array $fieldTypes): bool
     {
         foreach ($filters as $field => $filter) {
-            if (!array_key_exists($field, $values)
-                || !self::filterMatches($values[$field], $filter, $fieldTypes[$field] ?? '')) {
+            if (!self::filterMatches($values[$field] ?? null, $filter, $fieldTypes[$field] ?? '')) {
                 return false;
             }
         }
@@ -60,7 +59,7 @@ final class StorageRecordQueryMatcher
     public static function filterMatches(mixed $actual, array $filter, string $type): bool
     {
         if ($actual === null) {
-            return false;
+            return $type === 'boolean' && $filter['operator'] === 'in' && in_array(null, $filter['values'] ?? [], true);
         }
         $operator = $filter['operator'];
         $value = $filter['value'] ?? null;

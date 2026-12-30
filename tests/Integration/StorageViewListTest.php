@@ -476,6 +476,7 @@ function storageViewListScenario(Connection $connection, StorageViewDdl $ddl, bo
     storageViewExpect(count($seen) === 6000 && $continuation === null, 'keyset pages did not walk 6000 records');
 
     storageViewCreatedAtChecks($connection, $ddl, $sql, $views, $scope, $actor);
+    storageViewFilterConditionChecks($sql, $scope, $actor);
 }
 
 $opened = storageViewListOpen();
