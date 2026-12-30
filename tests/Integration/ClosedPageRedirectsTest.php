@@ -231,6 +231,12 @@ try {
     $auto('/older-pay', '/site/en/salaries-2026', 'exact');
     $manual('/older-promo', '/site/en/salaries-2026');
     $auto('/older-none', '/site/en/nothing', 'exact');
+    $manual('/older-never', '/site/en/nothing');
+    $manual('/older-moved', '/site/en/moved');
+    $manual('/older-draft', '/site/en/draft');
+    $page('twin', $about);
+    $page('twin', $room);
+    $manual('/older-twin', '/site/en/twin');
 
     $decisionVisibility = $visibility;
     $addressCache = new SitePageAddressCache($tree, new SitePageAddresses($tree, $read), $store, null,
@@ -254,7 +260,7 @@ try {
         '/full' => [302, 'https://localhost/room/salaries-2026'],
         '/promo-none' => [302, '/room/none'], '/shelf/x' => [301, '/room/x'],
         '/older-pay' => [301, '/site/en/salaries-2026'], '/older-promo' => [302, '/site/en/salaries-2026']];
-    $openRules = ['/older-about' => [301, '/site/en/about'], '/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere'],
+    $openRules = ['/older-about' => [301, '/site/en/about'], '/older-never' => [302, '/site/en/nothing'], '/older-moved' => [302, '/site/en/moved'], '/old-about' => [301, '/about'], '/to-about' => [302, '/about'], '/partner' => [302, 'https://example.org/partner'], '/gone' => [302, '/nowhere'],
         '/full-open' => [302, 'https://localhost/about'],
         // Below an open target the rest is the visitor's own words: a closed page there and none at all answer alike.
         '/old-home/room/salaries-2026' => [301, '/room/salaries-2026'], '/old-home/room/none' => [301, '/room/none'],
@@ -341,12 +347,14 @@ try {
     // ===== A page taken off: no rule leads anybody to it, nor to a draft; a rule by hand to no page at all stays. =====
     $publication->unpublish(StarterSite::SCHEMA_ID, $moved, CLOSED_REDIRECT_SITE, 'en', CLOSED_REDIRECT_ADMIN);
     $addressCache->forget(CLOSED_REDIRECT_SITE);
-    foreach (['/old-draft', '/old-draft/x', '/old-draft/X.pdf', '/to-moved', '/to-draft'] as $from) {
+    // An old address names such a page by its slug, however deep it lies; so does one that two pages of a depth have.
+    foreach (['/old-draft', '/old-draft/x', '/old-draft/X.pdf', '/to-moved', '/to-draft', '/older-moved', '/older-draft', '/older-twin'] as $from) {
         foreach ($everyone as $actor => $who) {
             storageViewExpect($ask($from, (string) $actor) === $passes, $who . ' is led from ' . $from . ' to a page taken off: ' . json_encode($ask($from, (string) $actor)));
         }
     }
     storageViewExpect($ask('/older-none', SpaceReadDecision::ANONYMOUS) === $passes, 'an automatic rule to an old address of no page answers');
+    storageViewExpect($ask('/older-never', SpaceReadDecision::ANONYMOUS) === [302, '/site/en/nothing'], 'a rule by hand to an old address nobody had stopped answering');
     storageViewExpect($ask('/gone', SpaceReadDecision::ANONYMOUS) === [302, '/nowhere'], 'a rule written by hand to no page stopped answering');
     storageViewExpect($about !== $salaries, 'the fixture lost a page');
 } finally {

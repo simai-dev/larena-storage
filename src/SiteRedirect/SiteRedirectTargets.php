@@ -80,6 +80,12 @@ final readonly class SiteRedirectTargets
                 return false;
             }
         }
+        // An address of the kind before the tree names a page by its slug alone, wherever it stands: one that leads on to
+        // no page, for it is not out or two have it, is not nobody's.
+        $slug = $schemaId === null || $path === null ? null : $this->formerSlug($site, $path);
+        if ($slug !== null && $this->tree->anyNamed((string) $schemaId, $slug)) {
+            return false;
+        }
 
         return !$auto;
     }
@@ -119,13 +125,13 @@ final readonly class SiteRedirectTargets
      */
     private function former(string $site, string $path): ?string
     {
-        $parts = explode('/', $path);
-        if (count($parts) !== 4 || $parts[1] !== 'site' || !in_array($parts[2], $this->languages->languages($site), true)) {
+        $slug = $this->formerSlug($site, $path);
+        if ($slug === null) {
             return null;
         }
         $found = [];
-        foreach ($this->addresses->all($site, $parts[2]) as $recordId => $address) {
-            if ($address === SitePagePath::top($parts[3]) || str_ends_with($address, '/' . $parts[3])) {
+        foreach ($this->addresses->all($site, explode('/', $path)[2]) as $recordId => $address) {
+            if ($address === SitePagePath::top($slug) || str_ends_with($address, '/' . $slug)) {
                 $found[substr_count($address, '/')][] = (string) $recordId;
             }
         }
@@ -133,6 +139,14 @@ final readonly class SiteRedirectTargets
         $nearest = reset($found);
 
         return $nearest === false || count($nearest) !== 1 ? null : $nearest[0];
+    }
+
+    /** The slug an address of the kind before the tree names; null for any other address. */
+    private function formerSlug(string $site, string $path): ?string
+    {
+        $parts = explode('/', $path);
+
+        return count($parts) === 4 && $parts[1] === 'site' && in_array($parts[2], $this->languages->languages($site), true) ? $parts[3] : null;
     }
 
     /**

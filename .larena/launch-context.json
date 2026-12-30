@@ -16,6 +16,7 @@
     "storage.encryption_key_policy"
   ],
   "allowed_files": [
+    "src/Contracts/SitePageBranchesObserver.php",
     "src/Contracts/SitePageMovesObserver.php",
     "src/Contracts/SitePagesMoved.php",
     "src/Contracts/SitePagePlacesObserver.php",
