@@ -19,6 +19,7 @@ use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageBackgroundJobs;
 use Larena\Storage\Admin\StorageCsvExportRows;
+use Larena\Storage\Admin\StorageShownRights;
 use Larena\Admin\Runtime\AdminControls;
 use Larena\Admin\Runtime\AdminElement;
 use Larena\Admin\Runtime\AdminElementDocumentRenderer;
@@ -190,9 +191,9 @@ final readonly class StorageJobsController
      */
     private function guarded(Request $request, string $structure, string $job): StorageBackgroundJobs
     {
-        $state = $this->state($request, $structure);
         $jobs = $this->jobs();
         $kind = $jobs?->kind($this->actor($request), $structure, $job);
+        $state = $this->state($request, $structure, $kind === 'import');
         if ($jobs === null || $kind === null || ($kind === 'import' && !$state['may_import'])) {
             throw new NotFoundHttpException();
         }
@@ -205,10 +206,12 @@ final readonly class StorageJobsController
      *
      * @return array{selected: array<string, mixed>, scope: string, fields: list<array<string, mixed>>, may_import: bool}
      */
-    private function state(Request $request, string $structure): array
+    private function state(Request $request, string $structure, bool $importing = false): array
     {
         try {
-            $state = $this->gateway->snapshot($this->actor($request), null, ['surface' => 'storage_section', 'structure_id' => $structure, 'records' => 'skip']);
+            $query = ['surface' => 'storage_section', 'structure_id' => $structure, 'records' => 'skip'];
+            $state = $importing ? StorageShownRights::either($this->gateway, $this->actor($request), null, $query, ['record.create', 'record.update'])
+                : StorageShownRights::shown($this->gateway, $this->actor($request), null, $query);
         } catch (AccessDeniedHttpException $exception) {
             throw $exception;
         } catch (Throwable) {

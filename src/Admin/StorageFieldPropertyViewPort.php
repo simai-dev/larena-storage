@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Admin;
 
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Admin\Record\AdminRecordLayoutStore;
 use Larena\Admin\Runtime\PropertyTypeSettingsForm;
@@ -108,7 +109,8 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
     /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
     protected function readObject(string $actor, string $scope, string $collection, string $recordId): array
     {
-        $structure = $this->structure($actor, $collection);
+        $structure = $this->structure($actor, $collection, $this->asksStrictly('delete') ? ['structure.configure', 'structure.migrate']
+            : ($this->asksStrictly('update') ? ['structure.configure'] : []));
         if ($structure === null) {
             return ['answer' => 'refused', 'reason' => 'structure_unknown'];
         }
@@ -133,7 +135,7 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $values @return array<string,mixed> */
     protected function writeObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision, array $values): array
     {
-        $structure = $this->structure($actor, $collection);
+        $structure = $this->structure($actor, $collection, ['structure.configure']);
         if ($structure === null || !$structure['configure']) {
             return ['status' => 'rejected', 'reason_code' => 'access_denied'];
         }
@@ -177,6 +179,8 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
             return $receipt;
         }
         if (!$structure['migrate']) {
+            $this->structure($actor, $collection, ['structure.migrate']);
+
             return ['status' => 'rejected', 'reason_code' => self::MIGRATE_DENIED];
         }
         $this->check = $this->checkChange($actor, $structure, [$change], $disable);
@@ -234,7 +238,7 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
     /** @return array{0:array<string,mixed>,1:array<string,mixed>}|array<string,mixed> */
     protected function readCollection(string $actor, string $scope, string $collection): array
     {
-        $structure = $this->structure($actor, $collection);
+        $structure = $this->structure($actor, $collection, $this->asksStrictly('create') ? ['structure.configure'] : []);
         if ($structure === null) {
             return ['answer' => 'refused', 'reason' => 'structure_unknown'];
         }
@@ -245,7 +249,7 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
     /** @param array<string,mixed> $values @return array<string,mixed> */
     protected function createObject(string $actor, string $scope, string $collection, array $values): array
     {
-        $structure = $this->structure($actor, $collection);
+        $structure = $this->structure($actor, $collection, ['structure.configure']);
         if ($structure === null || !$structure['configure']) {
             return ['status' => 'rejected', 'reason_code' => 'access_denied'];
         }
@@ -274,7 +278,7 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
 
     protected function deleteObject(string $actor, string $scope, string $collection, string $recordId, int|string $revision): array
     {
-        $structure = $this->structure($actor, $collection);
+        $structure = $this->structure($actor, $collection, ['structure.configure', 'structure.migrate']);
         if ($structure === null || !$structure['migrate']) {
             return ['status' => 'rejected', 'reason_code' => 'access_denied'];
         }
@@ -292,12 +296,14 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
      * The storage this collection names, as this person sees it: its fields, version and the rights to configure
      * and to migrate (a change that rewrites records), and whether a field change runs in the background.
      *
+     * @param list<string> $needed the section's actions the caller is doing, asked strictly; none for what is only shown
      * @return array{structure_id:string,label:string,version:int,fields:list<mixed>,configure:bool,migrate:bool,changing:bool,selected:array<string,mixed>,targets:array<string,array{label:string,active:bool}>}|null
      */
-    private function structure(string $actor, string $collection): ?array
+    private function structure(string $actor, string $collection, array $needed): ?array
     {
         $structureId = substr($collection, strlen(self::COLLECTION_PREFIX));
-        $state = $this->gateway->snapshot($actor, null, ['surface' => 'storage_section', 'structure_id' => $structureId, 'include_archived_structures' => true, 'records' => 'skip']);
+        $state = StorageShownRights::every($this->gateway, $actor, null, ['surface' => 'storage_section', 'structure_id' => $structureId, 'include_archived_structures' => true, 'records' => 'skip'],
+            $needed);
         $selected = $state['selected_structure'] ?? null;
         if (($state['status'] ?? null) !== 'ok' || !is_array($selected) || ($selected['structure_id'] ?? null) !== $structureId) {
             return null;
@@ -330,13 +336,8 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
         if ($this->authorizer === null) {
             return false;
         }
-        try {
-            $this->authorizer->assertAllowed($actor, self::MANAGE_OPERATION);
 
-            return true;
-        } catch (\Throwable) {
-            return false;
-        }
+        return ShownRight::held($this->authorizer, $actor, self::MANAGE_OPERATION);
     }
 
     /** The editor's own hints stand under their fields in the arrangement every layer starts from. */

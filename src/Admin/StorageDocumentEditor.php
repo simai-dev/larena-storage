@@ -103,7 +103,7 @@ final readonly class StorageDocumentEditor
             return 'session-expired';
         }
         try {
-            $state = $this->gateway->snapshot($actor, null, ['surface' => 'storage_section', 'records' => 'skip', 'structure_id' => $structure]);
+            $state = $this->gateway->snapshot($actor, null, ['surface' => 'storage_section', 'records' => 'skip', 'structure_id' => $structure, 'permissions' => []]);
             if (($state['status'] ?? null) === 'denied') {
                 return 'access-denied';
             }

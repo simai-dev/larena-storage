@@ -35,6 +35,7 @@ use Larena\Storage\Admin\StorageSectionPublicationActions;
 use Larena\Storage\Admin\StoragePublishOnSave;
 use Larena\Storage\Admin\StorageSitePackExports;
 use Larena\Storage\Admin\StorageSearchHint;
+use Larena\Storage\Admin\StorageShownRights;
 use Larena\Storage\Admin\StorageSortHint;
 use Larena\Admin\Assets\AdminProductAssetManifest;
 use Larena\Admin\Runtime\AdminControls;
@@ -78,6 +79,8 @@ final readonly class StorageSectionController
 
     private const MAX_INPUT_BYTES = 1048576;
     private const RECORD_PATTERN = '/\Arecord-[a-f0-9]{32}\z/D';
+    /** What an import of a table asks for: any one of them. */
+    private const IMPORT = ['record.create', 'record.update'];
     private const ACTIONS = [
         'structure.create', 'structure.configure', 'structure.archive', 'structure.restore', 'structure.purge', 'structure.unbind_role',
         'record.create', 'record.update', 'record.revert', 'record.archive', 'record.restore', 'record.purge',
@@ -108,7 +111,7 @@ final readonly class StorageSectionController
         // A site's «Структура» (its pages) is a service storage, edited in «Структура» of the site: hidden here until
         // asked for (larena-specs docs/project-management/site-architecture/site-model-agreed.md §2).
         $showService = $request->query('service') === '1';
-        $state = $this->snapshot($request, ['include_archived_structures' => $showArchived]);
+        $state = $this->snapshot($request, ['include_archived_structures' => $showArchived, 'display' => true]);
         $structures = [];
         foreach (is_array($state['structures'] ?? null) ? $state['structures'] : [] as $structure) {
             if (is_array($structure) && is_string($structure['structure_id'] ?? null)
@@ -234,7 +237,7 @@ final readonly class StorageSectionController
         $mode ??= $recordId !== null ? 'view' : null;
         // One record on its own page (record_page=1): the record panel stands in the work area, no list.
         $recordPage = $request->query('record_page') === '1' && $recordId !== null && in_array($mode, ['view', 'edit'], true);
-        $query = ['structure_id' => $structure, 'include_archived_structures' => true];
+        $query = ['structure_id' => $structure, 'include_archived_structures' => true, 'display' => true];
         if ($archiveView) {
             $query += ['include_archived' => true, 'per_page' => 100];
         }
@@ -688,7 +691,7 @@ final readonly class StorageSectionController
     private function boundRole(Request $request, array $selected): ?array
     {
         $structure = is_string($selected['structure_id'] ?? null) ? $selected['structure_id'] : null;
-        $scope = $this->gateway->snapshot($this->actor($request), null, ['surface' => 'storage_section', 'records' => 'skip'])['scope_ref'] ?? null;
+        $scope = $this->gateway->snapshot($this->actor($request), null, ['surface' => 'storage_section', 'records' => 'skip', 'permissions' => []])['scope_ref'] ?? null;
 
         return $structure === null || !is_string($scope) ? null : StorageSectionBindings::publicationActions($this->container)?->boundRole($this->actor($request), $scope, $structure);
     }
@@ -795,6 +798,10 @@ final readonly class StorageSectionController
         $typed = static fn (array $values): ?array => AdminRecordPanel::draftValues(static fn (string $name): mixed => $request->old($name), $values);
         if ($mode === 'create') {
             if ($structureArchived || ($permissions['record.create'] ?? false) !== true) {
+                if (!$structureArchived) {
+                    $this->refusedFor($request, $structure, 'record.create');
+                }
+
                 return null;
             }
             $panel = new AdminRecordPanel(...[...$common,
@@ -936,7 +943,7 @@ final readonly class StorageSectionController
         $back = $recordId === null ? $this->redirector->route('larena.admin.storage.records', ['structure' => $structure])
             : $this->redirector->route('larena.admin.storage.records', ['structure' => $structure, 'record_id' => $recordId, 'record_mode' => 'view']);
         $refused = fn (): RedirectResponse => $back->withErrors(['storage' => (string) $this->translator->get('larena-storage::admin.section.notice_rejected')]);
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip', 'permissions' => []]);
         $publishable = is_string($state['scope_ref'] ?? null) ? $this->publishable($request, $state['scope_ref'], $structure) : null;
         if ($recordId === null || !is_string($locale) || !is_int($revision) || $publishable === null
             || !in_array($locale, $publishable['actions']->publication()->locales($publishable['binding']['site']), true) || !is_string($state['scope_ref'] ?? null)) {
@@ -1031,7 +1038,7 @@ final readonly class StorageSectionController
         if (!is_array($keys)) {
             return $input;
         }
-        $selected = $this->selected($this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']), $structure);
+        $selected = $this->selected($this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'permissions' => []]), $structure);
         if ($selected === null) {
             // The storage could not be read again: nothing typed is kept rather than a value that may be encrypted.
             return array_intersect_key($input, ['field_keys_json' => true]);
@@ -1164,7 +1171,7 @@ final readonly class StorageSectionController
         $jobs = $rows > $this->inlineRows() ? $this->backgroundJobs() : null;
         if ($jobs !== null) {
             // Too large to plan in the request: the queue checks the file, and the import page follows the check.
-            $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip']);
+            $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip', 'display' => true], self::IMPORT);
             $selected = $this->selected($state, $structure);
             $permissions = is_array($state['permissions'] ?? null) ? $state['permissions'] : [];
             if ($selected === null || ($selected['archived'] ?? false) === true || !is_string($state['scope_ref'] ?? null)
@@ -1198,7 +1205,7 @@ final readonly class StorageSectionController
         if ($files === null || !is_string($token) || !is_string($csv) || !is_string($digest)) {
             return $back->withErrors(['storage' => $this->copy('import.expired')]);
         }
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip', 'display' => true], self::IMPORT);
         $permissions = is_array($state['permissions'] ?? null) ? $state['permissions'] : [];
         // A large file goes to the queue; the worker reads it again and refuses it if it no longer plans as shown.
         $rows = \Larena\Storage\Admin\StorageCsvImport::rowCount($csv) ?? 0;
@@ -1241,7 +1248,7 @@ final readonly class StorageSectionController
 
     private function importPage(Request $request, string $structure, ?string $csv, ?string $token, bool $storable, ?string $jobRef = null): View|Response
     {
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'records' => 'skip', 'display' => true], self::IMPORT);
         $selected = $this->selected($state, $structure);
         $permissions = is_array($state['permissions'] ?? null) ? $state['permissions'] : [];
         if ($selected === null || ($selected['archived'] ?? false) === true
@@ -1357,7 +1364,7 @@ final readonly class StorageSectionController
 
     public function settings(Request $request, string $structure): View|Response|JsonResponse
     {
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'display' => true]);
         $this->refuseClosed($request, $state);
         $selected = $this->selected($state, $structure);
 
@@ -1713,11 +1720,18 @@ final readonly class StorageSectionController
         return $this->redirector->route('larena.admin.storage.records', ['structure' => $structure]);
     }
 
-    /** @param array<string, mixed> $query @return array<string, mixed> */
-    private function snapshot(Request $request, array $query): array
+    /**
+     * The section's snapshot. A page that only shows it passes `display`; an import passes in $either the rights any one
+     * of which allows it.
+     *
+     * @param array<string, mixed> $query @param list<string> $either @return array<string, mixed>
+     */
+    private function snapshot(Request $request, array $query, array $either = []): array
     {
         try {
-            $state = $this->gateway->snapshot($this->actor($request), null, ['surface' => 'storage_section'] + $query);
+            $query = ['surface' => 'storage_section'] + $query;
+            $state = $either === [] ? $this->gateway->snapshot($this->actor($request), null, $query)
+                : StorageShownRights::either($this->gateway, $this->actor($request), null, $query, $either);
         } catch (AccessDeniedHttpException $exception) {
             throw $exception;
         } catch (Throwable) {
@@ -1789,7 +1803,7 @@ final readonly class StorageSectionController
         $intent = $request->json('intent');
         $payload = $request->json('payload');
         $payload = is_array($payload) ? $payload : [];
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'display' => true]);
         $selected = $this->selected($state, $structure);
         if ($selected === null) {
             return self::portAnswer(['answer' => 'refused', 'reason' => 'structure_unknown']);
@@ -1812,11 +1826,24 @@ final readonly class StorageSectionController
             'record.open' => $this->schemaField($selected, (string) ((is_array($payload['record_ids'] ?? null) ? $payload['record_ids'] : [])[0] ?? '')) !== null
                 ? self::portAnswer(['answer' => 'applied']) : self::portAnswer(['answer' => 'refused', 'reason' => 'record_unknown',
                     'message' => $this->translator->get('larena-storage::admin.section.field_unknown')]),
-            'record.reorder' => $configure ? $this->schemaReorder($request, $selected, $payload) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
-            'record.set' => $configure ? $this->schemaSet($request, $selected, $payload, $migrate) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
-            'record.mutate' => $migrate ? $this->schemaRemove($request, $selected, $payload) : self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']),
+            'record.reorder' => $configure ? $this->schemaReorder($request, $selected, $payload) : $this->schemaRefused($request, $structure, 'structure.configure'),
+            'record.set' => $configure ? $this->schemaSet($request, $selected, $payload, $migrate) : $this->schemaRefused($request, $structure, 'structure.configure'),
+            'record.mutate' => $migrate ? $this->schemaRemove($request, $selected, $payload) : $this->schemaRefused($request, $structure, $configure ? 'structure.migrate' : 'structure.configure'),
             default => self::portAnswer(['answer' => 'unavailable', 'reason' => 'capability-not-provided']),
         };
+    }
+
+    /** A change of the fields the person may not make: the right is asked strictly, so the attempt is recorded once. */
+    private function schemaRefused(Request $request, string $structure, string $needed): JsonResponse
+    {
+        $this->refusedFor($request, $structure, $needed);
+
+        return self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']);
+    }
+
+    private function refusedFor(Request $request, string $structure, string $needed): void
+    {
+        $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'permissions' => [$needed]]);
     }
 
     /**
@@ -1989,7 +2016,7 @@ final readonly class StorageSectionController
             return self::portAnswer(['answer' => 'refused', 'reason' => 'set_invalid']);
         }
         if ($column === 'required' && !$migrate) {
-            return self::portAnswer(['answer' => 'refused', 'reason' => 'access_denied']);
+            return $this->schemaRefused($request, (string) $selected['structure_id'], 'structure.migrate');
         }
         if (($payload['revision'] ?? null) !== (int) ($selected['version'] ?? 0)) {
             return $this->schemaConflict($selected);
@@ -2074,7 +2101,7 @@ final readonly class StorageSectionController
                 default => ['answer' => 'refused', 'reason' => 'schema_write_rejected'],
             });
         }
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'display' => true]);
         $after = $this->selected($state, $structure) ?? $selected;
         $permissions = is_array($state['permissions'] ?? null) ? $state['permissions'] : [];
         $configure = ($permissions['structure.configure'] ?? false) === true;
@@ -2394,7 +2421,7 @@ final readonly class StorageSectionController
      */
     private function fieldChangeAnswer(Request $request, string $structure): JsonResponse
     {
-        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']);
+        $state = $this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'display' => true]);
         if (($state['status'] ?? null) === 'denied') {
             throw new AccessDeniedHttpException('larena_admin_storage_denied');
         }
@@ -2499,7 +2526,7 @@ final readonly class StorageSectionController
     /** The storage as it is now, without its list; null when it cannot be read. @return array<string, mixed>|null */
     private function current(Request $request, string $structure): ?array
     {
-        return $this->selected($this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip']), $structure);
+        return $this->selected($this->snapshot($request, ['structure_id' => $structure, 'include_archived_structures' => true, 'records' => 'skip', 'permissions' => []]), $structure);
     }
 
     private function fieldChanges(): StorageFieldChangeState

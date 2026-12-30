@@ -73,6 +73,14 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
         return $intent === 'record.make_primary' ? $this->makePrimary($actor, $scope, $payload) : parent::raise($actor, $scope, $intent, $payload);
     }
 
+    /** Whether the person may do $action (update, delete, create) here: strictly where the panel is doing it. */
+    private function may(string $actor, string $action, string $collection): bool
+    {
+        return $this->asksStrictly($action)
+            ? $this->records->may($actor, 'storage.record.'.$action, $collection)
+            : $this->records->shows($actor, 'storage.record.'.$action, $collection);
+    }
+
     /**
      * The card of a declared schema's record offers its history («История», record.history of the base port,
      * larena-admin#10): the collection is the schema itself. The base port reads the versions from Storage under
@@ -168,8 +176,8 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->formFields($version->values)],
             ['record_id' => $version->ref->recordId, 'revision' => $version->ref->revision,
                 'values' => array_intersect_key($version->values, array_flip(array_column($structure->fields, 'key'))),
-                'editable' => $active && $this->records->may($actor, 'storage.record.update', $collection),
-                'deletable' => $active && $this->records->may($actor, 'storage.record.delete', $collection)],
+                'editable' => $active && $this->may($actor, 'update', $collection),
+                'deletable' => $active && $this->may($actor, 'delete', $collection)],
         ];
     }
 
@@ -188,7 +196,7 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
 
         return [
             ['structure_id' => $collection, 'label' => $structure->label, 'fields' => $structure->formFields(null)],
-            ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->records->may($actor, 'storage.record.create', $collection)],
+            ['creatable' => is_string($this->records->screen($collection)['owner_prefix']) && $this->may($actor, 'create', $collection)],
         ];
     }
 
@@ -316,6 +324,8 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             return $this->records->relatedRefusal(StorageSchemaRecords::OWNER_ARCHIVED);
         }
         if (!$this->records->relatedOffers($found['related'], $actor)['create']) {
+            $this->records->may($actor, 'storage.record.create', $collection);
+
             return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
         }
 

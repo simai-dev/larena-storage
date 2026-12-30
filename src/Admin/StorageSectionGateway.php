@@ -7,6 +7,7 @@ namespace Larena\Storage\Admin;
 use InvalidArgumentException;
 use JsonException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\Contracts\StorageRecordSearch;
@@ -249,7 +250,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if ($search === '' || mb_strlen($search) > 100 || preg_match('/[\x00-\x1F\x7F]/', $search) === 1) {
             return [];
         }
-        $state = $this->snapshot($actor, $requestedScope, ['surface' => self::SURFACE]);
+        $state = $this->snapshot($actor, $requestedScope, ['surface' => self::SURFACE, 'permissions' => []]);
         if (($state['status'] ?? null) !== 'ok' || ! is_array($state['structures'] ?? null)) {
             return [];
         }
@@ -384,7 +385,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 'documents' => [],
                 'pages' => [],
                 'publication' => null,
-                'permissions' => $this->permissions($actor, $this->askedPermissions($query)),
+                'permissions' => $this->permissions($actor, $this->askedPermissions($query), ($query['display'] ?? false) === true),
                 'limits' => [
                     'structures' => self::MAX_STRUCTURES,
                     'records_per_page' => 100,
@@ -651,10 +652,13 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     /**
      * Which storage and record actions the actor may take, by action name: all of them, or only those named.
      *
+     * $display is for a screen that only shows the answer: the same conditions, and a right not held is not recorded as
+     * a refusal. An action asks without it ({@see StorageShownRights}).
+     *
      * @param list<string>|null $only
      * @return array<string, bool>
      */
-    public function permissions(string $actor, ?array $only = null): array
+    public function permissions(string $actor, ?array $only = null, bool $display = false): array
     {
         $result = [];
         // Several actions stand behind one right: each right is asked once.
@@ -665,8 +669,12 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             }
             if (!array_key_exists($operation, $held)) {
                 try {
-                    $this->authorizer->assertAllowed($actor, $operation);
-                    $held[$operation] = true;
+                    if ($display) {
+                        $held[$operation] = ShownRight::held($this->authorizer, $actor, $operation);
+                    } else {
+                        $this->authorizer->assertAllowed($actor, $operation);
+                        $held[$operation] = true;
+                    }
                 } catch (Throwable) {
                     $held[$operation] = false;
                 }

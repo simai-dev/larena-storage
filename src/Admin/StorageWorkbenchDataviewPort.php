@@ -47,7 +47,7 @@ final readonly class StorageWorkbenchDataviewPort
      * the list shows (the row's «edit», the link of the slow-sort hint). The whole list of actions and the storages of
      * the scope are for the section's page.
      */
-    private const LIST_ONLY = ['only' => StorageSectionGateway::ONLY_RECORDS, 'permissions' => ['record.update', 'structure.configure']];
+    private const LIST_ONLY = ['only' => StorageSectionGateway::ONLY_RECORDS, 'permissions' => ['record.update', 'structure.configure'], 'display' => true];
 
     private PropertyDisplayProjector $projector;
     private DataviewListIntents $views;
@@ -78,7 +78,7 @@ final readonly class StorageWorkbenchDataviewPort
      */
     public function capabilities(string $actor): array
     {
-        $shared = $this->lists->maySaveShared($actor);
+        $shared = $this->lists->offersShared($actor);
 
         return ['saved-views' => true, 'shared-saved-views' => $shared, 'shared-column-settings' => $shared,
             'bulk-under-filter' => true, 'row-actions' => true, 'personal-preferences' => self::preferencesOffered(),
@@ -119,7 +119,19 @@ final readonly class StorageWorkbenchDataviewPort
             return $this->query($actor, $scope, $structureId, $payload);
         }
 
-        $base = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'surface' => 'storage_section', 'records' => 'skip']);
+        // The one right the action needs, asked strictly: a refused attempt leaves one record. Nothing else is asked.
+        $needed = match ($intent) {
+            'bulk.apply_selected', 'bulk.apply_under_filter' => ['record.bulk_archive'],
+            'record.mutate' => match ($payload['action_id'] ?? null) {
+                'edit' => ['record.update'],
+                'delete', 'archive' => ['record.archive'],
+                default => [],
+            },
+            'view.create_record' => ['record.create'],
+            default => [],
+        };
+        $base = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'surface' => 'storage_section', 'records' => 'skip',
+            'permissions' => $needed]);
         if (($base['status'] ?? null) === 'denied') {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }
@@ -220,7 +232,7 @@ final readonly class StorageWorkbenchDataviewPort
             $structure ??= $this->storage->readStructure($scope, $structureId, $actor);
             $fields = $structure->fields;
         } catch (Throwable) {
-            $state = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'surface' => 'storage_section', 'records' => 'skip']);
+            $state = $this->gateway->snapshot($actor, $scope, ['structure_id' => $structureId, 'surface' => 'storage_section', 'records' => 'skip', 'permissions' => []]);
             return ($state['status'] ?? null) === 'denied'
                 ? ['answer' => 'refused', 'reason' => 'access_denied']
                 : ['answer' => 'unavailable', 'reason' => 'collection_unavailable'];

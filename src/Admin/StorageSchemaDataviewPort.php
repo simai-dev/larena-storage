@@ -76,7 +76,7 @@ final readonly class StorageSchemaDataviewPort
     /** @return array<string,bool> */
     public function capabilities(string $actor): array
     {
-        $shared = $this->lists->maySaveShared($actor);
+        $shared = $this->lists->offersShared($actor);
 
         return ['saved-views' => true, 'shared-saved-views' => $shared, 'shared-column-settings' => $shared,
             'bulk-under-filter' => false, 'row-actions' => true, 'personal-preferences' => StorageWorkbenchDataviewPort::preferencesOffered(),
@@ -267,7 +267,7 @@ final readonly class StorageSchemaDataviewPort
         } catch (AccessMutationRejected) {
             return ['answer' => 'refused', 'reason' => 'access_denied'] + $echoSequence;
         }
-        $mayUpdate = $this->records->may($actor, 'storage.record.update', $schemaId);
+        $mayUpdate = $this->records->shows($actor, 'storage.record.update', $schemaId);
         $primary = $this->records->primary($schemaId);
         // In a card only what its schema declares for the list, and nothing once the card's record is archived.
         $offers = $related === null ? null
@@ -481,6 +481,8 @@ final readonly class StorageSchemaDataviewPort
             return $this->records->relatedRefusal(StorageSchemaRecords::OWNER_ARCHIVED);
         }
         if (!in_array($action, $this->records->relatedOffers($related['related'], $actor)['actions'], true)) {
+            $this->records->may($actor, 'storage.record.update', $schemaId);
+
             return $this->records->relatedRefusal(StorageSchemaRecords::RELATION_UNOFFERED);
         }
         $payload['action_id'] = $action;

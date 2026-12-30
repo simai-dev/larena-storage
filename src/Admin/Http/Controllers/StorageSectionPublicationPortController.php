@@ -14,6 +14,7 @@ use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\DataviewListPreferences;
 use Larena\Storage\Admin\StorageSectionPublication;
 use Larena\Storage\Admin\StorageSectionPublicationActions;
+use Larena\Storage\Admin\StorageShownRights;
 use Throwable;
 
 /**
@@ -77,7 +78,8 @@ final readonly class StorageSectionPublicationPortController
             || !is_string($intent) || !is_array($payload) || ($payload !== [] && array_is_list($payload))) {
             return self::answer(['answer' => 'refused', 'reason' => 'port_request_invalid']);
         }
-        $base = $this->gateway->snapshot($actor, null, ['structure_id' => $structure, 'surface' => 'storage_section', 'records' => 'skip']);
+        // What the list offers; each write asks its own right where it is made.
+        $base = StorageShownRights::shown($this->gateway, $actor, null, ['structure_id' => $structure, 'surface' => 'storage_section', 'records' => 'skip']);
         if (($base['status'] ?? null) === 'denied') {
             return self::answer(['answer' => 'refused', 'reason' => 'access_denied']);
         }
