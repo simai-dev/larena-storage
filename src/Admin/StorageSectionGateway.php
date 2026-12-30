@@ -40,6 +40,7 @@ use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\Sites\WorkingSites;
+use Larena\Storage\View\StorageViewQueryCompiler;
 use RuntimeException;
 use Throwable;
 
@@ -245,7 +246,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      */
     public function searchStructures(string $actor, ?string $requestedScope, string $search, int $limit): array
     {
-        $search = mb_strtolower(trim($search));
+        $search = self::searchable(trim($search));
         $limit = max(1, min(50, $limit));
         if ($search === '' || mb_strlen($search) > 100 || preg_match('/[\x00-\x1F\x7F]/', $search) === 1) {
             return [];
@@ -260,7 +261,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
                 break;
             }
             if (($structure['archived'] ?? false) === true
-                || ! str_contains(mb_strtolower($structure['label'].' '.$structure['structure_id']), $search)) {
+                || ! str_contains(self::searchable($structure['label'].' '.$structure['structure_id']), $search)) {
                 continue;
             }
             $found[] = ['structure_id' => $structure['structure_id'], 'label' => $structure['label'], 'field_count' => count($structure['fields'])];
@@ -2442,5 +2443,11 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if (!self::fieldKeySafe($key)) {
             throw new InvalidArgumentException('storage_workbench_key_unsafe');
         }
+    }
+
+    /** A text as the section's searches by name compare it: in any case, «ё» as «е», the rule of the lists' own search. */
+    public static function searchable(string $text): string
+    {
+        return StorageViewQueryCompiler::lower($text);
     }
 }

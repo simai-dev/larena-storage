@@ -172,6 +172,11 @@ try {
     foreach (['тол', 'ak', 'oak sku', 'neil', 'sku 1'] as $term) {
         storageViewExpect(!StorageViewSearch::matches($text, [$term]), 'a term inside a word, across fields or out of order matched: ' . $term);
     }
+    // «ё» in either writing and «е» find each other; the stored text keeps its letters.
+    $yo = StorageViewSearch::text(['Пчёлка', "Ме\u{0308}д"]);
+    storageViewExpect($yo === " пчёлка \u{1F} ме\u{0308}д", 'the search text does not keep «ё»');
+    storageViewExpect(StorageViewSearch::terms("пчёлка ПЧЕЛКА пче\u{0308}лка") === ['пчелка'], 'a term with «ё» is not the term with «е»');
+    storageViewExpect(StorageViewSearch::matches($yo, StorageViewSearch::terms('мед пчёл')) && !StorageViewSearch::matches($yo, ['елка']), '«е» and «ё» do not find each other');
     storageViewExpect(!StorageViewSearch::matches($text, []) && !StorageViewSearch::matches(null, ['oak']), 'no terms, or no text, matched');
 
     // Unit: the layout planner with options.
@@ -499,6 +504,12 @@ try {
     storageViewExpect(str_contains($sql, 'LOWER(`v`.`c1`) COLLATE utf8mb4_bin LIKE ? ESCAPE \'!\'') && str_contains($sql, ' and `v`.`c1` LIKE ? ESCAPE \'!\''),
         'the prefix filter on an indexed string has no index range: ' . $sql);
     storageViewExpect($bindings === ['active', 'oak!_%', 'oak!_%', '+chair*', '% chair%', '% sku 0001%', '% ab%'], 'the MySQL bindings are wrong: ' . json_encode($bindings));
+    // «ё» may be two characters: the range of the index ends with the first «е», the folded LIKE holds the whole prefix.
+    $yo = (new StorageViewQueryCompiler([3, 84]))->compile($mysql, $view, $compileFields,
+        ['filters' => ['title' => ['operator' => 'starts_with', 'value' => StorageViewQueryCompiler::lower('Пчёлка')]], 'search' => null, 'sort' => [], 'include_archived' => true]);
+    storageViewExpect($yo !== null && $yo->filtered()->getBindings() === ['пчелка%', 'пче%'], 'the range of a prefix with «ё» is wrong');
+    // A row is folded only for an asked text with «е»: no other meets «ё».
+    storageViewExpect(substr_count($yo->filtered()->toSql(), 'REPLACE(') === 2 && !str_contains($sql, 'REPLACE('), 'rows are folded for a text without «е»');
     $short = (new StorageViewQueryCompiler([3, 84]))->compile($mysql, $view, $compileFields, ['filters' => [], 'search' => 'ab', 'sort' => [], 'include_archived' => true]);
     storageViewExpect($short !== null, 'a short term search was not compiled');
     $shortSql = $short->filtered()->toSql();

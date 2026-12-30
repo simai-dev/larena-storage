@@ -14,7 +14,7 @@ use WeakMap;
  * a storage's витрина, with the semantics of StorageRecordQueryMatcher:
  *
  * - eq/in, gt/gte/lt/lte/between compare the typed column; a NULL never matches, but a boolean's `in` that asks for it;
- * - contains/starts_with compare the lowercased column (Unicode, as mb_strtolower)
+ * - contains/starts_with compare the folded column (lowercased as mb_strtolower, «ё» read as «е»: lower())
  *   with a LIKE whose wildcards in the value are escaped;
  * - choices match through EXISTS on the side table;
  * - search looks in the search table's `search_text`, the words of the
@@ -56,6 +56,8 @@ final class StorageViewQueryCompiler
     /** The sort key of an admin list by creation time (the `created_at` column of an admin row). */
     public const SORT_CREATED_AT = '_created_at';
     private const ESCAPE = '!';
+    /** «ё» as one character and as «е» with a combining diaeresis. */
+    private const YO = ["\u{0451}", "\u{0435}\u{0308}"];
     private const STRING_KINDS = ['string', 'text'];
     private const SCALAR_KINDS = ['string', 'text', 'integer', 'number', 'percent', 'date', 'datetime', 'boolean', 'choice', 'user', 'file', 'relation', 'record', 'lookup', 'color', 'phone', 'url', 'email', 'ru.inn'];
     private const STATE_ACTIVE = 'active';
@@ -144,14 +146,17 @@ final class StorageViewQueryCompiler
                 $needsLower = true;
                 $pattern = ($operator === 'contains' ? '%' : '') . self::escapeLike($filter['value']) . '%';
                 $sql = $mysql
-                    ? 'LOWER(' . $connection->getQueryGrammar()->wrap($name) . ') COLLATE utf8mb4_bin LIKE ? ESCAPE \'' . self::ESCAPE . '\''
+                    ? self::mysqlLower($connection->getQueryGrammar()->wrap($name), $pattern) . ' COLLATE utf8mb4_bin LIKE ? ESCAPE \'' . self::ESCAPE . '\''
                     : self::SQLITE_LOWER . '(' . $connection->getQueryGrammar()->wrap($name) . ') LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
                 $conditions[] = static fn (Builder $where): Builder => $where->whereRaw($sql, [$pattern]);
                 if ($mysql && $operator === 'starts_with' && $column->indexed) {
-                    // The column's collation folds case, so a plain prefix LIKE reads a range of its index;
-                    // the lowercased binary LIKE above keeps the result exact.
+                    // The column's collation folds case and «ё», so a plain prefix LIKE reads a range of its index;
+                    // the folded binary LIKE above keeps the result exact. «ё» may be written as two characters, and a
+                    // LIKE goes character by character: the range ends with the first «е», after which either may stand.
+                    $cut = strpos($pattern, 'е');
+                    $prefix = $cut === false ? $pattern : substr($pattern, 0, $cut + strlen('е')) . '%';
                     $range = $connection->getQueryGrammar()->wrap($name) . ' LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
-                    $conditions[] = static fn (Builder $where): Builder => $where->whereRaw($range, [$pattern]);
+                    $conditions[] = static fn (Builder $where): Builder => $where->whereRaw($range, [$prefix]);
                 }
                 continue;
             }
@@ -215,7 +220,7 @@ final class StorageViewQueryCompiler
                 }
                 $wrapped = $connection->getQueryGrammar()->wrap($alias . '.' . $column->column);
                 $likes[] = $mysql
-                    ? 'LOWER(' . $wrapped . ') COLLATE utf8mb4_bin LIKE ? ESCAPE \'' . self::ESCAPE . '\''
+                    ? self::mysqlLower($wrapped, self::lower($value)) . ' COLLATE utf8mb4_bin LIKE ? ESCAPE \'' . self::ESCAPE . '\''
                     : self::SQLITE_LOWER . '(' . $wrapped . ') LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
             }
             if ($likes === []) {
@@ -248,7 +253,7 @@ final class StorageViewQueryCompiler
             } else {
                 $searchTable = StorageViewNaming::searchTable($table);
                 $column = $connection->getQueryGrammar()->wrap('s.search_text');
-                $like = $column . ($mysql ? ' COLLATE utf8mb4_bin' : '') . ' LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
+                $like = static fn (string $pattern): string => self::sqlFolded($column, $pattern) . ($mysql ? ' COLLATE utf8mb4_bin' : '') . ' LIKE ? ESCAPE \'' . self::ESCAPE . '\'';
                 $patterns = array_map(StorageViewSearch::likePattern(...), $terms);
                 $searchCheck = static function (Builder $where) use ($alias, $searchTable, $like, $patterns, $slotId): void {
                     $where->whereExists(static function (Builder $exists) use ($alias, $searchTable, $like, $patterns, $slotId): void {
@@ -259,7 +264,7 @@ final class StorageViewQueryCompiler
                             $exists->where('s.slot_id', '=', $slotId);
                         }
                         foreach ($patterns as $pattern) {
-                            $exists->whereRaw($like, [$pattern]);
+                            $exists->whereRaw($like($pattern), [$pattern]);
                         }
                     });
                 };
@@ -275,7 +280,7 @@ final class StorageViewQueryCompiler
                                     $matched->where('s.slot_id', '=', $slotId);
                                 }
                                 foreach ($patterns as $pattern) {
-                                    $matched->whereRaw($like, [$pattern]);
+                                    $matched->whereRaw($like($pattern), [$pattern]);
                                 }
                             });
                         };
@@ -347,9 +352,31 @@ final class StorageViewQueryCompiler
         return str_replace([self::ESCAPE, '%', '_'], [self::ESCAPE . self::ESCAPE, self::ESCAPE . '%', self::ESCAPE . '_'], $value);
     }
 
+    /** A text as contains and starts_with compare it: lowercased, «ё» (one character or «е» with a diaeresis) as «е». */
     public static function lower(string $value): string
     {
-        return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+        return self::folded(function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value));
+    }
+
+    /** A lowercased text with «ё» read as «е». */
+    public static function folded(string $lowercased): string
+    {
+        return str_replace(self::YO, 'е', $lowercased);
+    }
+
+    /** lower() of a wrapped column in MySQL, for a comparison with a folded pattern. */
+    private static function mysqlLower(string $wrapped, string $pattern): string
+    {
+        return self::sqlFolded('LOWER(' . $wrapped . ')', $pattern);
+    }
+
+    /**
+     * folded() of a lowercased expression, in MySQL and SQLite alike, for a comparison with a folded pattern: one without
+     * «е» meets no «ё», and its rows are spared the work.
+     */
+    public static function sqlFolded(string $sql, string $pattern): string
+    {
+        return !str_contains($pattern, 'е') ? $sql : array_reduce(self::YO, static fn (string $sql, string $yo): string => 'REPLACE(' . $sql . ", '" . $yo . "', 'е')", $sql);
     }
 
     /** @return array{0: int, 1: int} */
@@ -385,7 +412,7 @@ final class StorageViewQueryCompiler
         };
     }
 
-    /** SQLite's lower() folds ASCII only; the list folds as mb_strtolower does. */
+    /** SQLite's lower() folds ASCII only; the list folds as lower() above does. */
     private function registerLower(Connection $connection): void
     {
         foreach ([$connection->getPdo(), $connection->getReadPdo()] as $pdo) {

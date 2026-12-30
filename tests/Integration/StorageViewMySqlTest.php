@@ -194,7 +194,7 @@ try {
     };
     storageViewExpect($find('chair') === $sorted([$items[0], $items[2]]), 'a word prefix on MySQL does not find Chair and Chairs only: ' . json_encode($find('chair')));
     storageViewExpect($find('CHAI') === $sorted([$items[0], $items[2]]), 'a prefix is not case-insensitive on MySQL');
-    storageViewExpect($find('ёлк') === [$items[3]] && $find('елк') === [], 'Cyrillic is not matched exactly (ё is not е)');
+    storageViewExpect($find('ёлк') === [$items[3]] && $find('елк') === [$items[3]] && $find("е\u{0308}лк") === [$items[3]], '«е» does not find «ё»');
     storageViewExpect($find('cafe') === [] && $find('café') === [$items[4]], 'an accent is folded by the collation instead of matched exactly');
     storageViewExpect($find('ch') === $sorted([$items[0], $items[2]]), 'a two-letter term is not a word prefix');
     storageViewExpect($find('hair') === [] && $find('armch') === [$items[1]], 'a term inside a word matched, or a word prefix did not');

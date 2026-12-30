@@ -374,6 +374,14 @@ final class StorageSchemaPropertyViewPort extends PropertyViewPort
             : null;
     }
 
+    /** The record a field of a package's schema points to: on its schema's page, for who may read that schema's records. */
+    protected function relatedSchemaHref(string $schemaId, string $recordId, string $actor): ?string
+    {
+        $href = $this->relatedHref($schemaId, $recordId);
+
+        return $href !== null && $this->records->shows($actor, 'storage.record.read', $schemaId) ? $href : null;
+    }
+
     /** «Show all» of a related group: the related schema's page, its pointing field filtered to the record after «#». */
     protected function relatedListHref(string $collection, string $field, string $recordId): ?string
     {

@@ -1899,10 +1899,10 @@ final readonly class StorageSectionController
             return self::portAnswer(['answer' => 'refused', 'reason' => 'sequence_invalid']);
         }
         $query = is_array($payload['query'] ?? null) ? $payload['query'] : [];
-        $search = is_string($query['search'] ?? null) ? mb_strtolower(trim($query['search'])) : '';
+        $search = is_string($query['search'] ?? null) ? StorageSectionGateway::searchable(trim($query['search'])) : '';
         $all = $this->schemaRecords($selected, $configure, $migrate);
         $records = array_values(array_filter($all, static fn (array $record): bool => $search === ''
-            || str_contains(mb_strtolower($record['label'].' '.$record['key']), $search)));
+            || str_contains(StorageSectionGateway::searchable($record['label'].' '.$record['key']), $search)));
         $types = [];
         foreach (array_keys((array) $this->translator->get('larena-storage::admin.section.types')) as $type) {
             $types[] = ['value' => (string) $type, 'label' => $this->copy('types.'.$type)];

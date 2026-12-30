@@ -464,6 +464,15 @@ try {
     $over = $on('view.open', ['key' => 'default', 'query' => ['saved_filter' => $set, 'filters_chosen' => ['sites'], 'filters' => $big['filters']]]);
     storageViewExpect($over['data']['echo']['saved_filter'] === $set && $over['data']['total'] === $opened['data']['total'], 'a view opens over the filter');
 
+    // A view whose filter was kept with «ё» finds both writings of the name, and is kept as it was typed.
+    $storage->create('client:yo', $clients, ['name' => 'ООО Василек', 'email' => 'yo@example.test', 'sites' => 1, 'note' => ''], $actor);
+    $kept = $raise('registration.client', 'view.save', ['key' => 'yo', 'label' => 'Васильки', 'query' => ['filters' => ['name' => ['operator' => 'contains', 'value' => 'Василёк']], 'per_page' => 20]]);
+    $stored = (string) json_encode($connection->table('larena_view_settings')->pluck('document')->map(static fn (string $document): mixed => json_decode($document, true))->all(), JSON_UNESCAPED_UNICODE);
+    storageViewExpect(str_contains($stored, '"Василёк"'), 'the kept filter is as typed');
+    $found = $names($raise('registration.client', 'view.open', ['key' => $kept['key']]));
+    sort($found);
+    storageViewExpect($found === ['АО Василёк', 'ООО Василек'], 'a kept filter with «ё»: ' . implode(', ', $found));
+
     echo "StorageSchemaScreensTest passed.\n";
 } finally {
     @unlink($path);

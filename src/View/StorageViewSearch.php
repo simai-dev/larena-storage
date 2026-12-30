@@ -10,6 +10,8 @@ namespace Larena\Storage\View;
  *
  * - a word is a run of letters, combining marks, digits and underscores; text is
  *   lowercased as mb_strtolower does;
+ * - «ё», one character or «е» with a diaeresis, is found by «е» and finds it: the
+ *   terms and the text are compared folded; the stored text keeps its letters;
  * - the search text of a record is the words of its searchable fields, each field
  *   a run of words separated by single spaces, the fields separated by the unit
  *   separator (so nothing matches across two fields), with a leading space;
@@ -19,7 +21,8 @@ namespace Larena\Storage\View;
  *   and "chairs", not "armchair"; `oak ch` finds "Oak Chair". Terms match in any
  *   order and in any searchable field.
  *
- * In SQL a term is `search_text LIKE '% <words>%'` (binary on MySQL, so exact). On
+ * In SQL a term is `search_text LIKE '% <words>%'` (folded, and binary on MySQL, so
+ * exact; the FULLTEXT index's collation tells «ё» from «е» no more than that). On
  * MySQL the FULLTEXT index (InnoDB's default parser, which splits the stored text
  * at the same places) finds the candidate records first, with `+word*` for the
  * longest word of the query that has at least innodb_ft_min_token_size characters
@@ -58,7 +61,7 @@ final class StorageViewSearch
         return $fields === [] ? null : ' ' . implode(' ' . self::FIELD_SEPARATOR . ' ', $fields);
     }
 
-    /** @return list<string> The lowercased words of a text. */
+    /** @return list<string> The lowercased words of a text, «ё» as it is. */
     public static function words(string $value): array
     {
         if (preg_match_all('/' . self::WORD . '/u', self::lower($value), $matches) === false) {
@@ -84,7 +87,7 @@ final class StorageViewSearch
         foreach ($parts as $part) {
             $words = self::words($part);
             if ($words !== []) {
-                $terms[implode(' ', $words)] = true;
+                $terms[StorageViewQueryCompiler::folded(implode(' ', $words))] = true;
             }
         }
 
@@ -122,7 +125,7 @@ final class StorageViewSearch
     }
 
     /**
-     * The match in PHP: every term at the start of a word of the search text.
+     * The match in PHP: every term (as terms() gives them) at the start of a word of the search text.
      *
      * @param list<string> $terms
      */
@@ -132,6 +135,7 @@ final class StorageViewSearch
         if ($terms === []) {
             return false;
         }
+        $text = $text === null ? null : StorageViewQueryCompiler::folded($text);
         foreach ($terms as $term) {
             if ($text === null || !str_contains($text, ' ' . $term)) {
                 return false;
