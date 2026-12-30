@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Closure;
 use InvalidArgumentException;
 use Larena\Admin\Runtime\AdminDataviewCells;
 use Larena\Property\Contracts\PropertyFieldDefinition;
@@ -25,7 +26,7 @@ use Larena\Property\Runtime\PropertyTypeRegistry;
 final readonly class StorageCsvExportRows
 {
     public const BOM = "\u{FEFF}";
-    private const RELATIVE_DATE_OPERATORS = ['today', 'week', 'month'];
+    private const RELATIVE_DATE_OPERATORS = DataviewDateFilter::OPERATORS;
 
     private PropertyDisplayProjector $projector;
 
@@ -105,9 +106,11 @@ final readonly class StorageCsvExportRows
      * (a relative date range) refuses the query instead of exporting more than the list shows.
      *
      * @param list<string> $known
+     * @param (Closure(array<string, array<string, mixed>>): array<string, array<string, mixed>>)|null $conditions the list's own
+     *     reading of its filters (relative dates as days, kinds of files as files); what it cannot read it throws
      * @return array{search: string, filters: array<string, array<string, mixed>>, sort: list<array{field: string, direction: string}>}
      */
-    public static function query(mixed $raw, array $known): array
+    public static function query(mixed $raw, array $known, ?Closure $conditions = null): array
     {
         $query = is_string($raw) && strlen($raw) <= 65_536 ? json_decode($raw, true) : (is_array($raw) ? $raw : null);
         $query = is_array($query) ? $query : [];
@@ -121,7 +124,10 @@ final readonly class StorageCsvExportRows
             if (!is_string($key) || !in_array($key, $known, true) || !is_array($value) || $value === []) {
                 throw new InvalidArgumentException('storage_export_filter_invalid');
             }
-            $filters[$key] = self::filter($value);
+            $filters[$key] = $conditions === null ? self::filter($value) : $value;
+        }
+        if ($conditions !== null && $filters !== []) {
+            $filters = $conditions($filters);
         }
         $sort = [];
         foreach (is_array($query['sort'] ?? null) && array_is_list($query['sort']) ? array_slice($query['sort'], 0, 3) : [] as $entry) {

@@ -46,6 +46,7 @@ try {
     $views = $runtime['views'];
     $verifier = new StorageViewShapeVerifier($ddl);
     storageViewCreatedAtChecks($connection, $ddl, $workbench, $views, $scope, $actor);
+    storageViewFilterConditionChecks($workbench, $scope, $actor);
     $fields = [
         storageViewField('title', 10, 'string', ['max_length' => 200], true),
         storageViewField('qty', 20, 'integer'),

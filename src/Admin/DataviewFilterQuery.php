@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Illuminate\Contracts\Translation\Translator;
+
 /**
  * The data view's filter shape (simai.dataview-port: a field's filter is either a list of chosen
  * values or an {operator, value|values} object) translated into Storage record query filters,
@@ -13,12 +15,14 @@ namespace Larena\Storage\Admin;
  */
 final class DataviewFilterQuery
 {
-    /** Relative date ranges the list offers for date and datetime fields, resolved when the list is read. */
-    public const RELATIVE_DATE_OPERATORS = ['today', 'week', 'month'];
+    /** Relative date conditions of date and datetime fields, resolved when the list is read. */
+    public const RELATIVE_DATE_OPERATORS = DataviewDateFilter::OPERATORS;
+    /** Those of them that stand without a value. */
+    private const EARLIER_DATES = ['today' => true, 'week' => true, 'month' => true];
 
     /**
      * The operators each field type offers in the list toolbar: Storage's own, and for dates the
-     * relative ranges.
+     * relative ones; for files, their kinds.
      *
      * @param array<string,list<string>> $storageOperators
      * @return array<string,list<string>>
@@ -31,30 +35,53 @@ final class DataviewFilterQuery
             }
         }
 
+        if (isset($storageOperators['file'])) {
+            $storageOperators['file'] = [...$storageOperators['file'], FileKindFilter::OPERATOR];
+        }
+
         return $storageOperators;
     }
 
     /**
      * Filters of known fields in Storage's shape: a list of values means «any of» (in).
-     * Unknown fields and empty filters are rejected, unknown fields first.
+     * Unknown fields and filters that are none are rejected, unknown fields first. A condition with nothing chosen in it
+     * (no values, an empty value) is a field without one: it narrows nothing and is left out, named in `unset`.
      *
      * @param array<array-key,mixed> $chosen
      * @param list<string> $known the field keys the list may filter by
-     * @return array{filters:array<string,array<string,mixed>>,rejected:list<array-key>}
+     * @return array{filters:array<string,array<string,mixed>>,rejected:list<array-key>,unset:list<array-key>}
      */
     public static function fromDataview(array $chosen, array $known): array
     {
         $rejected = array_values(array_diff(array_keys($chosen), $known));
         $filters = [];
+        $unset = [];
         foreach (array_diff_key($chosen, array_flip($rejected)) as $key => $value) {
-            if (! is_array($value) || $value === []) {
+            if (! is_array($value)) {
                 $rejected[] = $key;
                 continue;
             }
-            $filters[(string) $key] = self::filter($value);
+            $filter = self::filter($value);
+            if ($value === [] || self::nothingChosen($filter)) {
+                $unset[] = $key;
+                continue;
+            }
+            $filters[(string) $key] = $filter;
         }
 
-        return ['filters' => $filters, 'rejected' => $rejected];
+        return ['filters' => $filters, 'rejected' => $rejected, 'unset' => $unset];
+    }
+
+    /** @param array<string,mixed> $filter in Storage's shape */
+    private static function nothingChosen(array $filter): bool
+    {
+        if (array_key_exists('values', $filter)) {
+            return $filter['values'] === [] || (($filter['operator'] ?? null) === 'between' && is_array($filter['values'])
+                && array_filter($filter['values'], static fn (mixed $end): bool => $end !== '' && $end !== null) === []);
+        }
+
+        return array_key_exists('value', $filter) && in_array($filter['value'], ['', null], true)
+            && ! in_array($filter['operator'] ?? null, ['empty', 'not_empty', ...array_keys(self::EARLIER_DATES)], true);
     }
 
     /**
@@ -93,6 +120,45 @@ final class DataviewFilterQuery
 
         return ['filters_chosen' => array_values(array_unique(array_intersect(array_filter($fields, 'is_string'), $known))),
             'filters' => (object) $chosen];
+    }
+
+    /**
+     * The answer to a query with a condition the list cannot apply: the whole query is refused, in words that name the
+     * field and the condition. Rows read without the condition would look like the ones it found.
+     *
+     * @param list<array-key> $rejected the fields of those conditions
+     * @param array<array-key,mixed> $chosen the conditions as asked
+     * @param array<array-key,array<string,mixed>> $fields the list's fields
+     * @return array{answer:'refused',reason:string,fields:list<string>,message:string}
+     */
+    public static function refused(array $rejected, array $chosen, array $fields, Translator $translator): array
+    {
+        $labels = array_column($fields, 'label', 'key');
+        $named = [];
+        foreach (array_slice(array_values(array_unique($rejected)), 0, 8) as $key) {
+            $label = is_string($labels[$key] ?? null) && $labels[$key] !== '' ? $labels[$key] : (string) $key;
+            $words = self::words($chosen[$key] ?? null, $translator);
+            $named[] = $translator->get('larena-storage::admin.section.filter_quoted', ['condition' => $words === '' ? $label : $label.': '.$words]);
+        }
+
+        return ['answer' => 'refused', 'reason' => 'filters_invalid', 'fields' => array_map('strval', array_values(array_unique($rejected))),
+            'message' => $translator->choice('larena-storage::admin.section.filter_not_applied', count($named), ['conditions' => implode(', ', $named)])];
+    }
+
+    /** A condition in words, as the filter window names it; none for one the list has never heard of. */
+    private static function words(mixed $filter, Translator $translator): string
+    {
+        $operator = is_array($filter) ? ($filter['operator'] ?? 'in') : null;
+        $value = is_array($filter) ? ($filter['value'] ?? null) : null;
+        $name = $operator === 'period' ? (is_string($value) ? $value : null) : $operator;
+        if (! is_string($name) || preg_match('/\A[a-z][a-z0-9_-]{0,30}\z/', $name) !== 1) {
+            return '';
+        }
+        $key = 'larena-storage::admin.section.filter_conditions.'.$name;
+        $words = in_array($operator, ['last_days', 'next_days'], true)
+            ? $translator->choice($key, is_numeric($value) ? (int) $value : 0) : $translator->get($key);
+
+        return is_string($words) && $words !== $key ? $words : '';
     }
 
     /**
@@ -147,6 +213,8 @@ final class DataviewFilterQuery
             if (! array_key_exists('values', $value) && is_array($value['value'] ?? null) && array_is_list($value['value'])) {
                 $value['values'] = $value['value'];
             }
+            unset($value['value']);
+        } elseif ($operator === FileKindFilter::OPERATOR) {
             unset($value['value']);
         } elseif (is_string($operator) && ! in_array($operator, self::RELATIVE_DATE_OPERATORS, true)) {
             if (! array_key_exists('value', $value) && is_array($value['values'] ?? null) && count($value['values']) === 1

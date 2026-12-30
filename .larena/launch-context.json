@@ -674,7 +674,11 @@
     "tests/Support/schema-list-scope-cases.php",
     "tests/Integration/RecordRestListInBodyTest.php",
     "src/FirstRun/MainSiteSections.php",
-    "tests/Integration/VersionedStorageRecordListTest.php"
+    "tests/Integration/VersionedStorageRecordListTest.php",
+    "src/Admin/DataviewDateFilter.php",
+    "tests/Unit/DataviewDateFilterTest.php",
+    "tests/fixtures/date-conditions.json",
+    "src/View/StorageRecordQueryMatcher.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

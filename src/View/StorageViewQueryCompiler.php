@@ -13,7 +13,7 @@ use WeakMap;
  * Compiles a normalized record list query (filters, search, sort, archived) onto
  * a storage's витрина, with the semantics of StorageRecordQueryMatcher:
  *
- * - eq/in, gt/gte/lt/lte/between compare the typed column; a NULL never matches;
+ * - eq/in, gt/gte/lt/lte/between compare the typed column; a NULL never matches, but a boolean's `in` that asks for it;
  * - contains/starts_with compare the lowercased column (Unicode, as mb_strtolower)
  *   with a LIKE whose wildcards in the value are escaped;
  * - choices match through EXISTS on the side table;
@@ -138,7 +138,7 @@ final class StorageViewQueryCompiler
             $operator = $filter['operator'];
             $string = in_array($type, self::STRING_KINDS, true);
             if (in_array($operator, ['contains', 'starts_with'], true)) {
-                if (!$string || !is_string($filter['value'] ?? null)) {
+                if ((!$string && $type !== 'url') || !is_string($filter['value'] ?? null)) {
                     return null;
                 }
                 $needsLower = true;
@@ -156,6 +156,17 @@ final class StorageViewQueryCompiler
                 continue;
             }
             $values = array_key_exists('values', $filter) ? $filter['values'] : [$filter['value'] ?? null];
+            // «Да / Нет» asked for the records without a value too: SQL's IN never finds a NULL.
+            if ($type === 'boolean' && $operator === 'in' && in_array(null, $values, true)) {
+                $chosen = array_values(array_unique(array_map('intval', array_filter($values, 'is_bool'))));
+                $conditions[] = static fn (Builder $where): Builder => $where->where(static function (Builder $any) use ($name, $chosen): void {
+                    $any->whereNull($name);
+                    if ($chosen !== []) {
+                        $any->orWhereIn($name, $chosen);
+                    }
+                });
+                continue;
+            }
             $converted = [];
             foreach ($values as $value) {
                 $cell = self::cell($type, $value);

@@ -246,8 +246,7 @@ final readonly class StorageWorkbenchDataviewPort
             $known[$field['key']] = true;
         }
         // The data view's filters in Storage's shape, each checked against its field type's operators;
-        // relative date ranges (today, week, month) become dates. A filter that does not fit is
-        // dropped and reported, as on the Larena CMS list.
+        // relative dates become days. A filter that does not fit refuses the list, in words.
         ['filters' => $translated, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, array_keys($known));
         // A file field filtered by kinds of files filters by the files of those kinds.
         ['filters' => $translated, 'kinds' => $kinds] = (new FileKindFilter(DB::connection()))->translate($translated,
@@ -255,12 +254,14 @@ final readonly class StorageWorkbenchDataviewPort
         $filters = [];
         foreach ($translated as $key => $filter) {
             try {
-                $filters += $this->lists->queryFilters($structure, [$key => $filter]);
+                $filters += $this->lists->queryFilters($structure, [$key => $filter], $asked['context'] ?? null);
             } catch (InvalidArgumentException) {
                 $rejected[] = $key;
             }
         }
-        $rejected = array_map('strval', $rejected);
+        if ($rejected !== []) {
+            return DataviewFilterQuery::refused($rejected, $chosen, $fields, $this->translator) + $echoSequence;
+        }
         $normalizedSort = [];
         foreach ($sort as $entry) {
             if (!is_array($entry) || !is_string($entry['key'] ?? null)
@@ -273,7 +274,7 @@ final readonly class StorageWorkbenchDataviewPort
         // A board's window names its lane field; the page window of a list ({cursor, limit}) is not a board.
         $window = $asked['window'] ?? null;
         if (is_array($window) && array_key_exists('lanes', $window)) {
-            return $this->board($actor, $scope, $structureId, $structure, $fields, $window, $filters, $rejected, $search, $normalizedSort, $archived,
+            return $this->board($actor, $scope, $structureId, $structure, $fields, $window, $filters, $search, $normalizedSort, $archived,
                 $chosen, $sort, $echoSequence, $savedViewId);
         }
         $read = fn (array $filters): array => $this->gateway->snapshot($actor, $scope, [
@@ -295,12 +296,9 @@ final readonly class StorageWorkbenchDataviewPort
                 $state = $firstPage;
             }
         }
-        // A value Storage refuses (a malformed date, a foreign record) must not take the list down:
-        // the list is shown without the filters and says so.
+        // A value Storage refuses (a malformed date, a foreign record): the rows without the filters are not the answer.
         if (($state['status'] ?? null) === 'rejected' && $filters !== []) {
-            $rejected = array_values(array_unique([...$rejected, ...array_keys($filters)]));
-            $filters = [];
-            $state = $read([]);
+            return DataviewFilterQuery::refused(array_keys($filters), $chosen, $fields, $this->translator) + $echoSequence;
         }
         if (($state['status'] ?? null) !== 'ok') {
             return ['answer' => in_array($state['status'] ?? null, ['denied', 'rejected'], true) ? 'refused' : 'unavailable',
@@ -383,7 +381,7 @@ final readonly class StorageWorkbenchDataviewPort
                     && ($selected['archived'] ?? false) !== true,
                 '/admin/storage/'.rawurlencode($structureId).'/settings',
             ),
-            'echo' => self::echoed(DataviewFilterQuery::echoed($asked, $chosen, $filters, array_map('strval', array_keys($known))), $kinds) + ['filters_rejected' => $rejected,
+            'echo' => self::echoed(DataviewFilterQuery::echoed($asked, $chosen, $filters, array_map('strval', array_keys($known))), $kinds) + ['filters_rejected' => [],
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage,
                 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
@@ -401,20 +399,20 @@ final readonly class StorageWorkbenchDataviewPort
      */
     private static function echoed(array $echo, array $kinds): array
     {
-        return is_array($echo['filters']) ? ['filters' => FileKindFilter::echoKinds($echo['filters'], $kinds)] + $echo : $echo;
+        return is_array($echo['filters']) ? ['filters' => FileKindFilter::echoKinds($echo['filters'], $kinds, $echo['filters_chosen'])] + $echo : $echo;
     }
 
     /**
      * A board's window (simai.view-config/1 §3): every lane's first records and totals in one answer, or one lane
      * further from its cursor. The list's filters, search, sort and archived records cut every lane.
      *
-     * @param list<array<string,mixed>> $fields @param array<string,mixed> $filters @param list<string> $rejected
+     * @param list<array<string,mixed>> $fields @param array<string,mixed> $filters
      * @param list<array{field:string,direction:string}> $normalizedSort @param array<string,mixed> $chosen
      * @param array<mixed> $sort @param array<string,int> $echoSequence @param array<array-key,mixed> $window
      * @return array<string,mixed>
      */
     private function board(string $actor, string $scope, string $structureId, StorageWorkbenchStructure $structure, array $fields, array $window,
-        array $filters, array $rejected, string $search, array $normalizedSort, bool $archived, array $chosen, array $sort, array $echoSequence,
+        array $filters, string $search, array $normalizedSort, bool $archived, array $chosen, array $sort, array $echoSequence,
         ?string $savedViewId = null): array
     {
         if (!$this->storage instanceof StorageWorkbenchBoard) {
@@ -453,7 +451,7 @@ final readonly class StorageWorkbenchDataviewPort
             'lanes' => $board['lanes'],
             'total' => array_sum(array_column($board['lanes'], 'total')),
             'columns' => $this->views->columns($fields, []),
-            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, $filters), 'filters_rejected' => $rejected,
+            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, $filters), 'filters_rejected' => [],
                 'search' => $search, 'sort' => $sort, 'include_archived' => $archived, 'window' => $window],
             ...$this->views->viewState($actor, $scope, $structure->structureId),
             'capabilities' => $this->capabilities($actor),
@@ -554,23 +552,27 @@ final readonly class StorageWorkbenchDataviewPort
         // The same translation the list's queries use: a filter that does not fit refuses the action
         // instead of archiving a wider set than the person saw.
         $known = array_column($this->views->shownFields($structure), 'key');
-        ['filters' => $translated, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, $known);
+        ['filters' => $translated, 'rejected' => $rejected, 'unset' => $unset] = DataviewFilterQuery::fromDataview($chosen, $known);
         ['filters' => $translated] = (new FileKindFilter(DB::connection()))->translate($translated,
             array_column(array_filter($this->views->shownFields($structure), static fn (array $field): bool => ($field['type'] ?? null) === 'file'), 'key'));
         $filters = [];
         foreach ($translated as $key => $filter) {
             try {
-                $filters += $this->lists->queryFilters($structure, [$key => $filter]);
+                $filters += $this->lists->queryFilters($structure, [$key => $filter], $payload['context'] ?? null);
             } catch (InvalidArgumentException) {
                 $rejected[] = $key;
             }
         }
-        if ($rejected !== []) {
+        // An empty condition is none for the list, but an action asks for no guess.
+        if ($rejected !== [] || $unset !== []) {
             return ['answer' => 'refused', 'reason' => 'filters_invalid'];
         }
         // The number the person confirmed must still be the number under the filter; if not, the answer says how many now.
-        $now = $this->answer($actor, $scope, $structureId, ['filters' => $chosen, 'search' => $search, 'page' => 1, 'per_page' => 1, 'count' => 'exact'], null);
-        if (($now['answer'] ?? null) === 'applied' && $now['data']['total'] !== $total) {
+        $now = $this->answer($actor, $scope, $structureId, ['filters' => $chosen, 'search' => $search, 'page' => 1, 'per_page' => 1, 'count' => 'exact', 'context' => $payload['context'] ?? null], null);
+        if (($now['answer'] ?? null) !== 'applied') {
+            return ['answer' => 'refused', 'reason' => 'filters_invalid'];
+        }
+        if ($now['data']['total'] !== $total) {
             return ['answer' => 'conflict', 'reason' => 'count_changed', 'current_total' => $now['data']['total']];
         }
         $receipt = $this->gateway->dispatch($actor, $scope, 'record.bulk_archive_matching', [

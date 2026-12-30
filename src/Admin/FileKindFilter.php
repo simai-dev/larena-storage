@@ -9,16 +9,20 @@ use Throwable;
 
 /**
  * A list filter on a file field by the kind of file (Framework file filter, owner-approved 2026-10-15): the
- * table sends image | document | archive | other with the operator «in». Storage filters a file field by the
+ * table sends image | document | table | archive | other with the operator «kind_in», earlier with «in». Storage filters a file field by the
  * files it names, so the kinds become the logical refs of the files of those kinds (by their mime type).
  */
 final readonly class FileKindFilter
 {
-    public const KINDS = ['image', 'document', 'archive', 'other'];
+    public const OPERATOR = 'kind_in';
+    public const KINDS = ['image', 'document', 'table', 'archive', 'other'];
 
-    private const DOCUMENT = ['application/pdf', 'application/rtf', 'application/msword', 'application/vnd.ms-excel',
+    private const DOCUMENT = ['application/pdf', 'application/rtf', 'application/msword',
         'application/vnd.ms-powerpoint', 'application/json', 'application/xml'];
     private const DOCUMENT_PREFIXES = ['text/', 'application/vnd.openxmlformats-officedocument.', 'application/vnd.oasis.opendocument.'];
+    private const TABLE = ['text/csv', 'text/tab-separated-values', 'application/csv', 'application/vnd.ms-excel',
+        'application/vnd.oasis.opendocument.spreadsheet'];
+    private const TABLE_PREFIXES = ['application/vnd.openxmlformats-officedocument.spreadsheetml.', 'application/vnd.ms-excel.'];
     private const ARCHIVE = ['application/zip', 'application/x-zip-compressed', 'application/x-7z-compressed', 'application/x-rar-compressed',
         'application/vnd.rar', 'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/x-bzip2', 'application/x-xz'];
 
@@ -32,6 +36,7 @@ final readonly class FileKindFilter
         return match (true) {
             str_starts_with($mime, 'image/') => 'image',
             in_array($mime, self::ARCHIVE, true) => 'archive',
+            in_array($mime, self::TABLE, true) || array_filter(self::TABLE_PREFIXES, static fn (string $prefix): bool => str_starts_with($mime, $prefix)) !== [] => 'table',
             in_array($mime, self::DOCUMENT, true) || array_filter(self::DOCUMENT_PREFIXES, static fn (string $prefix): bool => str_starts_with($mime, $prefix)) !== [] => 'document',
             default => 'other',
         };
@@ -56,9 +61,9 @@ final readonly class FileKindFilter
         $kinds = [];
         foreach ($filters as $key => $filter) {
             $values = $filter['values'] ?? null;
-            if (in_array($key, $fileFields, true) && ($filter['operator'] ?? null) === 'in' && is_array($values) && self::names($values)) {
+            if (in_array($key, $fileFields, true) && in_array($filter['operator'] ?? null, ['in', self::OPERATOR], true) && is_array($values) && self::names($values)) {
                 $kinds[$key] = array_values(array_map('strval', $values));
-                $filters[$key]['values'] = $this->refs($kinds[$key]);
+                $filters[$key] = ['operator' => 'in', 'values' => $this->refs($kinds[$key])];
             }
         }
 
@@ -70,13 +75,14 @@ final readonly class FileKindFilter
      *
      * @param array<string,mixed> $echo
      * @param array<string,list<string>> $kinds
+     * @param array<array-key,mixed> $asked the conditions as they were chosen
      * @return array<string,mixed>
      */
-    public static function echoKinds(array $echo, array $kinds): array
+    public static function echoKinds(array $echo, array $kinds, array $asked = []): array
     {
         foreach ($kinds as $key => $chosen) {
             if (is_array($echo[$key] ?? null) && array_key_exists('values', $echo[$key])) {
-                $echo[$key]['values'] = $chosen;
+                $echo[$key] = ['operator' => is_array($asked[$key] ?? null) ? $asked[$key]['operator'] ?? 'in' : 'in', 'values' => $chosen];
             } elseif (array_key_exists($key, $echo)) {
                 $echo[$key] = $chosen;
             }

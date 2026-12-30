@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Larena\Storage\Admin;
 
 use Illuminate\Container\Container;
-use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
 use Larena\Access\Runtime\ShownRight;
@@ -739,11 +739,13 @@ final readonly class DataviewListPreferences
 
     /**
      * Filters from the list toolbar: up to 8 fields, each with one operator. The operators follow the
-     * field type; relative date ranges are resolved here, and every value is validated again by Storage.
+     * field type; relative dates and the days of a date-time are resolved here ({@see DataviewDateFilter}), and every
+     * value is validated again by Storage.
      *
-     * @return array<string,array{operator:string,value?:string,values?:list<string>}>
+     * @param mixed $context the request's {timeZone, weekStart}, when it sent them
+     * @return array<string,array{operator:string,value?:string,values?:list<string|bool|null>}>
      */
-    public function queryFilters(StorageWorkbenchStructure $structure, mixed $filters): array
+    public function queryFilters(StorageWorkbenchStructure $structure, mixed $filters, mixed $context = null): array
     {
         if ($filters === null || $filters === []) {
             return [];
@@ -754,22 +756,29 @@ final readonly class DataviewListPreferences
         $types = array_column($structure->fields, 'type', 'key');
         $operators = $this->filterOperators();
         $normalized = [];
+        $dates = null;
         foreach ($filters as $field => $filter) {
             $type = is_string($field) ? ($types[$field] ?? null) : null;
             $operator = is_array($filter) ? ($filter['operator'] ?? null) : null;
             if ($type === null || ! is_string($operator) || ! in_array($operator, $operators[$type] ?? [], true)) {
                 throw new InvalidArgumentException('dataview_list_filter_invalid');
             }
-            if (in_array($operator, ['today', 'week', 'month'], true)) {
-                $today = Date::now($this->siteTimeZone())->startOfDay();
-                [$from, $to] = match ($operator) {
-                    'today' => [$today, $today->copy()],
-                    'week' => [$today->copy()->startOfWeek(), $today->copy()->endOfWeek()],
-                    'month' => [$today->copy()->startOfMonth(), $today->copy()->endOfMonth()],
-                };
-                $normalized[$field] = $type === 'datetime'
-                    ? ['operator' => 'between', 'values' => [$from->format('Y-m-d').'T00:00:00', $to->format('Y-m-d').'T23:59:59']]
-                    : ['operator' => 'between', 'values' => [$from->format('Y-m-d'), $to->format('Y-m-d')]];
+            if (DataviewDateFilter::reads($type, $filter)) {
+                $normalized[$field] = ($dates ??= DataviewDateFilter::of($context, $this->siteTimeZone()))->condition($type, $filter);
+
+                continue;
+            }
+            if ($type === 'file' && $operator === FileKindFilter::OPERATOR) {
+                if (! FileKindFilter::names($filter['values'] ?? null)) {
+                    throw new InvalidArgumentException('dataview_list_filter_invalid');
+                }
+                $normalized[$field] = ['operator' => 'in',
+                    'values' => (new FileKindFilter(DB::connection()))->refs(array_values(array_map('strval', $filter['values'])))];
+
+                continue;
+            }
+            if ($type === 'boolean' && $operator === 'in') {
+                $normalized[$field] = ['operator' => 'in', 'values' => self::booleans($filter['values'] ?? null)];
 
                 continue;
             }
@@ -787,6 +796,25 @@ final readonly class DataviewListPreferences
         }
 
         return $normalized;
+    }
+
+    /** @return list<bool|null> what a «Да / Нет» field is asked for; null: not set */
+    private static function booleans(mixed $values): array
+    {
+        if (! is_array($values) || $values === []) {
+            throw new InvalidArgumentException('dataview_list_filter_invalid');
+        }
+        $read = [];
+        foreach ($values as $value) {
+            $read[] = match ($value) {
+                true, 'true' => true,
+                false, 'false' => false,
+                null, 'null' => null,
+                default => throw new InvalidArgumentException('dataview_list_filter_invalid'),
+            };
+        }
+
+        return $read;
     }
 
     private function columnsKey(string $scope, string $structureId): string

@@ -243,21 +243,30 @@ final class StoragePropertyViewPort extends PropertyViewPort
         } catch (Throwable) {
             return ['answer' => 'refused', 'reason' => 'access_denied'];
         }
-        // As the list reads it: hidden fields filter and sort nothing; a filter that does not fit is dropped.
+        // As the list reads it: hidden fields filter and sort nothing; a filter that does not fit refuses.
         $known = [];
         foreach ($structure->fields as $field) {
             if (is_string($field['key'] ?? null) && ($field['hidden'] ?? false) !== true) {
                 $known[$field['key']] = true;
             }
         }
-        $filters = DataviewFilterQuery::fromDataview($chosen, array_keys($known))['filters'];
+        ['filters' => $filters, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, array_keys($known));
+        if ($rejected !== []) {
+            return ['answer' => 'refused', 'reason' => 'filters_invalid'];
+        }
+        $files = array_values(array_intersect(array_keys($filters),
+            array_column(array_filter($structure->fields, static fn (array $field): bool => ($field['type'] ?? null) === 'file'), 'key')));
+        if ($files !== []) {
+            ['filters' => $filters] = (new FileKindFilter(\Illuminate\Support\Facades\DB::connection()))->translate($filters, $files);
+        }
         $preferences = self::listPreferences();
         if ($preferences !== null) {
             $kept = [];
             foreach ($filters as $key => $filter) {
                 try {
-                    $kept += $preferences->queryFilters($structure, [$key => $filter]);
+                    $kept += $preferences->queryFilters($structure, [$key => $filter], $asked['context'] ?? null);
                 } catch (\InvalidArgumentException) {
+                    return ['answer' => 'refused', 'reason' => 'filters_invalid'];
                 }
             }
             $filters = $kept;

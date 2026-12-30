@@ -27,6 +27,11 @@ use Larena\Admin\Runtime\AdminLiveRegionPart;
 use Larena\Admin\Runtime\AdminSfElement;
 use Larena\Storage\Admin\Runtime\StorageJobsPanel;
 use Larena\Storage\Admin\Runtime\StorageLiveRegions;
+use Illuminate\Support\Facades\DB;
+use Larena\Storage\Admin\DataviewFilterQuery;
+use Larena\Storage\Admin\DataviewListPreferences;
+use Larena\Storage\Admin\FileKindFilter;
+use Larena\Storage\Contracts\StorageWorkbench;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -116,7 +121,8 @@ final readonly class StorageJobsController
         }
         try {
             $query = StorageCsvExportRows::query(is_string($raw) ? $raw : '',
-                StorageCsvExportRows::shownKeys($state['fields']));
+                StorageCsvExportRows::shownKeys($state['fields']),
+                fn (array $chosen): array => $this->conditions($request, $state['scope'], $structure, $chosen, json_decode((string) $raw, true)['context'] ?? null));
         } catch (InvalidArgumentException) {
             return $back->withErrors(['storage' => $this->copy('export_query_refused')]);
         }
@@ -127,6 +133,32 @@ final readonly class StorageJobsController
         return $ref === null
             ? $back->withErrors(['storage' => $this->copy('start_refused')])
             : $back->with('status', $this->copy('export_queued'));
+    }
+
+    /**
+     * The export's filters as the list reads them now: «this week» in the file is the week the person saw on screen.
+     *
+     * @param array<string,array<string,mixed>> $chosen
+     * @return array<string,array<string,mixed>>
+     */
+    private function conditions(Request $request, string $scope, string $structureId, array $chosen, mixed $context): array
+    {
+        try {
+            $structure = $this->container->make(StorageWorkbench::class)->readStructure($scope, $structureId, $this->actor($request));
+            $files = array_column(array_filter($structure->fields, static fn (array $field): bool => ($field['type'] ?? null) === 'file'), 'key');
+            ['filters' => $filters, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, array_map('strval', array_keys($chosen)));
+            if ($rejected === []) {
+                ['filters' => $filters] = (new FileKindFilter(DB::connection()))->translate($filters, $files);
+
+                return $this->container->make(DataviewListPreferences::class)->queryFilters($structure, $filters, $context);
+            }
+        } catch (InvalidArgumentException $refused) {
+            throw $refused;
+        } catch (Throwable) {
+            // Below: a file of other records than the list shows is never started.
+        }
+
+        throw new InvalidArgumentException('storage_export_filter_invalid');
     }
 
     /**

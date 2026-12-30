@@ -278,6 +278,9 @@ try {
     $expectTitles(['starts_at' => ['operator' => 'eq', 'value' => '2026-03-01T09:30']], ['Alpha'], 'datetime eq canonicalizes');
     $expectTitles(['starts_at' => ['operator' => 'between', 'values' => ['2026-06-15T18:00:00', '2026-12-31T23:59:59']]], ['Bravo', 'Charlie beta'], 'datetime between');
     $expectTitles(['active' => ['operator' => 'eq', 'value' => 'true']], ['Alpha', 'Charlie beta'], 'boolean eq');
+    $expectTitles(['active' => ['operator' => 'in', 'values' => [true, false]]], ['Alpha', 'Bravo', 'Charlie beta'], 'boolean in leaves out what is not set');
+    $expectTitles(['active' => ['operator' => 'in', 'values' => [null]]], ['Delta'], 'boolean in finds what is not set');
+    $expectTitles(['active' => ['operator' => 'in', 'values' => [false, null]]], ['Bravo', 'Delta'], 'boolean in, no or not set');
     $expectTitles(['status' => ['operator' => 'eq', 'value' => 'review']], ['Bravo'], 'choice eq');
     $expectTitles(['status' => ['operator' => 'in', 'values' => ['done', 'draft']]], ['Alpha', 'Charlie beta'], 'choice in');
     $expectTitles(['tags' => ['operator' => 'eq', 'value' => 'green']], ['Bravo', 'Charlie beta'], 'choices eq means contains');
@@ -299,7 +302,7 @@ try {
         );
     };
     foreach ([
-        ['active' => ['operator' => 'in', 'values' => [true]]],
+        ['active' => ['operator' => 'gt', 'value' => true]],
         ['title' => ['operator' => 'gt', 'value' => 'A']],
         ['qty' => ['operator' => 'contains', 'value' => '5']],
         ['status' => ['operator' => 'contains', 'value' => 'dr']],

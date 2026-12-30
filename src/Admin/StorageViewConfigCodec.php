@@ -109,7 +109,7 @@ final class StorageViewConfigCodec
             }
             $value = $condition['value'] ?? null;
             $filters[(string) $field] = ['operator' => $condition['operator']]
-                + (in_array($condition['operator'], ['in', 'between'], true) ? ['values' => is_array($value) ? array_values($value) : []]
+                + (in_array($condition['operator'], ['in', 'between', FileKindFilter::OPERATOR], true) ? ['values' => is_array($value) ? array_values($value) : []]
                     : (array_key_exists('value', $condition) ? ['value' => $value] : []));
         }
         ksort($filters, SORT_STRING);

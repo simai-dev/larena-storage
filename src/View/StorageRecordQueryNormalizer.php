@@ -46,7 +46,8 @@ final readonly class StorageRecordQueryNormalizer
         'percent' => ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between'],
         'date' => ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between'],
         'datetime' => ['eq', 'in', 'gt', 'gte', 'lt', 'lte', 'between'],
-        'boolean' => ['eq'],
+        // «Да / Нет»: any of true, false and null (not set).
+        'boolean' => ['eq', 'in'],
         'choice' => ['eq', 'in'],
         'choices' => ['eq', 'in'],
         'user' => ['eq', 'in'],
@@ -56,7 +57,7 @@ final readonly class StorageRecordQueryNormalizer
         'lookup' => ['eq', 'in'],
         'color' => ['eq', 'in'],
         'phone' => ['eq', 'in'],
-        'url' => ['eq', 'in'],
+        'url' => ['eq', 'in', 'contains'],
         'email' => ['eq', 'in'],
         // An ИНН is stored as its digits (Property ru.inn@1 drops spaces, points and hyphens); a filter value is
         // normalized and checked the same way, so «77 07-083 893» finds 7707083893, and a value that is no ИНН
@@ -221,6 +222,14 @@ final readonly class StorageRecordQueryNormalizer
             }
 
             return $normalized[0];
+        }
+
+        if ($rawValue === null && ($definition['type'] ?? null) === 'boolean' && $operator === 'in') {
+            return null;
+        }
+        // A part of an address is no address: only its text is checked.
+        if ($operator === 'contains' && ($definition['type'] ?? null) === 'url') {
+            $definition = ['type' => 'string'];
         }
 
         // Range bounds and text fragments are not stored values, so the field's value

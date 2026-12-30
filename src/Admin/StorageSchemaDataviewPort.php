@@ -207,18 +207,20 @@ final readonly class StorageSchemaDataviewPort
         $kept = $related === null ? [] : [(string) $related['related']['field'] => ['operator' => 'eq', 'value' => $related['owner']->ref->recordId]];
         $chosen = array_diff_key($chosen, $kept);
         // The toolbar's filters in Storage's shape, each checked against its field's operators; one that does not fit
-        // is dropped and reported, as on the workbench list.
+        // refuses the list, as on the workbench list.
         ['filters' => $translated, 'rejected' => $rejected] = DataviewFilterQuery::fromDataview($chosen, array_column($fields, 'key'));
         $filters = [];
         foreach ($translated as $key => $filter) {
             try {
-                $filters += $this->lists->queryFilters($structure, [$key => $filter]);
+                $filters += $this->lists->queryFilters($structure, [$key => $filter], $asked['context'] ?? null);
             } catch (InvalidArgumentException) {
                 $rejected[] = $key;
             }
         }
+        if ($rejected !== []) {
+            return DataviewFilterQuery::refused($rejected, $chosen, $fields, $this->translator) + $echoSequence;
+        }
         $filters = $kept + $filters;
-        $rejected = array_map('strval', $rejected);
         $sortable = $this->records->sortable($schemaId, $fields);
         $order = [];
         foreach ($sort as $entry) {
@@ -248,15 +250,12 @@ final readonly class StorageSchemaDataviewPort
             try {
                 $found = $read($filters, $page);
             } catch (StorageRejected $refused) {
-                // A value Storage refuses (a malformed date) must not take the list down: the list is shown without the
-                // filters and says so. A page past the end (the list shrank meanwhile) is an empty page.
+                // A value Storage refuses (a malformed date): the rows without the filters are not the answer. A page past the end (the list shrank meanwhile) is an empty page.
                 if ($refused->reasonCode === 'storage_record_search_invalid' && $page > 1) {
                     $found = $read($filters, 1);
                     $found = new \Larena\Storage\Contracts\StorageRecordSearchPage([], $page, $perPage, $found->total, $found->totalExact);
                 } elseif ($filters !== $kept && $refused->reasonCode !== DatabaseStorageRecordSearch::NOT_READY) {
-                    $rejected = array_values(array_unique([...$rejected, ...array_keys(array_diff_key($filters, $kept))]));
-                    $filters = $kept;
-                    $found = $read($kept, $page);
+                    return DataviewFilterQuery::refused(array_keys(array_diff_key($filters, $kept)), $chosen, $fields, $this->translator) + $echoSequence;
                 } else {
                     throw $refused;
                 }
@@ -309,7 +308,7 @@ final readonly class StorageSchemaDataviewPort
             'records' => $rows, 'row_actions' => $rowActions,
             'total' => $found->total,
             'total_exact' => $found->totalExact,
-            'echo' => DataviewFilterQuery::echoed($asked, $chosen, array_diff_key($filters, $kept), array_map('strval', array_column($fields, 'key'))) + ['filters_rejected' => $rejected,
+            'echo' => DataviewFilterQuery::echoed($asked, $chosen, array_diff_key($filters, $kept), array_map('strval', array_column($fields, 'key'))) + ['filters_rejected' => [],
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage, 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
             ...$this->views->viewState($actor, $scope, $schemaId),
