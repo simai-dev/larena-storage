@@ -21,7 +21,7 @@ final readonly class StorageRecordSearchQuery
      * @param string|null $referenceField with $referenceRecord: only the records whose record@1 field of that key names
      *        that record (`record-<32 hex>`), an equality on the field's column of the витрина; both or neither
      * @param array<array-key, mixed>|null $alsoRecordIds with $text: the records whose text matches OR whose id is one
-     *        of these (1–200 record ids, duplicates folded), one condition, so the page and its total count the union;
+     *        of these (1–1000 record ids, duplicates folded), one condition, so the page and its total count the union;
      *        without $text: only these records. Every other narrowing ($recordIds, the filters, the reference, the
      *        state) still holds beside it
      * @param array<array-key, mixed>|null $referenceRecords with $referenceField, in the place of $referenceRecord: the
@@ -30,6 +30,12 @@ final readonly class StorageRecordSearchQuery
      * @param DateTimeInterface|null $updatedFrom only the records whose current version was written at this moment or
      *        later (the `updated_at` a list answers), in any time zone, to the second
      * @param DateTimeInterface|null $updatedUntil and at this moment or earlier; either alone, or both
+     * @param array<array-key, mixed> $alsoRelated up to four StorageRelatedRecords, in the same OR as $text and
+     *        $alsoRecordIds: a record whose text matches, or whose id is named, or that has such a related record. One whose
+     *        value does not fit its field finds nothing; one of a schema the caller may not read adds nothing, and the
+     *        page names it ($skippedRelated)
+     * @param array<array-key, mixed> $related up to four StorageRelatedRecords, each of which must hold beside everything
+     *        else; one of a schema the caller may not read, or a value that does not fit its field, refuses the search
      */
     public function __construct(
         public string $schemaId,
@@ -49,6 +55,8 @@ final readonly class StorageRecordSearchQuery
         public ?array $referenceRecords = null,
         public ?DateTimeInterface $updatedFrom = null,
         public ?DateTimeInterface $updatedUntil = null,
+        public array $alsoRelated = [],
+        public array $related = [],
     ) {
     }
 }

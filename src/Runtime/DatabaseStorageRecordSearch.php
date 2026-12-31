@@ -10,12 +10,14 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Query\Builder;
 use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Property\Contracts\PropertyTypeRegistry;
 use Larena\Storage\Contracts\StorageRecordSearch;
 use Larena\Storage\Contracts\StorageRecordSearchPage;
 use Larena\Storage\Contracts\StorageRecordSearchQuery;
 use Larena\Storage\Contracts\StorageRecordVersion;
 use Larena\Storage\Contracts\StorageRecordVersionRef;
+use Larena\Storage\Contracts\StorageRelatedRecords;
 use Larena\Storage\Contracts\StorageSchemaVersion;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\VersionedStorage;
@@ -26,7 +28,9 @@ use Larena\Storage\Exceptions\StoragePersistenceFailed;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
+use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\View\StorageRecordQueryNormalizer;
+use Larena\Storage\View\StorageViewColumn;
 use Larena\Storage\View\StorageViewCounter;
 use Larena\Storage\View\StorageViewQuery;
 use Larena\Storage\View\StorageViewQueryCompiler;
@@ -50,7 +54,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const MAX_TEXT_LENGTH = 200;
     public const MAX_RECORD_IDS = 500;
     /** The most record ids a query adds to its text search (`alsoRecordIds`). */
-    public const MAX_ALSO_RECORD_IDS = 200;
+    public const MAX_ALSO_RECORD_IDS = 1000;
     /** The deepest a page may start: as the admin lists, a page number reaches the first 10 000 records. */
     public const MAX_OFFSET = 10000;
     public const NOT_READY = 'storage_record_search_not_ready';
@@ -58,7 +62,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     public const REFERENCE_FIELD_INVALID = 'storage_record_search_reference_field_invalid';
     /** A reference filter's record is no record id (or is not sent with its field). */
     public const REFERENCE_RECORD_INVALID = 'storage_record_search_reference_record_invalid';
-    /** The record ids added to the text search: no list of 1–200 record ids. */
+    /** The record ids added to the text search: no list of 1–1000 record ids. */
     public const ALSO_RECORD_IDS_INVALID = 'storage_record_search_also_record_ids_invalid';
     /** The most records a query's reference filter names at once (`referenceRecords`). */
     public const MAX_REFERENCE_RECORDS = 100;
@@ -67,6 +71,16 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
     /** The time range of the last change ends before it starts. */
     public const UPDATED_RANGE_INVALID = 'storage_record_search_updated_range_invalid';
 
+    /** The most conditions on related records of one kind (`alsoRelated`, `related`). */
+    public const MAX_RELATED = 4;
+    /** Conditions on related records: no list of up to four of them, or a filter that is none. */
+    public const RELATED_INVALID = 'storage_record_search_related_invalid';
+    /** The field of a related schema is no plain record@1 field whose target is the searched schema. */
+    public const RELATED_FIELD_INVALID = 'storage_record_search_related_field_invalid';
+    /** The caller may not read a schema a `related` condition is on. */
+    public const RELATED_DENIED = 'storage_record_search_related_denied';
+
+    private const FILTER_INVALID = 'storage_workbench_record_filter_invalid';
     private const TEXT_TYPES = ['string', 'text'];
 
     private readonly StorageRecordQueryNormalizer $normalizer;
@@ -89,6 +103,8 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         private readonly StorageMetrics $metrics = new StorageMetrics(),
         // Through another server's short token only the schemas their packages opened are searched (T-039).
         private readonly ShortTokenSchemas $shortTokenSchemas = new ShortTokenSchemas(),
+        // Whose right to read ends at the spaces they work in; without it nobody is limited.
+        private readonly ?SpaceRecordArea $area = null,
     ) {
         $this->normalizer = new StorageRecordQueryNormalizer($propertyTypes);
         $this->converter = new StorageRecordConverter($database, $propertyTypes);
@@ -113,41 +129,202 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             throw new StorageRejected('storage_view_unavailable');
         }
 
-        return $this->metrics->timeRead(fn (): StorageRecordSearchPage => $this->answer($query, $this->database));
+        [$also, $skipped] = $this->reachable($query->alsoRelated, $actor, true);
+        [$required] = $this->reachable($query->related, $actor, false);
+
+        return $this->metrics->timeRead(fn (): StorageRecordSearchPage => $this->answer($query, $this->database, $also, $required, $skipped));
     }
 
-    private function answer(StorageRecordSearchQuery $query, Connection $connection): StorageRecordSearchPage
+    /**
+     * The conditions on related records whose schemas the caller may read. A schema they may not read refuses the search,
+     * or ($skip) is left out and named; a schema that is not there, or is another site's, refuses it in the same words.
+     *
+     * @param array<array-key, mixed> $conditions
+     * @return array{list<StorageRelatedRecords>, list<string>} the conditions, and the schemas left out
+     */
+    private function reachable(array $conditions, string $actor, bool $skip): array
+    {
+        if (!array_is_list($conditions) || count($conditions) > self::MAX_RELATED) {
+            throw new StorageRejected(self::RELATED_INVALID);
+        }
+        $reachable = $skipped = [];
+        foreach ($conditions as $condition) {
+            if (!$condition instanceof StorageRelatedRecords || preg_match('/\A[a-z][a-z0-9_.:-]{1,119}\z/D', $condition->schemaId) !== 1) {
+                throw new StorageRejected(self::RELATED_INVALID);
+            }
+            try {
+                $this->shortTokenSchemas->assertReachable($actor, $condition->schemaId);
+            } catch (AccessMutationRejected $refused) {
+                // Only the right itself: a right that could not be asked about fails the search.
+                if (!in_array($refused->reasonCode, ['access_denied', ShortTokenSchemas::REFUSAL], true)) {
+                    throw $refused;
+                }
+                if (!$skip) {
+                    throw new StorageRejected(self::RELATED_DENIED);
+                }
+                $skipped[$condition->schemaId] = $condition->schemaId;
+                continue;
+            }
+            // A schema of spaces is read by such a person in part, and nothing here narrows it: the number and the list
+            // would tell of the records of other spaces.
+            if ($this->area?->isLimited($actor, 'storage.record.read') === true
+                && $this->area->opensStorage($actor, $condition->schemaId, 'storage.record.read')) {
+                if (!$skip) {
+                    throw new StorageRejected(self::RELATED_DENIED);
+                }
+                $skipped[$condition->schemaId] = $condition->schemaId;
+                continue;
+            }
+            $reachable[] = $condition;
+        }
+
+        return [$reachable, array_values($skipped)];
+    }
+
+    private function schema(Connection $connection, string $schemaId, string $unknown): StorageSchemaVersion
     {
         try {
-            $head = $connection->table('larena_storage_schemas')->where('schema_id', $query->schemaId)->first();
+            $head = $connection->table('larena_storage_schemas')->where('schema_id', $schemaId)->first();
         } catch (Throwable $exception) {
             throw StoragePersistenceFailed::from($exception);
         }
         if (!$head instanceof stdClass) {
-            throw new StorageRejected('storage_record_search_schema_unknown');
+            throw new StorageRejected($unknown);
         }
-        $schema = $this->storage->schemaVersion(new StorageSchemaVersionRef($query->schemaId, (int) $head->current_version));
+        $schema = $this->storage->schemaVersion(new StorageSchemaVersionRef($schemaId, (int) $head->current_version));
         if (!hash_equals((string) $head->current_hash, $schema->definitionHash)) {
             throw new StorageRejected('storage_schema_definition_corrupt');
         }
+
+        return $schema;
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private static function fieldsOf(StorageSchemaVersion $schema): array
+    {
         $fields = [];
         foreach ($schema->fields as $field) {
             $fields[(string) $field['key']] = $field;
         }
-        $normalized = $this->normalizeQuery($query, $fields);
 
+        return $fields;
+    }
+
+    /**
+     * The query on the schema's витрина, which is built now when it is small and not there yet.
+     *
+     * @param array<string, array<string, mixed>> $fields
+     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>, record_queries?: list<Builder>}} $normalized
+     * @return array{StorageViewRegistration, StorageViewQuery}
+     */
+    private function compiled(Connection $connection, StorageSchemaVersion $schema, array $fields, array $normalized): array
+    {
         $view = $this->readyView($schema);
         $compiled = $view === null ? null : $this->compiler->compile($connection, $view, $fields, $normalized);
-        if ($compiled === null) {
+        if ($view === null || $compiled === null) {
             // Not built yet, or still filling a column this query reads.
             $this->prepareView($schema, $connection);
             $view = $this->readyView($schema, true);
             $compiled = $view === null ? null : $this->compiler->compile($connection, $view, $fields, $normalized);
-            if ($compiled === null) {
-                $this->requestBuild($query->schemaId);
+            if ($view === null || $compiled === null) {
+                $this->requestBuild($schema->ref->schemaId);
                 throw new StorageRejected(self::NOT_READY);
             }
         }
+
+        return [$view, $compiled];
+    }
+
+    /**
+     * Without the archived records: a package schema archives a record by transition('delete'), not by the admin's state
+     * field, so its current version is left out by its operation (one primary-key read per row).
+     */
+    private static function withoutArchived(StorageViewQuery $compiled, string $schemaId, string $sameRecord): StorageViewQuery
+    {
+        return $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
+            $where->whereNotExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
+                $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
+                    ->where('archived.schema_id', '=', $schemaId)
+                    ->whereRaw($sameRecord)
+                    ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
+                    ->where('archived.operation', '=', 'delete');
+            });
+        });
+    }
+
+    /**
+     * The ids of $target's records that the condition's records name, as a query of its own; null when its value does not fit its field and $lenient finds nothing then.
+     */
+    private function relatedIds(Connection $connection, StorageRelatedRecords $condition, string $target, bool $lenient): ?Builder
+    {
+        $schema = $this->schema($connection, $condition->schemaId, 'storage_schema_unknown');
+        $fields = self::fieldsOf($schema);
+        $field = $fields[$condition->field] ?? null;
+        $constraints = is_array($field) && is_array($field['constraints'] ?? null) ? $field['constraints'] : [];
+        if (!is_array($field) || ($field['type'] ?? null) !== 'record' || (int) ($field['type_version'] ?? 1) !== 1
+            || StorageEncryptionPolicy::isEncrypted($field) || ($constraints['target_schema_id'] ?? null) !== $target) {
+            throw new StorageRejected(self::RELATED_FIELD_INVALID);
+        }
+        foreach ($condition->filters as $key => $filter) {
+            if (!is_string($key) || !isset($fields[$key]) || !is_array($filter) || !is_string($filter['operator'] ?? null)) {
+                throw new StorageRejected(self::RELATED_INVALID);
+            }
+        }
+        try {
+            $normalized = $this->normalizer->normalize($fields, $condition->filters, null, [], false, []);
+        } catch (StorageRejected $refused) {
+            if ($lenient && $refused->reasonCode === self::FILTER_INVALID) {
+                return null;
+            }
+            throw $refused;
+        }
+        if ($condition->text !== null) {
+            $normalized['any_contains'] = $this->textCondition($condition->text, $condition->textFields, $fields);
+        }
+        [$view, $compiled] = $this->compiled($connection, $schema, $fields, $normalized);
+        $column = null;
+        foreach ($view->layout->columns as $candidate) {
+            if ($candidate->fieldKey === $condition->field && $candidate->state === StorageViewColumn::STATE_READY) {
+                $column = $candidate->column;
+            }
+        }
+        if ($column === null) {
+            throw new StorageRejected(self::NOT_READY);
+        }
+        $name = StorageViewQuery::ALIAS . '.' . $column;
+
+        return self::withoutArchived($compiled, $condition->schemaId, $this->archivedVersionOf($connection))
+            ->filtered()->select([$name])->whereNotNull($name);
+    }
+
+    /**
+     * @param list<StorageRelatedRecords> $also
+     * @param list<StorageRelatedRecords> $required
+     * @param list<string> $skipped
+     */
+    private function answer(StorageRecordSearchQuery $query, Connection $connection, array $also, array $required, array $skipped): StorageRecordSearchPage
+    {
+        $schema = $this->schema($connection, $query->schemaId, 'storage_record_search_schema_unknown');
+        $fields = self::fieldsOf($schema);
+        $normalized = $this->normalizeQuery($query, $fields);
+        $alsoIds = $requiredIds = [];
+        foreach ($also as $condition) {
+            $ids = $this->relatedIds($connection, $condition, $query->schemaId, true);
+            if ($ids !== null) {
+                $alsoIds[] = $ids;
+            }
+        }
+        foreach ($required as $condition) {
+            $ids = $this->relatedIds($connection, $condition, $query->schemaId, false);
+            if ($ids !== null) {
+                $requiredIds[] = $ids;
+            }
+        }
+        if (isset($normalized['any_contains'])) {
+            $normalized['any_contains']['record_queries'] = $alsoIds;
+        }
+
+        [$view, $compiled] = $this->compiled($connection, $schema, $fields, $normalized);
         $sameRecord = $this->archivedVersionOf($connection);
         if ($query->onlyArchived) {
             // The archive: a row whose state is not active, or whose current version was written by transition('delete').
@@ -165,18 +342,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 });
             });
         } elseif (!$query->includeArchived) {
-            // A package schema archives a record by transition('delete'), not by the admin's state field: its current
-            // version is left out by its operation (one primary-key read per row).
-            $schemaId = $query->schemaId;
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($schemaId, $sameRecord): void {
-                $where->whereNotExists(static function (Builder $archived) use ($schemaId, $sameRecord): void {
-                    $archived->selectRaw('1')->from('larena_storage_record_versions as archived')
-                        ->where('archived.schema_id', '=', $schemaId)
-                        ->whereRaw($sameRecord)
-                        ->whereColumn('archived.revision', '=', StorageViewQuery::ALIAS . '.revision')
-                        ->where('archived.operation', '=', 'delete');
-                });
-            });
+            $compiled = self::withoutArchived($compiled, $query->schemaId, $sameRecord);
         }
         // When the current version was written: the head's time, which every write puts in the витрина's row with it
         // (UTC, to the second; the admin table's (state, updated_at, record_id) index serves it).
@@ -199,12 +365,29 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $ids);
             });
         }
-        if ($query->text === null && $query->alsoRecordIds !== null) {
-            // No text to add them to: the records of the set alone (checked by normalizeQuery), beside every other narrowing.
-            $also = array_values(array_unique($query->alsoRecordIds));
-            $compiled = $compiled->narrowed(static function (Builder $where) use ($also): void {
-                $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $also);
+        if ($query->text === null && ($query->alsoRecordIds !== null || $query->alsoRelated !== [])) {
+            // No text to add them to: these records alone (checked by normalizeQuery), beside every other narrowing.
+            $named = array_values(array_unique($query->alsoRecordIds ?? []));
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($named, $alsoIds): void {
+                $where->where(static function (Builder $any) use ($named, $alsoIds): void {
+                    // An empty list is false: with no condition left to look by, nothing is found.
+                    $any->whereIn(StorageViewQuery::ALIAS . '.record_id', $named);
+                    foreach ($alsoIds as $ids) {
+                        $any->orWhereIn(StorageViewQuery::ALIAS . '.record_id', $ids);
+                    }
+                });
             });
+        }
+        if ($requiredIds !== []) {
+            $compiled = $compiled->narrowed(static function (Builder $where) use ($requiredIds): void {
+                foreach ($requiredIds as $ids) {
+                    $where->whereIn(StorageViewQuery::ALIAS . '.record_id', $ids);
+                }
+            });
+        }
+
+        if ($alsoIds !== [] || $requiredIds !== []) {
+            $compiled = $compiled->counting(StorageViewCounter::BUDGET_MS);
         }
 
         try {
@@ -229,7 +412,7 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
                 $exact = $count['exact'];
             }
 
-            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact, $referenceCounts);
+            return new StorageRecordSearchPage($records, $query->page, $query->perPage, $total, $exact, $referenceCounts, $skipped);
         } catch (StorageRejected $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -335,27 +518,10 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
             [StorageViewQueryCompiler::SORT_CREATED_AT],
         );
         if ($query->text !== null) {
-            $text = trim($query->text);
-            if ($text === '' || preg_match('//u', $text) !== 1 || mb_strlen($text, 'UTF-8') > self::MAX_TEXT_LENGTH
-                || preg_match('/\p{Cc}/u', $text) === 1
-                || $query->textFields === [] || count($query->textFields) > self::MAX_TEXT_FIELDS
-                || !array_is_list($query->textFields)) {
-                throw new StorageRejected('storage_record_search_text_invalid');
-            }
-            $textFields = [];
-            foreach ($query->textFields as $key) {
-                if (!is_string($key) || !in_array($fields[$key]['type'] ?? null, self::TEXT_TYPES, true)) {
-                    throw new StorageRejected('storage_record_search_text_field_invalid');
-                }
-                if (StorageEncryptionPolicy::isEncrypted($fields[$key])) {
-                    throw new StorageRejected(StorageEncryptionPolicy::SEARCH_UNSUPPORTED);
-                }
-                $textFields[$key] = $key;
-            }
-            $normalized['any_contains'] = ['fields' => array_values($textFields), 'value' => StorageViewQueryCompiler::lower($text)];
+            $normalized['any_contains'] = $this->textCondition($query->text, $query->textFields, $fields);
         }
         if ($query->alsoRecordIds !== null) {
-            // Checked as sent (at most 200, each a record id), then folded: a record named twice is listed once.
+            // Checked as sent (at most 1000, each a record id), then folded: a record named twice is listed once.
             if ($query->alsoRecordIds === [] || count($query->alsoRecordIds) > self::MAX_ALSO_RECORD_IDS || !array_is_list($query->alsoRecordIds)) {
                 throw new StorageRejected(self::ALSO_RECORD_IDS_INVALID);
             }
@@ -385,6 +551,33 @@ final class DatabaseStorageRecordSearch implements StorageRecordSearch
         }
 
         return $normalized;
+    }
+
+    /**
+     * @param array<array-key, mixed> $textFields
+     * @param array<string, array<string, mixed>> $fields
+     * @return array{fields: list<string>, value: string}
+     */
+    private function textCondition(string $text, array $textFields, array $fields): array
+    {
+        $text = trim($text);
+        if ($text === '' || preg_match('//u', $text) !== 1 || mb_strlen($text, 'UTF-8') > self::MAX_TEXT_LENGTH
+            || preg_match('/\p{Cc}/u', $text) === 1
+            || $textFields === [] || count($textFields) > self::MAX_TEXT_FIELDS || !array_is_list($textFields)) {
+            throw new StorageRejected('storage_record_search_text_invalid');
+        }
+        $named = [];
+        foreach ($textFields as $key) {
+            if (!is_string($key) || !in_array($fields[$key]['type'] ?? null, self::TEXT_TYPES, true)) {
+                throw new StorageRejected('storage_record_search_text_field_invalid');
+            }
+            if (StorageEncryptionPolicy::isEncrypted($fields[$key])) {
+                throw new StorageRejected(StorageEncryptionPolicy::SEARCH_UNSUPPORTED);
+            }
+            $named[$key] = $key;
+        }
+
+        return ['fields' => array_values($named), 'value' => StorageViewQueryCompiler::lower($text)];
     }
 
     /**

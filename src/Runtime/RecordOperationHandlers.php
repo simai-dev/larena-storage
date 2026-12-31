@@ -78,6 +78,9 @@ use Throwable;
  */
 final readonly class RecordOperationHandlers implements OperationProposalHandler
 {
+    /** The most ids of `also_record_ids`, as api.yaml declares them; the search itself takes more from a package's code. */
+    private const MAX_ALSO_RECORD_IDS = 200;
+
     public const CREATE = 'storage.record.create';
     public const UPDATE = 'storage.record.update';
     public const READ = 'storage.record.read';
@@ -414,11 +417,11 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
 
         // The records whose text matches OR whose id is in a set the caller found elsewhere (a client by its ИНН,
         // contacts or e-mail): `also_record_ids`, 1–200 record ids, in the search's own OR; without `search`, only the
-        // set. Checked by the search after its rights; something not a list is handed on as an empty one, which the
+        // set. Checked by the search after its rights; no list, or a longer one, is handed on as an empty one, which the
         // search refuses for the same reason, so a caller the list refuses learns nothing from it either. The area
         // below still narrows the union: an id outside it, or of another schema, is neither listed nor counted.
         $also = $context->metadata['also_record_ids'] ?? null;
-        $also = $also === null || is_array($also) ? $also : [];
+        $also = $also === null || (is_array($also) && count($also) <= self::MAX_ALSO_RECORD_IDS) ? $also : [];
 
         // A person limited to spaces lists the records of their area only.
         $recordIds = null;

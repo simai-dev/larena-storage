@@ -15,6 +15,10 @@ final readonly class StorageRecordSearchPage
      * @param list<StorageRecordVersion> $records
      * @param array<string, int>|null $referenceCounts record id => the matched records (of every page) naming it, 0 for
      *        one named by none, in the order asked; null unless the query sent $referenceRecords
+     * @param bool $totalExact whether $total is counted, not estimated: of everything the caller may read. A source left
+     *        out does not change it, $skippedRelated says that
+     * @param list<string> $skippedRelated the schemas of $alsoRelated the caller may not read: their records were not
+     *        looked at, and nothing here says whether any would have matched. Whoever shows the number says so in words
      */
     public function __construct(
         public array $records,
@@ -23,6 +27,7 @@ final readonly class StorageRecordSearchPage
         public int $total,
         public bool $totalExact,
         public ?array $referenceCounts = null,
+        public array $skippedRelated = [],
     ) {
     }
 

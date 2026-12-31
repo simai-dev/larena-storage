@@ -26,7 +26,8 @@ use WeakMap;
  *   fields; while it is being refilled the query compiles to null;
  * - any_contains (optional, StorageRecordSearch): a lowercased part of the text in any of the named string columns,
  *   one OR of the contains LIKEs above; with `record_ids`, the rows of those records join the same OR
- *   (`… LIKE ? OR record_id IN (…)`), so every other condition holds for both;
+ *   (`… LIKE ? OR record_id IN (…)`), so every other condition holds for both; with `record_queries`, so do the ids
+ *   each of those queries selects;
  * - archived records are left out unless asked for. There is no scope condition:
  *   a витрина holds the records of one scope (its table is named from the scoped
  *   schema id), and the records read for a page are checked against the scope;
@@ -76,7 +77,7 @@ final class StorageViewQueryCompiler
 
     /**
      * @param array<string, array<string, mixed>> $fields The structure's fields by key.
-     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>}} $query
+     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>, record_queries?: list<Builder>}} $query
      */
     public function compile(Connection $connection, StorageViewRegistration $view, array $fields, array $query, ?int $slotId = null): ?StorageViewQuery
     {
@@ -88,7 +89,7 @@ final class StorageViewQueryCompiler
      * rows of that slot of a site table.
      *
      * @param array<string, array<string, mixed>> $fields The structure's fields by key.
-     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>}} $query
+     * @param array{filters: array<string, array{operator: string, value?: mixed, values?: list<mixed>}>, search: ?string, sort: list<array{field: string, direction: string}>, include_archived: bool, any_contains?: array{fields: list<string>, value: string, record_ids?: list<string>, record_queries?: list<Builder>}} $query
      */
     public function compileLayout(Connection $connection, string $table, StorageViewLayout $layout, array $fields, array $query, ?int $slotId = null): ?StorageViewQuery
     {
@@ -229,13 +230,17 @@ final class StorageViewQueryCompiler
             $needsLower = true;
             $pattern = '%' . self::escapeLike($value) . '%';
             $recordIds = array_values(array_filter($anyContains['record_ids'] ?? [], 'is_string'));
-            $conditions[] = static function (Builder $where) use ($likes, $pattern, $recordIds, $alias): void {
-                $where->where(static function (Builder $any) use ($likes, $pattern, $recordIds, $alias): void {
+            $recordQueries = $anyContains['record_queries'] ?? [];
+            $conditions[] = static function (Builder $where) use ($likes, $pattern, $recordIds, $recordQueries, $alias): void {
+                $where->where(static function (Builder $any) use ($likes, $pattern, $recordIds, $recordQueries, $alias): void {
                     foreach ($likes as $like) {
                         $any->orWhereRaw($like, [$pattern]);
                     }
                     if ($recordIds !== []) {
                         $any->orWhereIn($alias . '.record_id', $recordIds);
+                    }
+                    foreach ($recordQueries as $recordQuery) {
+                        $any->orWhereIn($alias . '.record_id', $recordQuery);
                     }
                 });
             };

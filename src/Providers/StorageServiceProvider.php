@@ -99,6 +99,7 @@ use Larena\Storage\Runtime\LocalizedValueObserverChain;
 use Larena\Storage\Runtime\PublicationIndexChain;
 use Larena\Storage\Contracts\LocaleFallbackResolver;
 use Larena\Storage\Contracts\PublicationObserver;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Database\DatabaseManager;
 use Illuminate\Http\Request;
@@ -748,6 +749,7 @@ final class StorageServiceProvider extends ServiceProvider
             DatabaseStorageWorkbench::INLINE_VIEW_BUILD_LIMIT,
             $app->make(StorageMetrics::class),
             $app->make(ShortTokenSchemas::class),
+            self::spaceArea($app),
         ));
 
         $this->app->singleton(DatabaseStorageSchemaEvolution::class, static fn (Application $app): DatabaseStorageSchemaEvolution => self::schemaEvolution(
@@ -1056,13 +1058,13 @@ final class StorageServiceProvider extends ServiceProvider
             $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
                 $schedule->command('storage:publication:sweep')
                     ->everyMinute()
+                    ->when(static fn (Container $app): bool => PublicationSweepCommand::due($app))
                     ->withoutOverlapping()
                     ->runInBackground();
                 // The document port's client_keys past their retention (DocumentPortReceiptSweep::RETENTION_DAYS).
                 $schedule->command('larena:storage:document-port:sweep')
                     ->daily()
-                    ->withoutOverlapping()
-                    ->runInBackground();
+                    ->withoutOverlapping();
             });
         }
     }

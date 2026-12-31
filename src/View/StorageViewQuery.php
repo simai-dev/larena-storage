@@ -7,6 +7,10 @@ namespace Larena\Storage\View;
 use Closure;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Collection;
+use Larena\Storage\Exceptions\DatabaseFailure;
+use stdClass;
 
 /**
  * One record list compiled onto a витрина: the WHERE of its scope, state,
@@ -36,6 +40,8 @@ final class StorageViewQuery
     private bool $searchCommon = false;
     /** The rows the list matches, when a page read them anyway (the FULLTEXT form counts them as it pages). */
     private ?int $total = null;
+    /** How long a page may take to count its rows too (counting()); null where it does not count them. */
+    private ?int $countingMs = null;
 
     /**
      * @param Closure(Builder): void $where The scope, state and filters.
@@ -99,6 +105,20 @@ final class StorageViewQuery
         }, $this->sort, $this->search, $this->searchIndexed, $this->unindexedSort);
     }
 
+    /**
+     * The same list whose page counts the rows it matches on the way (knownTotal), for a condition that costs the same
+     * for the page and for its count: the rows are walked once, not twice. On MySQL within $budgetMs; past it the page
+     * is read without the count.
+     */
+    public function counting(int $budgetMs): self
+    {
+        $same = $this->narrowed(static function (): void {
+        });
+        $same->countingMs = $budgetMs;
+
+        return $same;
+    }
+
     /** The rows the list matches without its search, unordered. */
     public function unsearched(): Builder
     {
@@ -147,19 +167,29 @@ final class StorageViewQuery
         $query = $this->filtered();
         $this->selectKeys($query);
         // The FULLTEXT form finds every match before it sorts them: it counts them on the way.
-        $counted = $after === null && $this->searchIndexed !== null && !$this->searchCommon;
+        $matched = $after === null && $this->searchIndexed !== null && !$this->searchCommon;
+        $counted = $matched || ($after === null && $this->countingMs !== null);
+        $uncounted = $counted && !$matched ? clone $query : null;
         if ($counted) {
             $query->selectRaw('count(*) over () as ' . self::TOTAL);
         }
         if ($after !== null) {
             $this->applyAfter($query, $after);
         }
-        $this->order($query);
-        $query->limit($limit + 1);
-        if ($offset > 0) {
-            $query->offset($offset);
+        foreach ($uncounted === null ? [$query] : [$query, $uncounted] as $page) {
+            $this->order($page);
+            $page->limit($limit + 1);
+            if ($offset > 0) {
+                $page->offset($offset);
+            }
         }
-        $rows = $query->get();
+        if ($uncounted === null) {
+            $rows = $query->get();
+        } else {
+            $rows = $this->withinBudget($query);
+            $counted = $rows !== null;
+            $rows ??= $uncounted->get();
+        }
         if ($counted) {
             $first = $rows->first();
             // Past the last match there is no row to carry the total; the count runs then.
@@ -167,6 +197,27 @@ final class StorageViewQuery
         }
 
         return $this->keyRows($rows);
+    }
+
+    /** @return Collection<int, stdClass>|null null when MySQL ran out of the time to count the rows in */
+    private function withinBudget(Builder $query): ?Collection
+    {
+        $sql = $query->toSql();
+        if ($this->connection->getDriverName() === 'mysql') {
+            $sql = 'select /*+ MAX_EXECUTION_TIME(' . max(1, (int) $this->countingMs) . ') */' . substr($sql, strlen('select'));
+        }
+        try {
+            /** @var list<stdClass> $rows */
+            $rows = $this->connection->select($sql, $query->getBindings());
+
+            return new Collection($rows);
+        } catch (QueryException $exception) {
+            if (!DatabaseFailure::isTimeout($exception)) {
+                throw $exception;
+            }
+
+            return null;
+        }
     }
 
     /**
