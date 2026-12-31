@@ -205,6 +205,19 @@ try {
     (new Larena\Storage\View\StorageViewRebuilder($views))->rebuild('registration.site');
     $expect($small->search(new StorageRecordSearchQuery('registration.site', text: 'site1', textFields: ['name']), 'user:1')->total === 1, 'after the rebuild the large schema answers');
 
+    // «е» finds «ё» and «ё» finds «е», in either writing of «ё» and either case; equality keeps them apart.
+    $bees = $storage->registerSchemaVersion(['schema_id' => 'registration.bee', 'owner_package' => 'larena/registration', 'fields' => [$string('name')]], null, 'user:1')->ref;
+    foreach (['Пчёлка', 'Пчелка', 'ПЧЁЛКА', "Пч\u{0435}\u{0308}лка", 'Пчуолка'] as $i => $name) {
+        $storage->create('bee:' . $i, $bees, ['name' => $name], 'user:1');
+    }
+    foreach (['пчелка', 'пчёлка', 'ПЧЁЛ', "пч\u{0435}\u{0308}"] as $asked) {
+        foreach ([['text' => $asked, 'textFields' => ['name']], ['filters' => ['name' => ['operator' => 'contains', 'value' => $asked]]],
+            ['filters' => ['name' => ['operator' => 'starts_with', 'value' => $asked]]]] as $with) {
+            $expect($search->search(new StorageRecordSearchQuery('registration.bee', ...$with), 'user:1')->total === 4, '«ё» and «е»: ' . json_encode($with, JSON_UNESCAPED_UNICODE));
+        }
+    }
+    $expect($search->search(new StorageRecordSearchQuery('registration.bee', filters: ['name' => ['operator' => 'eq', 'value' => 'Пчелка']]), 'user:1')->total === 1, 'equality is exact');
+
     echo "StorageRecordSearchTest passed.\n";
 } finally {
     @unlink($path);

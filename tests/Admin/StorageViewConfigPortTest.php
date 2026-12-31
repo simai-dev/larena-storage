@@ -470,9 +470,14 @@ try {
     storageViewExpect($widthOf($as($actor, 'view.open', ['key' => 'desk-table'])) === '240px', 'others still see the view everyone has');
     storageViewExpect($columnsOf($reader, '220px', 1)['answer'] === 'applied' && $widthOf($as($reader, 'view.open', ['key' => 'desk-table'])) === '220px',
         'B changes their copy again against its revision');
-    storageViewExpect($columnsOf($reader, '230px', 1) === ['answer' => 'conflict', 'current_revision' => 2], 'a stale change of the copy is a conflict');
+    // The conflict carries the columns as they are now with their revision: the copy's, or everyone's where there is no copy.
+    $told = static fn (array $answer): array => [$answer['answer'], $answer['current_revision'] ?? null, $answer['data']['column_settings']['target']['revision'] ?? null,
+        ((array) ($answer['data']['column_settings']['layers']['personal']['columns'] ?? []))['title']['width'] ?? null];
+    $stale = $told($columnsOf($reader, '230px', 1));
+    storageViewExpect($stale === ['conflict', 2, 2, '220px'], 'a stale change of the copy is a conflict: ' . json_encode($stale));
     // A stale read of the view everyone has is a conflict too, and makes no copy.
-    storageViewExpect($columnsOf($actor, '250px', 7) === ['answer' => 'conflict', 'current_revision' => 1]
+    $never = $told($columnsOf($actor, '250px', 7));
+    storageViewExpect(array_slice($never, 0, 3) === ['conflict', 1, 1]
         && $store->view($list, ViewConfigLevel::Personal, 'desk-table', $actor) === null, 'a change against a revision never read');
     // The administrator's column change is their own copy too; the view for everyone stays.
     storageViewExpect($columnsOf($actor, '260px', 1)['answer'] === 'applied' && $store->view($list, ViewConfigLevel::Shared, 'desk-table')['revision'] === 1

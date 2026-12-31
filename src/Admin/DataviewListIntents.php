@@ -363,6 +363,12 @@ final readonly class DataviewListIntents
             }
             $this->lists->saveColumns($actor, $scopeRef, $structureId, $revision, $layout, $shared);
         });
+        if (($outcome['answer'] ?? null) === 'conflict') {
+            // Another window's columns are told with their revision: the next change here is laid over them, not over the old ones.
+            $now = $this->settingsData($actor, $scopeRef, $structure, $this->shownFields($structure), $savedViewId);
+
+            return $outcome + (isset($now['column_settings']) ? ['data' => ['column_settings' => $now['column_settings']]] : []);
+        }
         if ($outcome !== null) {
             return $outcome;
         }

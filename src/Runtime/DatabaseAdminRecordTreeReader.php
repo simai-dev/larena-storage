@@ -15,6 +15,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
 use Larena\Storage\SchemaEvolution\StorageRecordConverter;
 use Larena\Storage\SitePage\SpaceRecordArea;
+use Larena\Storage\View\StorageViewQueryCompiler;
 use stdClass;
 
 /**
@@ -250,7 +251,7 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
             throw new StorageRejected('storage_record_tree_limit_invalid');
         }
         $open = $this->openFor($actor, $schemaId);
-        $needle = mb_strtolower(trim($text));
+        $needle = StorageViewQueryCompiler::lower(trim($text));
         if ($needle === '' || $open === []) {
             return ['rows' => [], 'more' => false];
         }
@@ -273,9 +274,9 @@ final readonly class DatabaseAdminRecordTreeReader implements AdminRecordTreeRea
             })
             ->leftJoin(self::RELATIONS . ' as e', $edge)
             ->where('r.schema_id', $schemaId);
-        // The field's value as the connection reads JSON (json_unquote(json_extract(…)) in MySQL), lowered.
+        // The field's value as the connection reads JSON (json_unquote(json_extract(…)) in MySQL), lowered, «ё» read as «е».
         $grammar = $query->getGrammar();
-        $matches = static fn (string $field): string => 'lower(' . $grammar->wrap('v.values_json->' . $field) . ") like ? escape '!'";
+        $matches = static fn (string $field): string => StorageViewQueryCompiler::sqlFolded('lower(' . $grammar->wrap('v.values_json->' . $field) . ')', $pattern) . " like ? escape '!'";
         $query
             ->where(static function (Builder $found) use ($matches, $pattern): void {
                 $found->whereRaw($matches('title'), [$pattern])->orWhereRaw($matches('slug'), [$pattern]);

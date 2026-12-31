@@ -176,7 +176,7 @@ try {
         $connection->table('larena_storage_records')->insert(['schema_id' => 'site.pages', 'record_id' => $id, 'owner_ref' => 'site.pages:' . $id,
             'current_revision' => 1, 'current_schema_version' => 1, 'created_at' => sprintf('2026-12-07 11:%02d:%02d', intdiv($n, 60), $n % 60)]);
         $connection->table('larena_storage_record_versions')->insert(['schema_id' => 'site.pages', 'record_id' => $id, 'revision' => 1,
-            'values_json' => json_encode(['title' => 'Article №' . $n . ($n === 600 ? ' Six_Hundred 100%' : ''), 'slug' => 'article-' . $n])]);
+            'values_json' => json_encode(['title' => 'Article №' . $n . ($n === 600 ? ' Six_Hundred 100% пчёлка' : ''), 'slug' => 'article-' . $n])]);
         $connection->table('larena_storage_record_relations')->insert(['relation_key' => 'site_tree_parent', 'schema_id' => 'site.pages', 'kind' => 'tree_parent',
             'status' => 'active', 'from_record_id' => $id, 'to_record_id' => 'big', 'order_index' => $n, 'tree_child_key' => $id, 'path' => 'home/big/' . $id]);
     }
@@ -190,6 +190,9 @@ try {
     tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', '100%', 0, 50)['rows'], 'record_id') === ['b600']
         && $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article_600', 0, 50)['rows'] === []
         && $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'Six%Hundred', 0, 50)['rows'] === [], '% and _ are letters, not wildcards');
+    foreach (['пчелка', 'ПЧЁЛКА', "пче\u{0308}л"] as $asked) {
+        tree_levels_expect(array_column($reader->search('site.pages', 'site_tree_parent', 'actor:admin', $asked, 0, 50)['rows'], 'record_id') === ['b600'], '«ё» and «е» find each other: ' . $asked);
+    }
     $articles = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article №', 0, 50);
     tree_levels_expect(count($articles['rows']) === 50 && $articles['more'] === true && $articles['rows'][0]['record_id'] === 'b001', 'the first 50 articles, more follow');
     $tail = $reader->search('site.pages', 'site_tree_parent', 'actor:admin', 'article №', 550, 50);

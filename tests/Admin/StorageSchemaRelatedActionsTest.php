@@ -398,6 +398,34 @@ try {
 
 
     echo "StorageSchemaRelatedActionsTest passed.\n";
+
+    // 6. A record field pointing to another schema of the package opens that record on its schema's page: for who may read
+    // that schema, and only when it has a page.
+    $contracts = $storage->registerSchemaVersion(['schema_id' => 'registration.contract', 'owner_package' => 'larena/registration', 'fields' => [$field('number', 'string', true),
+        ['constraints' => ['target_schema_id' => 'registration.client']] + $field('client', 'record')]], null, $actor)->ref;
+    $contract = $storage->create('contract:1', $contracts, ['number' => '1', 'client' => $client], $actor)->ref()->recordId;
+    $named = new class implements \Larena\Property\Contracts\PropertyReferenceLabelResolver {
+        public function resolveLabel(\Larena\Property\Contracts\PropertyFieldDefinition $field, int $version, string $reference, \Larena\Property\Contracts\PropertyRenderContext $context): string
+        {
+            return 'Ромашка';
+        }
+    };
+    foreach (['admin/registration/clients', null] as $page) {
+        $screens = new StorageSchemaScreens();
+        $screens->register(['schema_id' => 'registration.client', 'label' => 'Клиенты', 'fields' => ['name' => 'Название'], 'owner_prefix' => 'client:', 'page' => $page]);
+        $screens->register(['schema_id' => 'registration.contract', 'label' => 'Договоры', 'fields' => ['number' => 'Номер', 'client' => 'Клиент'], 'owner_prefix' => 'contract:', 'page' => 'admin/registration/contracts']);
+        $contractCard = new StorageSchemaPropertyViewPort(new StorageSchemaRecords($screens, $storage, $search, $rights, $translator),
+            new AdminRecordLayoutStore(\Larena\Setting\Runtime\ViewSettings::on($connection)), labels: $named);
+        $address = $page === null ? null : '/' . $page . '?record_id=' . $client . '&record_mode=view#admin-record-view';
+        $loaded = $contractCard->raise($viewer, $scope, 'record.load', ['collection' => 'registration.contract', 'record_id' => $contract]);
+        preg_match_all('~"href":"([^"]*' . $client . '[^"]*)"~', json_encode($loaded, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $links);
+        storageViewExpect($links[1] === ($address === null ? [] : [$address]), 'the related record\'s address in the card: ' . json_encode([$page, $links[1], $loaded['reason'] ?? null]));
+        $opened = $contractCard->raise($viewer, $scope, 'record.open', ['collection' => 'registration.contract', 'record_id' => $contract, 'field' => 'client', 'value' => ['value' => $client]]);
+        storageViewExpect($address === null ? $opened['reason'] === 'related_unavailable' : $opened['target'] === ['collection' => 'registration.client', 'record_id' => $client, 'href' => $address],
+            'the related record opened: ' . json_encode($opened));
+        $rights->denied['actor:stranger'] = ['storage.record.read'];
+        storageViewExpect((new ReflectionMethod($contractCard, 'relatedSchemaHref'))->invoke($contractCard, 'registration.client', $client, 'actor:stranger') === null, 'an address for who may not read the schema');
+    }
 } finally {
     @unlink($path);
 }

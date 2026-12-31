@@ -27,6 +27,7 @@ require_once __DIR__ . '/../Support/storage-view-fixture.php';
  * 1. The plan of the list's queries reads three parts of the versions' unique index, one row at a time.
  * 2. The totals are exact, with a filter and a text, in the active list and in the archive.
  * 3. The counts by reference and the range of the last change answer the same on MySQL.
+ * 4. «е» finds «ё» and back, in either writing of «ё», through the index of a string too; equality keeps them apart.
  */
 
 $optIn = getenv('LARENA_STORAGE_VIEW_MYSQL_TEST');
@@ -122,6 +123,27 @@ try {
         'how many name each client: ' . json_encode($page->referenceCounts));
     $page = $find(updatedFrom: $start->modify('+100 minutes'), updatedUntil: $start->modify('+199 minutes'));
     $expect($page->total === 90 && $page->totalExact, 'a hundred minutes of changes without the archived ten: ' . $page->total);
+
+    // 4. «ё» and «е». The prefix goes through an index of the string: the range must not lose either of them.
+    $bees = $storage->registerSchemaVersion(['schema_id' => 'registration.bee', 'owner_package' => 'larena/registration', 'fields' => [$field('name', 'string', ['max_length' => 60])]], null, 'user:1')->ref;
+    foreach (['Пчёлка', 'Пчелка', 'ПЧЁЛКА', "Пч\u{0435}\u{0308}лка", 'Пчуолка', 'Ёлка', "\u{0415}\u{0308}лка", 'елка'] as $i => $name) {
+        $storage->create('bee:' . $i, $bees, ['name' => $name], 'user:1');
+    }
+    $find4 = static fn (mixed ...$with): int => $search->search(new StorageRecordSearchQuery('registration.bee', ...$with), 'user:1')->total;
+    $find4();
+    $sheet = (string) $connection->table('larena_storage_views')->where('schema_id', 'registration.bee')->value('table_name');
+    $compile = static fn (string $operator, string $asked): int => $find4(filters: ['name' => ['operator' => $operator, 'value' => $asked]]);
+    // «елка» is in «пчелка» too: contains finds it there, a prefix does not.
+    foreach (['пчелка' => [4, 4], 'пчёлка' => [4, 4], 'ПЧЁЛ' => [4, 4], "пч\u{0435}\u{0308}" => [4, 4], 'елка' => [7, 3], 'Ёл' => [7, 3]] as $asked => [$anywhere, $count]) {
+        $found = [$find4(text: $asked, textFields: ['name']), $compile('contains', $asked), $compile('starts_with', $asked)];
+        $expect($found === [$anywhere, $anywhere, $count], '«' . $asked . '»: ' . json_encode($found));
+        // The very range an indexed string adds, whatever this schema indexes.
+        $folded = Larena\Storage\View\StorageViewQueryCompiler::lower($asked);
+        $range = substr($folded, 0, (int) strpos($folded, 'е') + 2) . '%';
+        $column = (string) collect($connection->select('show full columns from `' . $sheet . '`'))->first(static fn (object $c): bool => $c->Collation === 'utf8mb4_unicode_ci' && str_starts_with($c->Field, 'c'))?->Field;
+        $expect((int) $connection->scalar('select count(*) from `' . $sheet . '` where `' . $column . '` like ?', [$range]) >= $count, 'the range of «' . $asked . '» keeps them all');
+    }
+    $expect($compile('eq', 'Пчелка') === 1, 'equality is exact');
 
     echo "StorageRecordSearchMySqlTest passed.\n";
 } finally {
