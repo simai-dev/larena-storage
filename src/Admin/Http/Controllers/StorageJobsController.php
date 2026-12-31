@@ -15,10 +15,12 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Redirector;
 use InvalidArgumentException;
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Storage\Admin\Http\Exceptions\StorageSignedOut;
 use Larena\Storage\Admin\StorageBackgroundJobs;
 use Larena\Storage\Admin\StorageCsvExportRows;
+use Larena\Storage\Admin\StorageExportReach;
 use Larena\Storage\Admin\StorageShownRights;
 use Larena\Admin\Runtime\AdminControls;
 use Larena\Admin\Runtime\AdminElement;
@@ -200,12 +202,28 @@ final readonly class StorageJobsController
             : $this->redirector->to($this->jobsPath($structure))->withErrors(['storage' => $this->copy('cancel_refused')]);
     }
 
-    /** The finished export, to the person who started it only. */
-    public function download(Request $request, string $structure, string $job): BinaryFileResponse
+    /**
+     * The finished export, to the person who started it only, and only while everything it was made from is still open to
+     * them: asked at each download.
+     */
+    public function download(Request $request, string $structure, string $job): BinaryFileResponse|RedirectResponse
     {
-        $path = $this->guarded($request, $structure, $job)->download($this->actor($request), $structure, $job);
+        $actor = $this->actor($request);
+        $jobs = $this->guarded($request, $structure, $job);
+        $path = $jobs->download($actor, $structure, $job);
         if ($path === null) {
             throw new NotFoundHttpException();
+        }
+        $state = $this->state($request, $structure);
+        try {
+            $now = $this->container->make(StorageExportReach::class)->of($actor, $state['scope'], StorageCsvExportRows::shownKeys($state['fields']));
+        } catch (AccessMutationRejected $refused) {
+            throw new AccessDeniedHttpException('larena_admin_storage_jobs_denied', $refused);
+        }
+        $covered = $jobs->covered($actor, $job, $now);
+        if ($covered !== true) {
+            return $this->redirector->to($this->jobsPath($structure))
+                ->withErrors(['storage' => $this->copy($covered === null ? 'download_outdated' : 'download_changed')]);
         }
         $response = new BinaryFileResponse($path, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',

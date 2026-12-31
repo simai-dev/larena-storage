@@ -24,6 +24,7 @@ use Larena\Storage\Admin\StorageBackgroundJobs;
 use Larena\Storage\Admin\StorageCsvExportRows;
 use Larena\Storage\Admin\StorageCsvImport;
 use Larena\Storage\Admin\StorageExportJobHandler;
+use Larena\Storage\Admin\StorageExportReach;
 use Larena\Storage\Admin\StorageImportJobHandler;
 use Larena\Storage\Admin\StorageImportPlanJobHandler;
 use Larena\Storage\Admin\StorageJobFiles;
@@ -504,7 +505,7 @@ try {
     $control = new QueueControlService($store, $clock);
     StorageBackgroundJobs::register($registry,
         new StorageImportJobHandler($import, $gateway, $scopes, $ledger, $files, $connection),
-        new StorageExportJobHandler($gateway, $scopes, $ledger, $files, new StorageCsvExportRows()),
+        new StorageExportJobHandler($gateway, $scopes, $ledger, $files, new StorageCsvExportRows(), new StorageExportReach(new BackgroundJobsAuthorizer())),
         new StorageImportPlanJobHandler($import, $gateway, $scopes, $ledger, $files));
     $jobs = new StorageBackgroundJobs($ledger, $files, new DurableQueueDispatcher($registry, $store, $clock), $control, $registry);
     $worker = new DurableQueueWorker($registry, $store, $clock);
@@ -540,6 +541,7 @@ try {
     $container = new Container();
     $container->instance(StorageJobFiles::class, $files);
     $container->instance(StorageBackgroundJobs::class, $jobs);
+    $container->instance(ActorOperationAuthorizer::class, $authorizer);
     $container->instance(StorageCsvImport::class, $import);
     $session = new Store('test', new ArraySessionHandler(10));
     $redirector = new Redirector(new UrlGenerator(new RouteCollection(), Request::create('http://larena.test/admin')));

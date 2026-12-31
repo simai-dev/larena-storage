@@ -24,6 +24,7 @@ use Larena\Storage\Admin\StorageBackgroundJobs;
 use Larena\Storage\Admin\StorageCsvExportRows;
 use Larena\Storage\Admin\StorageCsvImport;
 use Larena\Storage\Admin\StorageExportJobHandler;
+use Larena\Storage\Admin\StorageExportReach;
 use Larena\Storage\Admin\StorageImportJobHandler;
 use Larena\Storage\Admin\StorageImportPlanJobHandler;
 use Larena\Storage\Admin\StorageJobFiles;
@@ -39,6 +40,14 @@ require_once __DIR__ . '/record-reference-race-cases.php';
  * the errors, and the worker's connection is left outside any transaction. A row that is right is never named.
  */
 const IMPORT_CHUNK_TICKETS = 'workbench.tickets';
+
+/** Everybody may read the list here. */
+final class ImportChunkRight implements \Larena\Access\Contracts\ActorOperationAuthorizer
+{
+    public function assertAllowed(string $actor, string $operation): void
+    {
+    }
+}
 
 final class ImportChunkClock implements QueueClock
 {
@@ -152,7 +161,7 @@ final class ImportChunkWorld
         $store = new DatabaseQueueStore($connection);
         StorageBackgroundJobs::register($registry,
             new StorageImportJobHandler($this->import, $section, $section, $this->ledger, $this->files, $connection),
-            new StorageExportJobHandler($section, $section, $this->ledger, $this->files, new StorageCsvExportRows()),
+            new StorageExportJobHandler($section, $section, $this->ledger, $this->files, new StorageCsvExportRows(), new StorageExportReach(new ImportChunkRight())),
             new StorageImportPlanJobHandler($this->import, $section, $section, $this->ledger, $this->files));
         $this->jobs = new StorageBackgroundJobs($this->ledger, $this->files, new DurableQueueDispatcher($registry, $store, $this->clock),
             new QueueControlService($store, $this->clock), $registry);

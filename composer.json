@@ -343,6 +343,7 @@
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageFieldChangeStateTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSortHintTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageBackgroundJobsTest.php",
+            "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageExportReachTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSitePackExportTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSitePackImportTest.php",
             "php -d zend.assertions=1 -d assert.exception=1 tests/Admin/StorageSectionPublicationTest.php",
