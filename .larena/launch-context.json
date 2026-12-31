@@ -678,7 +678,11 @@
     "src/Admin/DataviewDateFilter.php",
     "tests/Unit/DataviewDateFilterTest.php",
     "tests/fixtures/date-conditions.json",
-    "src/View/StorageRecordQueryMatcher.php"
+    "src/View/StorageRecordQueryMatcher.php",
+    "src/Contracts/StorageRelatedRecords.php",
+    "tests/Support/related-record-search-cases.php",
+    "tests/Integration/StorageRecordSearchRelatedTest.php",
+    "tests/Integration/StorageRecordSearchRelatedMySqlTest.php"
   ],
   "forbidden_files": [
     "database/migrations/platform/*",

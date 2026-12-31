@@ -36,6 +36,10 @@ $run = static function (array $input) use ($container): array {
     return [$status, trim($output->fetch())];
 };
 
+// The scheduler starts it only when something is due, or when that cannot be told.
+larena_storage_role_assert(PublicationSweepCommand::due($container) === true, 'a schedule is due');
+larena_storage_role_assert(PublicationSweepCommand::due(new Container()) === true, 'not known: it is started');
+
 [$status, $output] = $run(['--now' => '2026-09-30 12:00:00']);
 larena_storage_role_assert($status === 0, 'the sweep succeeds');
 $result = json_decode($output, true, 16, JSON_THROW_ON_ERROR);
@@ -49,6 +53,8 @@ larena_storage_role_assert(end($history)->actorId === PublicationSweepCommand::A
 [$status, $output] = $run(['--now' => '2026-09-30 12:01:00']);
 larena_storage_role_assert($status === 0 && json_decode($output, true)['published_count'] === 0);
 
+larena_storage_role_assert(PublicationSweepCommand::due($container) === false, 'the one ahead starts nothing');
+
 // A bad limit is refused before anything runs.
 [$status] = $run(['--limit' => '0']);
 larena_storage_role_assert($status === 2, 'a non-positive limit is invalid');
@@ -57,5 +63,6 @@ larena_storage_role_assert($status === 2, 'a non-positive limit is invalid');
 $provider = (string) file_get_contents(__DIR__ . '/../../src/Providers/StorageServiceProvider.php');
 larena_storage_role_assert(str_contains($provider, "\$schedule->command('storage:publication:sweep')"));
 larena_storage_role_assert(str_contains($provider, '->everyMinute()') && str_contains($provider, '->withoutOverlapping()'));
+larena_storage_role_assert(str_contains($provider, 'PublicationSweepCommand::due($app)'));
 
 echo "Publication sweep command passed.\n";

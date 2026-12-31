@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Larena\Storage\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Container\Container;
 use Larena\Storage\Contracts\PublicationLifecycle;
 use Larena\Storage\Exceptions\PublicationRejected;
+use Throwable;
 
 /**
  * Publishes every schedule that is due. The Laravel scheduler runs it every
@@ -23,6 +25,20 @@ final class PublicationSweepCommand extends Command
         {--now= : Treat this ISO-8601 moment as now (for checks and catching up)}';
 
     protected $description = 'Publish every Storage publication schedule that is due.';
+
+    /**
+     * Whether a schedule is due, asked by the scheduler every minute so that it starts no process for nothing. A refused
+     * schedule stays due: it goes out as soon as nothing refuses it. Not known is yes: the sweep says itself what is
+     * wrong, and a failure here would end the whole pass of the scheduler.
+     */
+    public static function due(Container $app): bool
+    {
+        try {
+            return $app->make(PublicationLifecycle::class)->dueSchedules(null, 1) !== [];
+        } catch (Throwable) {
+            return true;
+        }
+    }
 
     public function handle(PublicationLifecycle $publication): int
     {
