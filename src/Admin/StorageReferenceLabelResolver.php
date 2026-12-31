@@ -88,6 +88,17 @@ final readonly class StorageReferenceLabelResolver implements PropertyReferenceL
         $this->scopes->assertActorScope($actorRef, $scopeRef);
     }
 
+    /**
+     * @internal for {@see StorageReferenceLabelPage}: the labels of many people, read together
+     *
+     * @param list<string> $references
+     * @return array<string, string|null>
+     */
+    public function peopleLabels(array $references, string $actorRef): array
+    {
+        return $this->administrators->labels($references, $actorRef);
+    }
+
     /** @internal for {@see StorageReferenceLabelPage}: a person's label; Access asks the actor's right with it. */
     public function personLabel(string $reference, string $actorRef): ?string
     {

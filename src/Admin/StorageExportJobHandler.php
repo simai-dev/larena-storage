@@ -115,9 +115,11 @@ final readonly class StorageExportJobHandler implements QueueJobHandler
             }
             $handle = $this->files->appendAt($ref, StorageJobFiles::EXPORT_PART, self::int($progress['bytes'] ?? 0));
             $written = 0;
-            foreach (is_array($state['records']['items'] ?? null) ? $state['records']['items'] : [] as $record) {
-                if (is_array($record) && is_string($record['record_id'] ?? null)) {
-                    fwrite($handle, $this->rows->row($record['record_id'], is_array($record['values'] ?? null) ? $record['values'] : [],
+            $records = array_values(array_filter(is_array($state['records']['items'] ?? null) ? $state['records']['items'] : [], 'is_array'));
+            $rows = $this->rows->forRecords($records, $keys, $fields, $job['locale'], $actor, $scope);
+            foreach ($records as $record) {
+                if (is_string($record['record_id'] ?? null)) {
+                    fwrite($handle, $rows->row($record['record_id'], is_array($record['values'] ?? null) ? $record['values'] : [],
                         $keys, $fields, $job['locale'], $actor, $scope));
                     $written++;
                 }

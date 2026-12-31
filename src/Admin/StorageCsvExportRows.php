@@ -69,6 +69,24 @@ final readonly class StorageCsvExportRows
     }
 
     /**
+     * The same rows, with the labels of these records read together ({@see StorageReferenceLabelResolver::page()}).
+     *
+     * @param list<array<string, mixed>> $records
+     * @param list<string> $keys
+     * @param list<array<string, mixed>> $fields
+     */
+    public function forRecords(array $records, array $keys, array $fields, string $locale, string $actor, string $scope): self
+    {
+        if (!$this->labels instanceof StorageReferenceLabelResolver) {
+            return $this;
+        }
+        $shown = array_values(array_filter($fields, static fn (array $field): bool => in_array($field['key'] ?? null, $keys, true)));
+        $values = array_map(static fn (array $record): array => is_array($record['values'] ?? null) ? $record['values'] : [], $records);
+
+        return new self($this->labels->page($shown, $values, PropertyRenderContext::admin($locale, false, $actor, $scope)), $this->projector);
+    }
+
+    /**
      * One record as a CSV line.
      *
      * @param list<string> $keys
