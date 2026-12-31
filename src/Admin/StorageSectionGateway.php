@@ -748,6 +748,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      */
     private function unbindRole(string $actor, string $scopeRef, array $payload): array
     {
+        // The role registry is told what to do and asks nothing itself: this action's own operation is asked here.
+        $this->authorizer->assertAllowed($actor, self::PERMISSIONS['structure.unbind_role']);
         $structureId = $this->structureId($payload);
         $schemaId = $this->workbench->readStructure($scopeRef, $structureId, $actor)->schema->schemaId;
         $roleRef = $payload['role_ref'] ?? null;
