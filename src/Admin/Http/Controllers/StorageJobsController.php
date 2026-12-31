@@ -77,12 +77,8 @@ final readonly class StorageJobsController
 
         // The page as described parts (developer remark 3', stage 5): the alerts, the export by the queue, and the jobs panel,
         // which follows its jobs by itself while one is queued or running (StorageLiveRegions); the view prints them with {{ }}.
-        $parts = [];
-        foreach ($this->alerts($request, $jobs === null) as $role => $alert) {
-            if ($alert !== null) {
-                $parts[] = new AdminElement('div', ['role' => $role], [$alert]);
-            }
-        }
+        // What was just refused or done is said once, by the admin shell.
+        $parts = $jobs !== null ? [] : [new AdminElement('div', ['role' => 'status'], [AdminSfElement::alert($this->copy('unavailable'), 'info')])];
         if ($jobs !== null) {
             $parts[] = new AdminElement('section', ['class' => 'larena-panel', 'aria-labelledby' => 'storage-jobs-export'], [
                 new AdminElement('h2', ['id' => 'storage-jobs-export'], $this->copy('export_title')),
@@ -310,18 +306,6 @@ final readonly class StorageJobsController
 
         return is_array($decoded) && ((is_string($decoded['search'] ?? null) && trim($decoded['search']) !== '')
             || (is_array($decoded['filters'] ?? null) && $decoded['filters'] !== []));
-    }
-
-    /** The page's own alerts, by their role; the session «status» is shown once by the admin shell. @return array{alert: ?AdminSfElement, status: ?AdminSfElement} */
-    private function alerts(Request $request, bool $unavailable): array
-    {
-        $bag = $request->hasSession() ? $request->session()->get('errors') : null;
-        $error = $bag instanceof \Illuminate\Support\ViewErrorBag ? $bag->first('storage') : '';
-
-        return [
-            'alert' => $error !== '' ? AdminSfElement::alert($error, 'danger') : null,
-            'status' => $unavailable ? AdminSfElement::alert($this->copy('unavailable'), 'info') : null,
-        ];
     }
 
     private function jobsPath(string $structure): string
