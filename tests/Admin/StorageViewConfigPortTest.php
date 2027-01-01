@@ -263,6 +263,7 @@ try {
     // A board: every lane's first records and totals in one answer; one lane further from its cursor.
     $board = $query(['sort' => [['key' => 'title', 'direction' => 'desc']], 'window' => ['lanes' => 'status', 'per_lane' => 2, 'totals' => ['count', 'amount']]]);
     $lanes = $board['data']['lanes'] ?? [];
+    storageViewExpect(json_encode($board['data']['echo']['filters']) === '{}', 'a board without conditions says so as an object');
     storageViewExpect($board['answer'] === 'applied' && array_column($lanes, 'value') === ['new', 'paid'] && array_column($lanes, 'total') === [3, 1]
         && $board['data']['total'] === 4 && $lanes[0]['sums'] === ['amount' => 6] && count($lanes[0]['records']) === 2 && isset($lanes[0]['cursor']),
         'the board: ' . json_encode($board));
@@ -659,6 +660,7 @@ try {
     $plain = $start();
     storageViewExpect($plain['answer'] === 'applied' && $plain['sequence'] === 4 && $plain['data']['saved_filters'] === [] && $plain['data']['echo']['saved_filter'] === null
         && $plain['data']['capabilities']['saved-filters'] === true, 'the list says it keeps saved filters: ' . json_encode($plain));
+    storageViewExpect(json_encode($plain['data']['echo']['filters']) === '{}', 'no conditions are an object, as the list sends them: `[]` read as other conditions and dropped the marks');
     $new = ['fields' => ['status', 'day'], 'filters' => ['status' => ['operator' => 'eq', 'value' => 'new'], 'day' => ['operator' => 'today']]];
     $saved = $on('filter.save', ['filter' => ['name' => 'Новые сегодня', 'default' => true] + $new]);
     storageViewExpect($saved['answer'] === 'applied' && $saved['data']['saved_filters'][0]['default'] === true, 'filter.save: ' . json_encode($saved, JSON_UNESCAPED_UNICODE));
