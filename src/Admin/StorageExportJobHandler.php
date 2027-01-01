@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Larena\Storage\Admin;
 
+use Larena\Access\Exceptions\AccessMutationRejected;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\Contracts\StorageWorkbenchGateway;
 use Larena\Queue\Contracts\QueueJobHandler;
@@ -40,6 +41,7 @@ final readonly class StorageExportJobHandler implements QueueJobHandler
         private StorageJobLedger $ledger,
         private StorageJobFiles $files,
         private StorageCsvExportRows $rows,
+        private StorageExportReach $reach,
     ) {
     }
 
@@ -77,10 +79,15 @@ final readonly class StorageExportJobHandler implements QueueJobHandler
             }
             $fields = self::fields($state);
             $keys = StorageCsvExportRows::shownKeys($fields);
+            try {
+                $reach = $this->reach->of($actor, $scope, $keys);
+            } catch (AccessMutationRejected) {
+                return QueueJobResult::failure('storage_export_denied', false);
+            }
             $handle = $this->files->appendAt($ref, StorageJobFiles::EXPORT_PART, 0);
             fwrite($handle, StorageCsvExportRows::BOM.$this->rows->header($keys, $fields));
             fclose($handle);
-            $progress = ['phase' => 'writing', 'columns' => $keys, 'continuation' => null, 'bytes' => $this->files->size($ref, StorageJobFiles::EXPORT_PART),
+            $progress = ['phase' => 'writing', 'columns' => $keys, 'reach' => $reach, 'continuation' => null, 'bytes' => $this->files->size($ref, StorageJobFiles::EXPORT_PART),
                 'done' => 0, 'total' => max(0, self::int($state['records']['matched_count'] ?? 0)),
                 'total_exact' => ($state['records']['matched_count_exact'] ?? true) === true];
             $this->ledger->saveProgress($actor, $ref, $progress);
@@ -96,11 +103,23 @@ final readonly class StorageExportJobHandler implements QueueJobHandler
                 return self::refused($refusal);
             }
             $fields = self::fields($state);
+            // One file is one selection: when what is open to the person is no longer what the file was started with, it
+            // is not gone on with.
+            try {
+                $reach = $this->reach->of($actor, $scope, $keys);
+            } catch (AccessMutationRejected) {
+                return QueueJobResult::failure('storage_export_denied', false);
+            }
+            if (!StorageExportReach::same($progress['reach'] ?? null, $reach) || array_diff($keys, StorageCsvExportRows::shownKeys($fields)) !== []) {
+                return QueueJobResult::failure('storage_export_reach_changed', false);
+            }
             $handle = $this->files->appendAt($ref, StorageJobFiles::EXPORT_PART, self::int($progress['bytes'] ?? 0));
             $written = 0;
-            foreach (is_array($state['records']['items'] ?? null) ? $state['records']['items'] : [] as $record) {
-                if (is_array($record) && is_string($record['record_id'] ?? null)) {
-                    fwrite($handle, $this->rows->row($record['record_id'], is_array($record['values'] ?? null) ? $record['values'] : [],
+            $records = array_values(array_filter(is_array($state['records']['items'] ?? null) ? $state['records']['items'] : [], 'is_array'));
+            $rows = $this->rows->forRecords($records, $keys, $fields, $job['locale'], $actor, $scope);
+            foreach ($records as $record) {
+                if (is_string($record['record_id'] ?? null)) {
+                    fwrite($handle, $rows->row($record['record_id'], is_array($record['values'] ?? null) ? $record['values'] : [],
                         $keys, $fields, $job['locale'], $actor, $scope));
                     $written++;
                 }

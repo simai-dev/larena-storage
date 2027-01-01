@@ -205,6 +205,17 @@ final class SpaceRecordArea
         return $this->areaUnder($actor, $operation)->whole;
     }
 
+    /**
+     * The scopes the person is limited to under the operation, sorted; null when they are not limited, none when nothing is
+     * open to them.
+     *
+     * @return list<string>|null
+     */
+    public function spacesOf(string $actor, string $operation): ?array
+    {
+        return $this->limited($actor, $operation)?->scopes();
+    }
+
     /** Whether the person is limited to an area under the operation: they hold it in some spaces only. */
     public function isLimited(string $actor, string $operation): bool
     {

@@ -227,6 +227,9 @@ final class StorageSectionBindings
 
             return new StorageCsvExportRows($labels);
         });
+        $app->bindIf(StorageExportReach::class, static fn (Application $app): StorageExportReach => new StorageExportReach(
+            $app->make(\Larena\Access\Contracts\ActorOperationAuthorizer::class),
+            $app->bound(\Larena\Access\Runtime\EffectiveAccessReader::class) ? $app->make(\Larena\Storage\SitePage\SpaceRecordArea::class) : null));
         $app->scopedIf(StorageBackgroundJobs::class, static function (Application $app): StorageBackgroundJobs {
             $queue = class_exists(\Larena\Queue\Runtime\DurableQueueDispatcher::class) && $app->bound(\Larena\Queue\Runtime\JobTypeRegistry::class);
 

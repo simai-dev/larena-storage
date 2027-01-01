@@ -23,7 +23,7 @@ use Throwable;
  *
  * - the scope: Access's `assertActorScope()`, once; not for a record of a package's schema on a package's own page
  *   ({@see StorageReferenceLabelResolver::ownPage()}), which has no site;
- * - a person: read once for each different person (the right is asked by Access with each read);
+ * - a person: those of the rows' fields are read together, the right asked once; any other, once for each;
  * - a file: the right to read files once, then each different file once;
  * - a record: the records the rows point at are read together by target structure ({@see StorageRecordReferences::labels()}):
  *   the target's scope and rights once for each target structure, its records in one query; and by target schema of a
@@ -50,7 +50,7 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
     ) {}
 
     /**
-     * Reads the labels of the records the rows point at, together. Nothing is read for rows without references, and
+     * Reads the labels of the records and the people the rows point at, together. Nothing is read for rows without references, and
      * nothing when the actor does not work in the scope.
      *
      * @param list<array<string, mixed>> $fields
@@ -58,6 +58,9 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
      */
     public function read(array $fields, iterable $rows): void
     {
+        // Gone over twice.
+        $rows = is_array($rows) ? $rows : iterator_to_array($rows, false);
+        $this->readPeople($fields, $rows);
         $targets = [];
         foreach ($fields as $field) {
             if (($field['type'] ?? null) !== 'record' || !is_string($field['key'] ?? null) || !is_array($field['constraints'] ?? null)) {
@@ -147,6 +150,35 @@ final class StorageReferenceLabelPage implements PropertyReferenceLabelResolver
         }
 
         return $this->scopeRefused === null;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $fields
+     * @param iterable<array<array-key, mixed>> $rows
+     */
+    private function readPeople(array $fields, iterable $rows): void
+    {
+        $keys = array_column(array_filter($fields, static fn (array $field): bool => ($field['type'] ?? null) === 'user' && is_string($field['key'] ?? null)), 'key');
+        $wanted = [];
+        foreach ($keys === [] ? [] : $rows as $values) {
+            foreach ($keys as $key) {
+                foreach ((array) ($values[$key] ?? []) as $reference) {
+                    if (is_string($reference) && $reference !== '') {
+                        $wanted[$reference] = true;
+                    }
+                }
+            }
+        }
+        if ($wanted === [] || !$this->worksInScope()) {
+            return;
+        }
+        try {
+            $this->people += $this->single->peopleLabels(array_map('strval', array_keys($wanted)), $this->actorRef);
+        } catch (AccessMutationRejected $refused) {
+            $this->peopleRefused = $refused;
+        } catch (Throwable) {
+            // Each is asked by itself then, and a failure is that cell's.
+        }
     }
 
     private function person(string $reference): ?string

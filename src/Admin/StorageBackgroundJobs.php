@@ -31,7 +31,7 @@ final readonly class StorageBackgroundJobs
     private const FINAL_REASONS = [
         'storage_import_payload_invalid', 'storage_import_job_unknown', 'storage_import_plan_has_errors',
         'storage_import_changed_meanwhile', 'storage_import_plan_unreadable', 'storage_import_file_missing',
-        'storage_export_payload_invalid', 'storage_export_job_unknown',
+        'storage_export_payload_invalid', 'storage_export_job_unknown', 'storage_export_reach_changed',
     ];
 
     public function __construct(
@@ -294,6 +294,19 @@ final readonly class StorageBackgroundJobs
         }
 
         return $this->files->path($ref, StorageJobFiles::EXPORT);
+    }
+
+    /**
+     * Whether what the export's file was made from is still open to the person ({@see StorageExportReach}); null for a
+     * file that does not say what it was made from.
+     *
+     * @param array{scope_ref: string, spaces: list<string>|null, columns: list<string>} $now
+     */
+    public function covered(string $actor, string $ref, array $now): ?bool
+    {
+        $kept = $this->ledger->progress($actor, $ref)['reach'] ?? null;
+
+        return $kept === null ? null : StorageExportReach::covers($kept, $now);
     }
 
     /**

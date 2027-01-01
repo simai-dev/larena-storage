@@ -339,6 +339,8 @@
     "src/Admin/StorageImportJobHandler.php",
     "src/Admin/StorageImportPlanJobHandler.php",
     "src/Admin/StorageImportRights.php",
+    "src/Admin/StorageExportReach.php",
+    "tests/Admin/StorageExportReachTest.php",
     "src/Admin/StorageJobFiles.php",
     "src/Admin/StorageJobLedger.php",
     "src/Admin/StorageListOrder.php",

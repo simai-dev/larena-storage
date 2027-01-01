@@ -41,6 +41,7 @@ use Larena\Setting\Persistence\DatabaseSettingValueRepository;
 use Larena\Setting\Persistence\DatabaseViewSettingsStore;
 use Larena\Setting\Runtime\PersistentSettingRuntime;
 use Larena\Setting\ViewConfig\ViewConfigStore;
+use Larena\Storage\Admin\StorageCsvExportRows;
 use Larena\Storage\Admin\Contracts\StorageSectionScope;
 use Larena\Storage\Admin\DataviewListPreferences;
 use Larena\Storage\Admin\StorageRecordReferences;
@@ -490,7 +491,7 @@ try {
     storageViewExpect(($operations['filesystem.file.read'] ?? 0) === 1, 'the right to read files is asked once: ' . json_encode($operations));
     storageViewExpect(($operations['explain:storage.workbench.record.read'] ?? 0) === 2 && ($operations['storage.record.read'] ?? 0) === 2,
         'the records of each target storage are read under one check: ' . json_encode($operations));
-    storageViewExpect(($operations['auth.user.read'] ?? 0) === 3, 'each different person is asked once: ' . json_encode($operations));
+    storageViewExpect(($operations['auth.user.read'] ?? 0) === 1, 'the right to the people is asked once: ' . json_encode($operations));
     // The storage is read once (the list's own), and the other target once: the storages of the scope are not listed.
     storageViewExpect(($operations['explain:storage.workbench.structure.read'] ?? 0) === 2 && !isset($operations['explain:storage.workbench.structure.list']),
         'the storage is read once and the scope\'s storages are not listed: ' . json_encode($operations));
@@ -526,6 +527,17 @@ try {
     $cellByCell = $access->counted();
     fwrite(STDERR, 'storage_list_port_cell_by_cell_labels_of_50_rows ' . json_encode(array_diff_key($cellByCell, ['operations' => true])) . "\n");
     storageViewExpect($cellByCell['total'] > 4 * $total($cost[50]), 'cell by cell costs with every row: ' . $cellByCell['total']);
+
+    // The background export's lines: the same with the labels of a page read together, the right to the people asked once.
+    $records = array_map(static fn (string $id): array => ['record_id' => $id, 'values' => $storedValues[$id]], array_keys($storedValues));
+    $keys = StorageCsvExportRows::shownKeys($fields);
+    $lines = static fn (StorageCsvExportRows $rows): array => array_map(static fn (array $record): string => $rows->row($record['record_id'], $record['values'],
+        $keys, $fields, 'ru', $actor, $scope), $records);
+    $export = new StorageCsvExportRows($newLabels());
+    $oneByOne = $lines($export);
+    $access->reset();
+    storageViewExpect($lines($export->forRecords($records, $keys, $fields, 'ru', $actor, $scope)) === $oneByOne, 'the same lines');
+    storageViewExpect(($access->counted()['operations']['auth.user.read'] ?? 0) === 1, 'the export asks the right to the people once a page');
 
     // No right to read people: the authors have no label, the other cells keep theirs, and the refusal is asked once.
     $refused = $measure($noPeople, ['per_page' => 20]);

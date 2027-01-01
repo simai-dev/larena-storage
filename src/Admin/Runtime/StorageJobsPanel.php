@@ -55,7 +55,8 @@ final readonly class StorageJobsPanel
                 $actions[] = self::form($jobsPath.'/'.$job['ref'].'/apply', $token, $this->copy('apply'), 'primary', ['digest' => $plan['digest']]);
             }
             if ($job['can_download']) {
-                $actions[] = new AdminElement('a', ['class' => 'larena-storage-jobs__download', 'href' => $jobsPath.'/'.$job['ref'].'/download', 'download' => null],
+                // Not marked `download`: the server says the file is one, and a refusal is a page to read, not a file to keep.
+                $actions[] = new AdminElement('a', ['class' => 'larena-storage-jobs__download', 'href' => $jobsPath.'/'.$job['ref'].'/download'],
                     $this->copy('download'));
             }
             if (!$import || $mayImport) {
