@@ -1932,7 +1932,7 @@ final readonly class StorageSectionController
             'row_actions' => [],
             'total' => count($records),
             // Every field is on the one page; its page size is the nearest of the list's own sizes (not «1» for one field).
-            'echo' => ['search' => $search, 'filters' => [], 'sort' => [], 'page' => 1,
+            'echo' => ['search' => $search, 'filters' => (object) [], 'sort' => [], 'page' => 1,
                 'per_page' => count($records) <= 20 ? 20 : (count($records) <= 50 ? 50 : (count($records) <= 100 ? 100 : count($records)))],
         ]]);
     }

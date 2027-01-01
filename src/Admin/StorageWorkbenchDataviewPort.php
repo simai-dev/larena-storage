@@ -381,25 +381,13 @@ final readonly class StorageWorkbenchDataviewPort
                     && ($selected['archived'] ?? false) !== true,
                 '/admin/storage/'.rawurlencode($structureId).'/settings',
             ),
-            'echo' => self::echoed(DataviewFilterQuery::echoed($asked, $chosen, $filters, array_map('strval', array_keys($known))), $kinds) + ['filters_rejected' => [],
+            'echo' => DataviewFilterQuery::echoed($asked, $chosen, FileKindFilter::echoKinds($filters, $kinds, $chosen), array_map('strval', array_keys($known))) + ['filters_rejected' => [],
                 'search' => $search, 'sort' => $sort, 'page' => $page, 'per_page' => $perPage,
                 'include_archived' => $archived],
             ...array_diff_key($settings, ['columns' => true]),
             ...$this->views->viewState($actor, $state['scope_ref'], $structureId),
             'capabilities' => $this->capabilities($actor),
         ]];
-    }
-
-
-    /**
-     * The echoed conditions with the kinds of files in place of the files they were read as.
-     *
-     * @param array{filters_chosen:array<array-key,mixed>,filters:array<string,mixed>|object} $echo @param array<string,list<string>> $kinds
-     * @return array{filters_chosen:array<array-key,mixed>,filters:array<string,mixed>|object}
-     */
-    private static function echoed(array $echo, array $kinds): array
-    {
-        return is_array($echo['filters']) ? ['filters' => FileKindFilter::echoKinds($echo['filters'], $kinds, $echo['filters_chosen'])] + $echo : $echo;
     }
 
     /**
@@ -451,7 +439,7 @@ final readonly class StorageWorkbenchDataviewPort
             'lanes' => $board['lanes'],
             'total' => array_sum(array_column($board['lanes'], 'total')),
             'columns' => $this->views->columns($fields, []),
-            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, $filters), 'filters_rejected' => [],
+            'echo' => ['filters_chosen' => $chosen, 'filters' => DataviewFilterQuery::echo($chosen, $filters) ?: (object) [], 'filters_rejected' => [],
                 'search' => $search, 'sort' => $sort, 'include_archived' => $archived, 'window' => $window],
             ...$this->views->viewState($actor, $scope, $structure->structureId),
             'capabilities' => $this->capabilities($actor),
