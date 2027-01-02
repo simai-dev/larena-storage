@@ -216,9 +216,9 @@ try {
     storageViewExpect(count($views) === 1 && $views[0]['level'] === 'personal' && $views[0]['revision'] === 1 && $views[0]['query']['search'] === ''
         && $views[0]['settings'] === ['filter_fields' => ['status']], 'the saved view as the list reads it: ' . json_encode($views, JSON_UNESCAPED_UNICODE));
     $renamed = $raise('view.save', ['key' => $mine['key'], 'label' => 'Новые', 'revision' => 1, 'query' => []]);
-    storageViewExpect($renamed === ['answer' => 'applied', 'key' => $mine['key']], 'a rename keeps the key');
+    storageViewExpect($renamed === ['answer' => 'applied', 'key' => $mine['key'], 'revision' => 2], 'a rename keeps the key');
     storageViewExpect($raise('view.save', ['key' => $mine['key'], 'label' => 'Новые', 'revision' => 1, 'query' => []])
-        === ['answer' => 'conflict', 'current_revision' => 2], 'a stale view save');
+        === ['answer' => 'conflict', 'current_revision' => 2, 'message' => 'larena-storage::admin.section.view_moved'], 'a stale view save');
 
     // A system view ships with its package: listed first with its level, never written or removed through the port.
     $system = StorageViewConfigCodec::document(['saved_view_id' => 'all', 'structure_id' => $id, 'name' => 'Все заказы', 'revision' => 1, 'roles' => [],
@@ -486,10 +486,74 @@ try {
     // The explicit shared save changes the view for everyone; without the right it is not offered.
     $forAll = $as($actor, 'view.save', ['key' => 'desk-table', 'label' => 'Стол', 'revision' => 1, 'target' => 'shared', 'query' => ['per_page' => 20],
         'layout' => ['columns' => [['key' => 'title', 'visible' => true, 'width' => '300px']]]]);
-    storageViewExpect($forAll === ['answer' => 'applied', 'key' => 'desk-table'] && $store->view($list, ViewConfigLevel::Shared, 'desk-table')['revision'] === 2,
+    storageViewExpect($forAll === ['answer' => 'applied', 'key' => 'desk-table', 'revision' => 2] && $store->view($list, ViewConfigLevel::Shared, 'desk-table')['revision'] === 2,
         'the administrator\'s shared save: ' . json_encode($forAll));
     storageViewExpect($as($reader, 'view.save', ['key' => 'desk-table', 'label' => 'Стол', 'revision' => 2, 'target' => 'shared', 'query' => []])['answer'] === 'unavailable',
         'no shared save without the right');
+
+    // A view for everyone is never written over in silence: its name taken, its key known without a revision, a person's
+    // own view saved for everyone under the name; each is refused with words and the view stays as its author left it.
+    $ours = static fn (string $key): ?array => $store->view($list, ViewConfigLevel::Shared, $key);
+    $first = $as($actor, 'view.save', ['key' => 'view-first', 'label' => 'Отчёт', 'target' => 'shared', 'query' => ['per_page' => 50]]);
+    storageViewExpect($first['answer'] === 'applied' && $first['revision'] === 1 && $ours($first['key'])['revision'] === 1, 'a free name: ' . json_encode($first));
+    // The person holds as many views as a level takes: one goes to make room.
+    $spare = array_values(array_filter($store->views($list, $actor), static fn (array $view): bool => $view['level'] === ViewConfigLevel::Personal
+        && $view['document']['name'] === 'Вид 3'));
+    storageViewExpect(count($spare) === 1 && $as($actor, 'view.delete', ['key' => $spare[0]['document']['id']])['answer'] === 'applied', 'room for one of one\'s own');
+    $mineOfThat = $as($actor, 'view.save', ['key' => 'view-own', 'label' => 'отчёт', 'query' => ['per_page' => 20]]);
+    storageViewExpect($mineOfThat['answer'] === 'applied' && $mineOfThat['key'] !== $first['key'], 'a person\'s own view may have the name: ' . json_encode($mineOfThat));
+    $kept = $ours($first['key']);
+    $many = count($store->views($list, null));
+    foreach (['the name is taken' => ['key' => 'view-second', 'label' => 'Отчёт'],
+        'the name in other letters' => ['key' => 'view-second', 'label' => ' ОТЧЁТ '],
+        'the key known, no revision' => ['key' => $first['key'], 'label' => 'Отчёт'],
+        'the key known, another name, no revision' => ['key' => $first['key'], 'label' => 'Отчёт за год'],
+        'one\'s own view for everyone' => ['key' => $mineOfThat['key'], 'label' => 'Отчёт', 'revision' => 1],
+        'a key nobody has with a revision that fits by chance' => ['key' => 'saved-view-' . str_repeat('0', 24), 'label' => 'Отчёт', 'revision' => 1]] as $case => $payload) {
+        foreach (['view.save' => ['target' => 'shared'], 'view.save_shared' => []] as $intent => $how) {
+            $said = $as($actor, $intent, $payload + $how + ['query' => ['per_page' => 100]]);
+            storageViewExpect($said === ['answer' => 'refused', 'reason' => 'view_name_taken', 'message' => 'larena-storage::admin.section.view_name_taken'],
+                $case . ', ' . $intent . ': ' . json_encode($said));
+            storageViewExpect($ours($first['key']) == $kept && count($store->views($list, null)) === $many, $case . ': nothing is written');
+        }
+    }
+    // Taken between the reading of the list and the write: the same words, not a code.
+    try {
+        $lists->storeView($actor, $scope, ['structure_id' => $id, 'name' => 'Отчёт', 'query' => [], 'level' => 'shared']);
+        $late = null;
+    } catch (InvalidArgumentException $refused) {
+        $late = $refused->getMessage();
+    }
+    storageViewExpect($late === 'dataview_list_saved_view_revision_invalid' && $ours($first['key']) == $kept, 'a late one writes nothing: ' . json_encode($late));
+    // The revision of the answer is the one the next save goes over; the one before it is a conflict with its words.
+    $next = ['key' => $first['key'], 'label' => 'Отчёт', 'target' => 'shared', 'query' => ['per_page' => 20]];
+    $second = $as($actor, 'view.save', $next + ['revision' => $first['revision']]);
+    $third = $as($actor, 'view.save', $next + ['revision' => $second['revision'] ?? null]);
+    storageViewExpect([$second['answer'], $second['revision'], $third['answer'], $third['revision']] === ['applied', 2, 'applied', 3]
+        && $ours($first['key'])['revision'] === 3, 'saved again by the answer alone: ' . json_encode([$second, $third]));
+    storageViewExpect($as($actor, 'view.save', ['revision' => 2, 'query' => ['per_page' => 100]] + $next)
+        === ['answer' => 'conflict', 'current_revision' => 3, 'message' => 'larena-storage::admin.section.view_moved']
+        && $ours($first['key'])['document']['query']['per_page'] === 20, 'a stale revision');
+    // Without the right to the view for everyone a person keeps a copy under the same name, again and again.
+    $beside = [];
+    foreach ([20, 100] as $size) {
+        $beside[] = $as($reader, 'view.save', ['key' => $first['key'], 'label' => 'Отчёт', 'revision' => 3, 'query' => ['per_page' => $size]]);
+    }
+    storageViewExpect(array_column($beside, 'answer') === ['applied', 'applied'] && $beside[0]['key'] === $beside[1]['key'] && $beside[1]['key'] !== $first['key']
+        && array_column($beside, 'revision') === [1, 2] && $ours($first['key'])['revision'] === 3
+        && $store->view($list, ViewConfigLevel::Personal, $beside[1]['key'], $reader)['document']['query']['per_page'] === 100,
+        'one copy of one\'s own: ' . json_encode($beside));
+    // A rename to a name another view has: the same words, for everyone's view and for one's own.
+    $other = $as($actor, 'view.save', ['key' => 'view-other', 'label' => 'Сводка', 'target' => 'shared', 'query' => []]);
+    $ownOther = $as($reader, 'view.save', ['key' => 'view-other', 'label' => 'Сводка', 'query' => []]);
+    foreach ([[$actor, $other, ['target' => 'shared'], ViewConfigLevel::Shared, null], [$reader, $ownOther, [], ViewConfigLevel::Personal, $reader]] as [$who, $view, $how, $level, $person]) {
+        storageViewExpect($as($who, 'view.save', ['key' => $view['key'], 'label' => 'Отчёт', 'revision' => $view['revision'], 'query' => []] + $how)
+            === ['answer' => 'refused', 'reason' => 'dataview_list_saved_view_name_taken', 'message' => 'larena-storage::admin.section.view_name_taken']
+            && $store->view($list, $level, $view['key'], $person)['document']['name'] === 'Сводка', 'a rename to a taken name: ' . $level->value);
+    }
+    $as($actor, 'view.delete', ['key' => $other['key']]);
+    $as($actor, 'view.delete', ['key' => $first['key']]);
+
     // A reset brings the view everyone has back, with its new columns; B's copy went, the administrator's stays.
     $back = $as($reader, 'views.reset', ['key' => 'desk-table', 'level' => 'personal', 'revision' => 2]);
     storageViewExpect($back['answer'] === 'applied' && $back['view']['level'] === 'shared', 'B\'s reset: ' . json_encode($back));

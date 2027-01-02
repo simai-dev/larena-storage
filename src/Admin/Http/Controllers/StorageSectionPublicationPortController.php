@@ -203,9 +203,13 @@ final readonly class StorageSectionPublicationPortController
             return ['answer' => 'refused', 'reason' => 'record_ids_invalid'];
         }
         $refusal = $this->actions->write($actor, $scope, $structure, $binding, $id, $chosen[0], $chosen[1], $revision);
+        if ($refusal !== null) {
+            return $this->refused($refusal);
+        }
 
         // No rows in the answer: the view reads the page again, with the row as it now is.
-        return $refusal === null ? ['answer' => 'applied', 'count' => 1] : $this->refused($refusal);
+        return ['answer' => 'applied', 'count' => 1] + ($chosen[0] !== StorageSectionPublication::PUBLISH ? []
+            : $this->filesSaid($actor, $binding, $chosen[1], [$id => $revision], 'larena-storage::admin.section.notice_record_publish', ['locale' => $chosen[1]]));
     }
 
     /**
@@ -250,6 +254,7 @@ final readonly class StorageSectionPublicationPortController
         }
         [$verb, $locale] = $chosen;
         $done = 0;
+        $published = [];
         foreach ($ids as $id) {
             $revision = $revisions[$id];
             if (!StorageSectionPublication::allows($verb, $publication->head($binding['schema'], $id, $binding['site'], $locale), $revision)) {
@@ -263,9 +268,13 @@ final readonly class StorageSectionPublicationPortController
                 return ['count' => $done] + $this->refused($refusal);
             }
             $done++;
+            if ($verb === StorageSectionPublication::PUBLISH) {
+                $published[$id] = $revision;
+            }
         }
 
-        return ['answer' => 'applied', 'count' => $done];
+        return ['answer' => 'applied', 'count' => $done]
+            + $this->filesSaid($actor, $binding, $locale, $published, 'larena-storage::admin.section.notice_bulk_publish', ['count' => (string) $done]);
     }
 
     /**
@@ -332,6 +341,7 @@ final readonly class StorageSectionPublicationPortController
         }
         [$verb, $locale] = $chosen;
         $done = 0;
+        $published = [];
         foreach ($found as $id => $revision) {
             $id = (string) $id;
             if (!StorageSectionPublication::allows($verb, $publication->head($binding['schema'], $id, $binding['site'], $locale), $revision)) {
@@ -345,9 +355,13 @@ final readonly class StorageSectionPublicationPortController
                 return ['count' => $done] + $this->refused($refusal);
             }
             $done++;
+            if ($verb === StorageSectionPublication::PUBLISH) {
+                $published[$id] = $revision;
+            }
         }
 
-        return ['answer' => 'applied', 'count' => $done];
+        return ['answer' => 'applied', 'count' => $done]
+            + $this->filesSaid($actor, $binding, $locale, $published, 'larena-storage::admin.section.notice_bulk_publish', ['count' => (string) $done]);
     }
 
     /**
@@ -367,6 +381,22 @@ final readonly class StorageSectionPublicationPortController
         $answer = $response instanceof JsonResponse ? $response->getData(true) : null;
 
         return is_array($answer) ? $answer : ['answer' => 'unavailable', 'reason' => 'port_failed'];
+    }
+
+    /**
+     * The answer's sentence where the files of what was published have something to say: what went out, then the files.
+     * Without one the list answers as before.
+     *
+     * @param array{schema: string, site: string} $binding
+     * @param array<string, int> $published the revisions by record
+     * @param array<string, string> $replace
+     * @return array{message?: string}
+     */
+    private function filesSaid(string $actor, array $binding, string $locale, array $published, string $key, array $replace): array
+    {
+        $files = $this->actions->filesSaid($actor, $binding, $locale, $published);
+
+        return $files === '' ? [] : ['message' => $this->actions->publication()->word($key, $replace).' '.$files];
     }
 
     /** @return array<string, mixed> */

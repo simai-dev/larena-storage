@@ -954,9 +954,13 @@ final readonly class StorageSectionController
             return $back->withErrors(['storage' => (string) $this->translator->get('larena-storage::admin.section.notice_conflict')]);
         }
 
-        return $refusal === null
-            ? $back->with('status', (string) $this->translator->get('larena-storage::admin.section.notice_record_'.$verb, ['locale' => $locale]))
-            : $refused();
+        if ($refusal !== null) {
+            return $refused();
+        }
+        $files = $verb === StorageSectionPublication::PUBLISH
+            ? $publishable['actions']->filesSaid($this->actor($request), $publishable['binding'], $locale, [$recordId => $revision]) : '';
+
+        return $back->with('status', trim((string) $this->translator->get('larena-storage::admin.section.notice_record_'.$verb, ['locale' => $locale]).' '.$files));
     }
 
     /**

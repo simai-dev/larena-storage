@@ -7,9 +7,12 @@ namespace Larena\Storage\Compatibility\Rest;
 use Closure;
 use InvalidArgumentException;
 use Larena\Access\Exceptions\AccessMutationRejected;
+use Larena\Auth\Runtime\TokenOperationPolicy;
+use Larena\Auth\ValueObjects\EntryObject;
 use Larena\Core\Contracts\OperationContext;
 use Larena\Core\Contracts\OperationDescriptor;
 use Larena\Rest\Contracts\FieldViolation;
+use Larena\Rest\Contracts\OperationContextMetadata;
 use Larena\Rest\Contracts\OperationHandlerRegistry;
 use Larena\Rest\Exceptions\ApiOperationException;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
@@ -69,7 +72,8 @@ use Throwable;
  * and an empty list clear it, as for any field. So a record read and sent back keeps its secrets.
  *
  * A list and a history answer values as a read does without `reveal`: an encrypted field is its sign, in every record
- * of a page and in every version of a history (a version's envelope is ciphertext, which never leaves). A refused query
+ * of a page and in every version of a history (a version's envelope is ciphertext, which never leaves). A history gives
+ * its values only to a person who reads the record; to anyone else `values` is an empty list. A refused query
  * names what is wrong in `error.details.violations` (`query.sort`, `query.search_fields`, …; `body.sort` for a list
  * asked with its conditions in the body).
  */
@@ -268,6 +272,24 @@ final class RecordApiHandlers
     }
 
     /**
+     * Whether what the caller came in with reaches the reading of records: a token lists it among its operations, a
+     * session has no list. Access is asked about the person besides; this only narrows. What cannot be told is a no.
+     */
+    private static function entryReadsRecords(OperationContext $context): bool
+    {
+        $entry = $context->metadata[OperationContextMetadata::AUTHENTICATED_ACTOR] ?? null;
+        if ($entry === null) {
+            return true;
+        }
+        if (!class_exists(TokenOperationPolicy::class) || !$entry instanceof EntryObject) {
+            return false;
+        }
+        $grant = TokenOperationPolicy::grantOf($entry);
+
+        return $grant === null || in_array('storage.record.read', $grant['operations'], true);
+    }
+
+    /**
      * The record's saved versions newest first: `before` (a revision; the page's `before` continues it) and `limit`.
      *
      * @param array<string, mixed> $input
@@ -282,6 +304,7 @@ final class RecordApiHandlers
             'schema_id' => $schemaId,
             'record_id' => self::text(self::part($input, 'path'), 'record_id'),
             'limit' => self::number($query, 'limit', RecordOperationHandlers::LIST_PAGE),
+            RecordOperationHandlers::NAMES_ONLY => !self::entryReadsRecords($context),
         ];
         if (array_key_exists('before', $query)) {
             $metadata['before'] = self::number($query, 'before', 0);
@@ -291,7 +314,8 @@ final class RecordApiHandlers
         $page = self::queried(static fn (): array => self::run($records, self::HISTORY, $context, $metadata));
         $versions = [];
         foreach (is_array($page['versions'] ?? null) ? $page['versions'] : [] as $version) {
-            $version['values'] = self::pairs(self::signed($storage, $schemaId, (int) ($version['schema_version'] ?? 0), is_array($version['values'] ?? null) ? $version['values'] : []));
+            // The operation answers an encrypted field as its sign already, and no values to a caller who is given none.
+            $version['values'] = self::pairs(is_array($version['values'] ?? null) ? $version['values'] : []);
             $versions[] = $version;
         }
         $page['versions'] = $versions;
@@ -353,7 +377,7 @@ final class RecordApiHandlers
     }
 
     /**
-     * Values as a read answers them without `reveal`: each encrypted field of the schema version (and any value still
+     * A listed record's values as a read answers them without `reveal`: each encrypted field of the schema version (and any value still
      * sealed) as its sign, never its envelope.
      *
      * @param array<array-key, mixed> $values

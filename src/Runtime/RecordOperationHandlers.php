@@ -8,6 +8,9 @@ use Closure;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\ConnectionInterface;
+use Larena\Access\Contracts\ActorOperationAuthorizer;
+use Larena\Access\Runtime\MachineSubjectCeiling;
+use Larena\Access\Runtime\ShownRight;
 use Larena\Core\Contracts\OperationContext;
 use Larena\Core\Contracts\OperationDescriptor;
 use Larena\Core\Contracts\OperationProposalHandler;
@@ -20,9 +23,13 @@ use Larena\Storage\Contracts\StorageRecordVersionRef;
 use Larena\Storage\Contracts\StorageSchemaVersionRef;
 use Larena\Storage\Contracts\VersionedStorage;
 use Larena\Storage\Encryption\StorageEncryptionPolicy;
+use Larena\Storage\Encryption\StorageFieldCipher;
+use Larena\Storage\Encryption\StorageFieldEnvelope;
+use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\PackageSchemas\ShortTokenSchemas;
+use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
 use Larena\Storage\SitePage\SpaceAreaRecordAuthorizer;
 use Larena\Storage\SitePage\SpaceRecordArea;
 use Larena\Storage\Sites\OperationSites;
@@ -59,9 +66,13 @@ use Throwable;
  *   read), active, archived or all, searched by a part of the text in the schema's text fields, sorted, by page
  *   number. Needs `storage.record.list` and `storage.record.read`, as the search asks.
  * - `storage.record.history`: the record's saved versions newest first (VersionedStorage::readRecordHistory(), the
- *   right `storage.record.history.read` alone), each with why it was made: the `reason` of the version's Audit event,
- *   read for the whole page in one query by the versions' correlation ids (null when none was given, or the event is
- *   no longer kept). The reason is not a column of the versions: it lives in Audit, as the admin's «История» reads it.
+ *   right `storage.record.history.read`), each with the fields it changed (`changed`, names only). The values of a
+ *   version (`values`) are given to a person who reads the record (`storage.record.read`, in their area), an encrypted
+ *   field as the sign of whether it has a value; to anyone else, a machine subject included, `values` is empty. Why a
+ *   version was made is given to whoever reads the record: the `reason` of the version's Audit event, read for the
+ *   whole page in one query by the versions' correlation ids (null when none was given, the event is no longer kept,
+ *   or the caller does not read the record). The reason is not a column of the versions: it lives in Audit, as the
+ *   admin's «История» reads it.
  * - `storage.record.archive` and `storage.record.unarchive`: VersionedStorage::transition() `delete` / `restore` at
  *   the revision the caller read, as the admin's card of a package schema archives (StorageSchemaRecords::archive());
  *   Storage asks `storage.record.delete` / `storage.record.restore` (critical) and writes `storage.record.deleted` /
@@ -86,6 +97,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
     public const READ = 'storage.record.read';
     public const LIST = 'storage.record.list';
     public const HISTORY = 'storage.record.history';
+    /** Metadata of a history: true where the caller is given the names of the changed fields alone. It only narrows. */
+    public const NAMES_ONLY = 'names_only';
     public const ARCHIVE = 'storage.record.archive';
     public const UNARCHIVE = 'storage.record.unarchive';
 
@@ -125,6 +138,10 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
         private ?Closure $readonlySchemas = null,
         // A person who works in one site: the operation's targets are of that site.
         private OperationSites $sites = new OperationSites(),
+        // Whether the caller of a history reads the record; without it nobody does, and a history holds no values.
+        private ?ActorOperationAuthorizer $authorizer = null,
+        /** @var (Closure(): StorageFieldSealer)|null opens the encrypted values a history compares; without it a new envelope is a changed field */
+        private ?Closure $sealer = null,
     ) {
     }
 
@@ -504,7 +521,8 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
     }
 
     /**
-     * The record's saved versions newest first, a page at a time, each with the reason it was written with.
+     * The record's saved versions newest first, a page at a time, each with the names of the fields it changed; its
+     * values for a person who reads the record, and its reason for whoever reads the record.
      *
      * @return array<string, mixed>
      */
@@ -523,10 +541,15 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
             $this->area->assertOpen($context->actorId, $schemaId, $recordId, $narrowed);
         }
         $page = $this->storage->readRecordHistory($schemaId, $recordId, $context->actorId, $before, $limit);
-        $reasons = $this->reasons($recordId, $page->versions);
+        // The version below the page, which the page's oldest one is compared with.
+        $below = $page->before === null ? [] : $this->storage->readRecordHistory($schemaId, $recordId, $context->actorId, $page->before, 1)->versions;
+        $reads = ($context->metadata[self::NAMES_ONLY] ?? false) === false && $this->readsRecord($context->actorId, $schemaId, $recordId);
+        $reasons = $reads ? $this->reasons($recordId, $page->versions) : [];
+        $values = $reads && !MachineSubjectCeiling::isMachine($context->actorId) ? $this->shownValues($schemaId, $page->versions) : [];
 
-        return [
-            'versions' => array_map(static fn (StorageRecordVersion $version): array => [
+        $versions = [];
+        foreach ($page->versions as $index => $version) {
+            $versions[] = [
                 'revision' => $version->ref->revision,
                 'schema_version' => $version->schema->version,
                 'operation' => $version->operation,
@@ -534,10 +557,110 @@ final readonly class RecordOperationHandlers implements OperationProposalHandler
                 'created_at' => self::time($version->createdAt),
                 'created_by' => $version->createdBy,
                 'reason' => $reasons[$version->ref->revision] ?? null,
-                'values' => $version->values,
-            ], $page->versions),
-            'before' => $page->before,
-        ];
+                'changed' => $this->changed($version, $page->versions[$index + 1] ?? $below[0] ?? null),
+                'values' => $values[$version->ref->revision] ?? [],
+            ];
+        }
+
+        return ['versions' => $versions, 'before' => $page->before];
+    }
+
+    /**
+     * Whether the caller reads the record, by the conditions of read(): the right, and the record in the area of a
+     * person limited to spaces (that the schema is open to them is asked by the history itself). The history is
+     * answered either way, so a right not held is no refusal and is not recorded as one; what cannot be told is a no.
+     */
+    private function readsRecord(string $actor, string $schemaId, string $recordId): bool
+    {
+        if ($this->authorizer === null || !ShownRight::held($this->authorizer, $actor, self::READ)) {
+            return false;
+        }
+        $narrowed = SpaceAreaRecordAuthorizer::NARROWED[self::READ];
+        try {
+            if ($this->area?->isLimited($actor, $narrowed) === true) {
+                $this->area->assertOpen($actor, $schemaId, $recordId, $narrowed);
+            }
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * The values of each version as a reader of the record is given them: a field encrypted in the version's schema, or
+     * encrypted now, is the sign `{encrypted, present}` in place of its value. A schema version is read once.
+     *
+     * @param list<StorageRecordVersion> $versions
+     * @return array<int, array<string, mixed>> revision => values
+     */
+    private function shownValues(string $schemaId, array $versions): array
+    {
+        $now = StorageEncryptionPolicy::encryptedKeys($this->currentFields($schemaId));
+        $encrypted = [];
+        $shown = [];
+        foreach ($versions as $version) {
+            $keys = $encrypted[$version->schema->version] ??= StorageEncryptionPolicy::encryptedKeys($this->storage->schemaVersion($version->schema)->fields);
+            $values = $version->values;
+            foreach ($values as $key => $value) {
+                if (StorageFieldEnvelope::isEnvelope($value) || in_array($key, $now, true)) {
+                    $keys[] = $key;
+                }
+            }
+            foreach (array_unique($keys) as $key) {
+                $values[$key] = ['encrypted' => true, 'present' => ($values[$key] ?? null) !== null];
+            }
+            $shown[$version->ref->revision] = $values;
+        }
+
+        return $shown;
+    }
+
+    /**
+     * The names of the fields a version changed against the one before it, sorted; of the oldest version kept, every
+     * field it has a value in. An empty value is none.
+     *
+     * @return list<string>
+     */
+    private function changed(StorageRecordVersion $version, ?StorageRecordVersion $previous): array
+    {
+        $after = SchemaDefinitionNormalizer::withoutEmptyValues($version->values);
+        $before = $previous === null ? [] : SchemaDefinitionNormalizer::withoutEmptyValues($previous->values);
+        $changed = [];
+        foreach (array_keys($after + $before) as $key) {
+            $key = (string) $key;
+            if (!array_key_exists($key, $after) || !array_key_exists($key, $before)
+                || !$this->sameValue($version->ref->schemaId, $version->ref->recordId, $key, $after[$key], $before[$key])) {
+                $changed[] = $key;
+            }
+        }
+        sort($changed, SORT_STRING);
+
+        return $changed;
+    }
+
+    /**
+     * Whether two versions hold one value in a field. An encrypted value is compared as it was before encryption: one
+     * value has another envelope once it is sealed again (another key). Values that do not open are told apart by
+     * their envelopes.
+     */
+    private function sameValue(string $schemaId, string $recordId, string $key, #[\SensitiveParameter] mixed $after, #[\SensitiveParameter] mixed $before): bool
+    {
+        if (StorageFieldCipher::canonicalJson($after) === StorageFieldCipher::canonicalJson($before)) {
+            return true;
+        }
+        if ($this->sealer === null || (!StorageFieldEnvelope::isEnvelope($after) && !StorageFieldEnvelope::isEnvelope($before))) {
+            return false;
+        }
+        try {
+            $sealer = ($this->sealer)();
+            [$opened] = $sealer->open($schemaId, [$key], $recordId, null, [$key => $after]);
+            [$earlier] = $sealer->open($schemaId, [$key], $recordId, null, [$key => $before]);
+
+            return hash_equals(StorageFieldCipher::canonicalJson($earlier[$key]), StorageFieldCipher::canonicalJson($opened[$key]));
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

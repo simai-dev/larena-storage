@@ -13,6 +13,18 @@ return [
         'storage_not_found' => 'Storage not found',
         'confirm_bulk_publish' => 'Publish the selected records (:count) in :locale?',
         'confirm_bulk_unpublish' => 'Unpublish the selected records (:count) in :locale?',
+        // After a publication: the files fewer people get than read the page.
+        'publication_files' => [
+            'guests' => 'Files guests will not see: :count.',
+            'some' => 'Files not every reader of the page will see: :count.',
+            'readers' => 'Files the page\'s readers will not see: :count.',
+            'in_named' => '{1} It is kept for the closed space “:name”.|[2,*] They are kept for the closed space “:name”.',
+            'in_one' => '{1} It is kept for a closed space.|[2,*] They are kept for a closed space.',
+            'in_several' => 'They are kept for closed spaces.',
+            'nobody' => '{1} It is closed to every reader of the site.|[2,*] They are closed to every reader of the site.',
+            'pages' => 'Pages with files not every reader will see: :count. These files are kept for closed spaces.',
+        ],
+        'notice_bulk_publish' => 'Published: :count.',
         'notice_record_publish' => 'The record is published (:locale).',
         'notice_record_unpublish' => 'The record is unpublished (:locale).',
         'notice_record_published' => 'Saved and published.',
@@ -644,6 +656,7 @@ return [
             'storage_field_setting_invalid' => 'This setting does not fit. Check it and save again.',
             'storage_workbench_field_settings_invalid' => 'The field\'s settings do not agree: for example, the minimum is above the maximum.',
             'storage_field_setting_locked' => 'This setting is made with the field and does not change afterwards.',
+            'storage_field_mask_without_input' => 'The mask has no place to type in. 0 is a digit, a is a letter, * is any character, for example: +7 (000) 000-00-00.',
             'key' => 'Key: lowercase Latin letters, digits and «_», starting with a letter, at most 64 characters.',
             'storage_workbench_key_unsafe' => 'This key is reserved: secret, password, token, private, path, disk, html, raw and similar words cannot be used in a key, not even as a part after «_». Choose another key, such as access_code.',
             'storage_workbench_key_taken' => 'The storage already has a field with this key.',
@@ -942,6 +955,8 @@ return [
             'this-year' => 'this year',
         ],
         'view_name_required' => '“All records” is the list without a view. Save the view under another name.',
+        'view_name_taken' => 'A view with this name already exists. Enter another name.',
+        'view_moved' => 'The view has already been changed in another window or by another person. Saving again will replace those changes.',
         // What the list says about its sort (StorageSortHint): a large list sorted by a field without an index of its own,
         // or the list's own order when no sort is chosen.
         'sort_hint' => [

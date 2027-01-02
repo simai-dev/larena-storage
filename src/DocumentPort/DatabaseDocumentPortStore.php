@@ -47,6 +47,9 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
 
     private ?string $schemaId = null;
 
+    /** @var array<string, int> the record revision of a version row already looked up */
+    private array $recordRevisions = [];
+
     public function __construct(
         private readonly ConnectionInterface $database,
         private readonly StorageWorkbench $workbench,
@@ -337,6 +340,22 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
         return $this->translations->read($this->schemaId(), $this->binding->recordId, $liveRevision, $language) !== [];
     }
 
+    /**
+     * The record as a publication of this revision puts it out, one entry a language, for PublicationFileWords; none for an
+     * element of no site.
+     *
+     * @param list<string> $languages
+     * @return list<array{schema_id: string, record_id: string, site: string, locale: string, revision: int}>
+     */
+    public function outgoing(string $revision, array $languages): array
+    {
+        $site = $this->binding->siteScopeRef;
+        $recordRevision = $site === null ? null : $this->recordRevisionOf($revision);
+
+        return $site === null || $recordRevision === null ? [] : array_map(fn (string $language): array => ['schema_id' => $this->schemaId(),
+            'record_id' => $this->binding->recordId, 'site' => $site, 'locale' => $language, 'revision' => $recordRevision], $languages);
+    }
+
     public function receipt(string $clientKey): ?array
     {
         $row = $this->receipts()->where('client_key', $clientKey)->first();
@@ -385,9 +404,13 @@ final class DatabaseDocumentPortStore implements DocumentPortStore
         if (preg_match('/\A[1-9][0-9]{0,18}\z/D', $revision) !== 1) {
             return null;
         }
+        if (isset($this->recordRevisions[$revision])) {
+            return $this->recordRevisions[$revision];
+        }
         $recordRevision = $this->versions()->where('id', (int) $revision)->value('revision');
 
-        return $recordRevision === null ? null : (int) $recordRevision;
+        // A version's row never stands for another version.
+        return $recordRevision === null ? null : $this->recordRevisions[$revision] = (int) $recordRevision;
     }
 
     /** @param array<array-key, mixed> $values @return array<string, mixed> */

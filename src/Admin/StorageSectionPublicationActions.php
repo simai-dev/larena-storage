@@ -7,6 +7,7 @@ namespace Larena\Storage\Admin;
 use Larena\Admin\Runtime\StructureEditorOperations;
 use Larena\Storage\Contracts\StorageWorkbench;
 use Larena\Storage\Contracts\StructureRoleRegistry;
+use Larena\Storage\Runtime\PublicationFileWords;
 use Larena\Storage\SitePage\SitePageRules;
 use Throwable;
 
@@ -27,6 +28,7 @@ final readonly class StorageSectionPublicationActions
         private StructureEditorOperations $operations,
         private ?SitePageRules $pages = null,
         private ?StructureRoleRegistry $roles = null,
+        private ?PublicationFileWords $files = null,
     ) {
     }
 
@@ -112,5 +114,18 @@ final readonly class StorageSectionPublicationActions
             'scope_ref' => $binding['site'], 'locale' => $locale] + ($verb === StorageSectionPublication::PUBLISH ? ['revision' => $record->revision] : []));
 
         return $result->successful() ? null : $result->decision->reasonCode;
+    }
+
+    /**
+     * What the person is told of the files in the records write() has just put out in a language, '' when there is nothing
+     * to say (PublicationFileWords).
+     *
+     * @param array{schema: string, site: string} $binding
+     * @param array<string, int> $published the revisions by record
+     */
+    public function filesSaid(string $actor, array $binding, string $locale, array $published): string
+    {
+        return $this->files?->of($actor, array_map(static fn (string|int $recordId, int $revision): array => ['schema_id' => $binding['schema'],
+            'record_id' => (string) $recordId, 'site' => $binding['site'], 'locale' => $locale, 'revision' => $revision], array_keys($published), $published)) ?? '';
     }
 }

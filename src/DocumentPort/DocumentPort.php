@@ -82,6 +82,7 @@ final class DocumentPort
         private readonly ?\Closure $saveCheck = null,
         private readonly ?\Closure $saveForm = null,
         private readonly ?\Closure $nothingToPublish = null,
+        private readonly ?\Closure $publicationWords = null,
     ) {
     }
 
@@ -99,10 +100,12 @@ final class DocumentPort
      * @param (\Closure(list<string>): list<array<string, mixed>>)|null $nothingToPublish the host's words for a
      *        publication of a draft without a document in any of the languages asked for: the languages in, the
      *        diagnostics of the refusal out
+     * @param (\Closure(string, list<string>): string)|null $publicationWords the host's words beside a publication that was
+     *        made: its revision and languages in, a sentence for the person out, '' when there is nothing to say
      */
-    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null, ?\Closure $saveForm = null, ?\Closure $nothingToPublish = null): self
+    public static function bound(DocumentPortElement $element, DocumentPortStore $store, ?\Closure $publishCheck = null, ?\Closure $saveCheck = null, ?\Closure $saveForm = null, ?\Closure $nothingToPublish = null, ?\Closure $publicationWords = null): self
     {
-        return new self($element, $store, null, $publishCheck, $saveCheck, $saveForm, $nothingToPublish);
+        return new self($element, $store, null, $publishCheck, $saveCheck, $saveForm, $nothingToPublish, $publicationWords);
     }
 
     /**
@@ -434,7 +437,7 @@ final class DocumentPort
         }
         $publication = $this->store()->publish($revision, $published, null, ['intent' => 'document.publish', 'client_key' => $key, 'params_hash' => $hash]);
 
-        return self::applied(['publication' => $publication]);
+        return $this->withWords($publication);
     }
 
     /** @param array<string, mixed> $payload @return array<string, mixed> */
@@ -475,7 +478,21 @@ final class DocumentPort
         }
         $made = $this->store()->publish($from['revision'], $from['languages'], $from['id'], ['intent' => 'document.rollback', 'client_key' => $key, 'params_hash' => $hash]);
 
-        return self::applied(['publication' => $made]);
+        return $this->withWords($made);
+    }
+
+    /**
+     * A publication made, with the host's sentence about it under `said` beside `data`: the port's own data stays as the
+     * contract has it, and a host hands the editor the answer without this key. Nothing to say: no key.
+     *
+     * @param array{revision: string, languages: list<string>, ...} $publication
+     * @return array<string, mixed>
+     */
+    private function withWords(array $publication): array
+    {
+        $said = $this->publicationWords === null ? '' : ($this->publicationWords)($publication['revision'], $publication['languages']);
+
+        return self::applied(['publication' => $publication]) + ($said === '' ? [] : ['said' => $said]);
     }
 
     /**
@@ -496,7 +513,7 @@ final class DocumentPort
         if ($receipt['publication'] !== null) {
             foreach ($this->store()->publications() as $publication) {
                 if ($publication['id'] === $receipt['publication']) {
-                    return self::applied(['publication' => $publication]);
+                    return $this->withWords($publication);
                 }
             }
         }

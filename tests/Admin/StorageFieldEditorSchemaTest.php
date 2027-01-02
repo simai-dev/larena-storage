@@ -477,6 +477,27 @@ try {
     assert($wrong['answer'] === 'refused' && $wrong['reason'] === StorageFieldPropertyViewPort::SETTING_INVALID && isset($wrong['errors']['min__decimal']));
     $crossed = $save('qty', ['min__integer' => 10, 'max__integer' => 5]);
     assert($crossed['answer'] === 'refused' && $crossed['reason'] === 'storage_workbench_field_settings_invalid' && $workbench->takeChanges() === []);
+    // A mask with no place to type in is refused under it, in words with an example; an empty one takes the mask off.
+    foreach (['Number', 'number', '+7 (...)'] as $mask) {
+        $word = $save('title', ['mask' => $mask]);
+        assert($word['answer'] === 'refused' && $word['reason'] === 'storage_field_mask_without_input' && $workbench->takeChanges() === [], $mask);
+        assert(str_contains($word['errors']['mask'] ?? '', '+7 (000) 000-00-00'), json_encode($word, JSON_UNESCAPED_UNICODE));
+    }
+    // One stored before the rule keeps the field's other settings saveable and is refused only when it is changed itself.
+    $kept = $workbench->structures['workbench.catalog'];
+    $fields = $kept->fields;
+    $length = $fields[0]['constraints']['max_length'] ?? '';
+    $fields[0]['constraints']['mask'] = 'Number';
+    $workbench->add('workbench.catalog', $kept->label, $fields);
+    $hint = $save('title', ['max_length' => $length, 'mask' => 'Number', 'placeholder' => 'Код']);
+    assert($hint['answer'] === 'applied' && $workbench->takeChanges() === ['update'], json_encode($hint, JSON_UNESCAPED_UNICODE));
+    assert($workbench->constraintsOf('workbench.catalog', 0)['placeholder'] === 'Код' && $workbench->constraintsOf('workbench.catalog', 0)['mask'] === 'Number');
+    assert($save('title', ['max_length' => $length, 'mask' => 'Numbers', 'placeholder' => 'Код'])['reason'] === 'storage_field_mask_without_input');
+    assert($save('title', ['max_length' => $length, 'mask' => '', 'placeholder' => ''])['answer'] === 'applied' && $workbench->takeChanges() === ['update']);
+    // A new field and the JSON path are held to the same rule.
+    $made = $gateway->dispatch($actor, null, 'structure.configure', ['structure_id' => 'workbench.catalog', 'label' => 'Каталог',
+        'expected_version' => $workbench->structures['workbench.catalog']->version, 'fields' => [['key' => 'code', 'label' => 'Code', 'position' => 90, 'type' => 'string', 'settings' => ['mask' => 'Number']]]]);
+    assert($made['status'] === 'rejected' && $made['reason_code'] === 'storage_field_mask_without_input' && $workbench->takeChanges() === []);
     // A decimal typed with a comma is Property's decimal.
     $decimal = $save('price', ['min__decimal' => '1,5']);
     assert($decimal['reason'] === 'confirm_required', json_encode($decimal, JSON_UNESCAPED_UNICODE));

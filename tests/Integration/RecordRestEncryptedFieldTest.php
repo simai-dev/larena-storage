@@ -15,6 +15,7 @@ use Larena\Rest\Runtime\RequestSchemaValidator;
 use Larena\Storage\Compatibility\Rest\RecordApiHandlers;
 use Larena\Storage\Encryption\StorageFieldEnvelope;
 use Larena\Storage\Encryption\StorageFieldReveal;
+use Larena\Storage\Encryption\StorageFieldSealer;
 use Larena\Storage\Runtime\RecordOperationHandlers;
 use Larena\Storage\View\SqliteStorageViewDdl;
 
@@ -54,8 +55,9 @@ try {
     $connection = $opened['connection'];
     storageEncryptionInstall($connection);
     $admin = 'actor:admin:alpha';
+    $person = 'user:admin_identity:7';
     $scope = 'scope:tenant-alpha';
-    $runtime = storageEncryptionRuntime($connection, new SqliteStorageViewDdl($connection), [$admin => []],
+    $runtime = storageEncryptionRuntime($connection, new SqliteStorageViewDdl($connection), [$admin => [], $person => []],
         storageEncryptionWrapper('base64:' . base64_encode(random_bytes(32))));
     $workbench = $runtime['workbench'];
     $storage = $runtime['storage'];
@@ -84,16 +86,18 @@ try {
     $validator = new RequestSchemaValidator();
     $search = new \Larena\Storage\Runtime\DatabaseStorageRecordSearch($connection, \Larena\Property\Runtime\PropertyTypeRegistry::builtIns(), $runtime['access'], $storage, $runtime['views']);
     /** The record API as a caller sees it: with the right to reveal, or without it. */
-    $api = static function (StorageFieldReveal $reveal) use ($operations, $validator, $expect, $admin, $storage, $connection, $search): Closure {
+    $api = static function (StorageFieldReveal $reveal, ?string $actor = null) use ($operations, $validator, $expect, $admin, $storage, $connection, $search, $runtime): Closure {
+        $actor ??= $admin;
         $handlers = new MutableOperationHandlerRegistry();
         RecordApiHandlers::register(
             $handlers,
-            static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, static fn (): \Larena\Storage\Contracts\StorageRecordSearch => $search),
+            static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, static fn (): \Larena\Storage\Contracts\StorageRecordSearch => $search,
+                authorizer: $runtime['access'], sealer: static fn (): StorageFieldSealer => new StorageFieldSealer($runtime['keys'])),
             static fn (): \Larena\Storage\Contracts\VersionedStorage => $storage,
             static fn (): StorageFieldReveal => $reveal,
         );
 
-        return static function (string $key, array $input) use ($operations, $handlers, $validator, $expect, $admin): array {
+        return static function (string $key, array $input) use ($operations, $handlers, $validator, $expect, $actor): array {
             $operation = $operations[$key];
             $request = $validator->validate($operation, $input, $operation->idempotencyRequired ? 'record-sealed-test-0001' : null);
             if (!$request->isValid()) {
@@ -101,7 +105,7 @@ try {
             }
             $handler = $handlers->get($operation->handlerReference);
             $descriptor = new OperationDescriptor(name: $operation->operationKey, executionMode: OperationExecutionMode::Sync, accessScope: $operation->accessOperations[0]);
-            $context = new OperationContext($admin, bin2hex(random_bytes(16)), metadata: ['rest.input' => $request->input]);
+            $context = new OperationContext($actor, bin2hex(random_bytes(16)), metadata: ['rest.input' => $request->input]);
             try {
                 $payload = $handler($request->input, $descriptor, $context);
             } catch (ApiOperationException $refusal) {
@@ -283,7 +287,8 @@ try {
     $adaValues = array_column($ada['values'] ?? [], 'value', 'key');
     $expect(($adaValues['passport'] ?? null) === $sign(true) && in_array($adaValues['notes'] ?? null, [$sign(true), $sign(false)], true)
         && in_array($adaValues['salary'] ?? null, [$sign(true), $sign(false)], true), 'a listed record carries the signs: ' . json_encode($adaValues));
-    $history = $call(RecordApiHandlers::HISTORY, ['path' => ['record_id' => $recordId], 'query' => ['schema_id' => $schemaId]]);
+    // The values of the versions are a person's to read.
+    $history = $api($runtime['reveal'], $person)(RecordApiHandlers::HISTORY, ['path' => ['record_id' => $recordId], 'query' => ['schema_id' => $schemaId]]);
     $historyJson = (string) json_encode($history);
     $expect(count($history['versions'] ?? []) >= 2 && !str_contains($historyJson, $marker),
         'a history answers no plaintext: ' . json_encode(array_intersect_key($history, ['error' => 1, 'details' => 1])));

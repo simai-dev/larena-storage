@@ -177,6 +177,7 @@ final class StorageSectionBindings
             $app->make(\Larena\Admin\Runtime\StructureEditorOperations::class),
             $app->bound(\Larena\Storage\Contracts\PublicationReview::class) ? $app->make(\Larena\Storage\Contracts\PublicationReview::class) : null,
             $app->bound(\Larena\Storage\SitePage\SitePageRules::class) ? $app->make(\Larena\Storage\SitePage\SitePageRules::class) : null,
+            $app->bound(\Larena\Storage\Runtime\PublicationFileWords::class) ? $app->make(\Larena\Storage\Runtime\PublicationFileWords::class) : null,
         ));
         $app->scopedIf(StoragePublicationQueue::class, static function (Application $app): StoragePublicationQueue {
             $person = static function (?string $actor) use ($app): string {

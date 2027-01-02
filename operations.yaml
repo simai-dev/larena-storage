@@ -2771,8 +2771,9 @@ operations:
         - 'total'
         - 'total_exact'
         - 'has_more'
-  # A record's saved versions newest first (VersionedStorage::readRecordHistory(), storage.record.history.read alone),
-  # each with the reason of its Audit event.
+  # A record's saved versions newest first (VersionedStorage::readRecordHistory(), storage.record.history.read), each
+  # with the names of the fields it changed. Its values are given to a person who reads the record (storage.record.read),
+  # empty otherwise; the reason of its Audit event to whoever reads the record, null otherwise.
   - name: 'storage.record.history'
     execution_mode: 'sync'
     risk: 'read'
@@ -2831,6 +2832,11 @@ operations:
                   - 'string'
                   - 'null'
                 maxLength: 2000
+              changed:
+                type: 'array'
+                items:
+                  type: 'string'
+                  maxLength: 64
               values:
                 type: 'object'
                 additionalProperties: true
@@ -2842,6 +2848,7 @@ operations:
               - 'created_at'
               - 'created_by'
               - 'reason'
+              - 'changed'
               - 'values'
         before:
           type:
