@@ -16,7 +16,8 @@ Read from the code: `api.yaml`, `src/Compatibility/Rest/RecordApiHandlers.php`,
 `tests/Integration/RecordRestFieldClearTest.php`,
 `tests/Integration/RecordRestPatchTest.php` (PATCH),
 `tests/Integration/RecordRestRecordsScreenTest.php` (list, history, archive,
-restore), `tests/Integration/RecordRestListInBodyTest.php` (the list by POST).
+restore), `tests/Integration/RecordHistoryValuesTest.php` (what a history gives to
+whom), `tests/Integration/RecordRestListInBodyTest.php` (the list by POST).
 
 Addresses on the token API: `/api/v1/token/admin/storage/…` with the header
 `Authorization: Bearer <token>`. The same operations answer an administrator's
@@ -405,19 +406,33 @@ answer's `before` continues it) and `limit` (1–100, 20 by default).
 {"data": {"versions": [
    {"revision": 3, "schema_version": 1, "operation": "restore", "archived": false,
     "created_at": "…", "created_by": "service:registration", "reason": "Came back",
-    "values": [{"key": "name", "value": "Acme"}]},
+    "changed": [], "values": [{"key": "name", "value": "Acme"}]},
    {"revision": 2, "schema_version": 1, "operation": "delete", "archived": true,
-    "created_at": "…", "created_by": "user:7", "reason": null, "values": […]}],
+    "created_at": "…", "created_by": "user:7", "reason": null, "changed": [], "values": […]}],
   "before": 2},
  "error": null, "meta": {}}
 ```
 
 Newest first; `before` is null after the oldest version kept (a storage may
 keep a limited number of versions). `operation` is what wrote the version
-(`create`, `update`, `delete` — archived, `restore`, …). `values` are the
-version's own values, in the schema version it was written for, as a read
-answers them: an encrypted field is its sign, never its envelope. Needs
-`storage.record.history.read` alone (not `storage.record.read`).
+(`create`, `update`, `delete` — archived, `restore`, …). Needs
+`storage.record.history.read`; what a version carries depends on whether the
+caller also reads the record (`storage.record.read`):
+
+| Caller | `changed` | `reason` | `values` |
+| --- | --- | --- | --- |
+| a person who reads the record | yes | yes | yes |
+| a service subject that reads the record | yes | yes | `[]` |
+| anyone who does not read the record | yes | `null` | `[]` |
+
+`changed` are the keys of the fields the version changed against the one before
+it, sorted, names only; of the oldest version kept, every field with a value. An
+encrypted field is named when its value changed, not when the same value was
+encrypted again. A version that only archived or restored the record has `[]`.
+
+`values` are the version's own values, in the schema version it was written for,
+as a read answers them: an encrypted field is its sign, never its envelope. It is
+always a list of pairs, empty when the caller is given none.
 
 `reason` is why the version was written, as the caller gave it, `null` when
 none was. It is not a column of the versions: Storage writes it to the version's

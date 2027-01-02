@@ -393,6 +393,7 @@ final class StorageFieldPropertyViewPort extends PropertyViewPort
             in_array($reason, ['storage_workbench_field_max_length_invalid', 'storage_field_indexed_max_length_invalid'], true) => 'max_length',
             $reason === 'storage_workbench_field_type_invalid' => 'type',
             $reason === 'storage_workbench_text_invalid' => 'label',
+            $reason === StorageSectionGateway::MASK_WITHOUT_INPUT => 'mask',
             $reason === 'storage_workbench_field_options_invalid' => self::OPTIONS_FIELD,
             $reason === 'storage_field_searchable_type_unsupported' => 'searchable',
             in_array($reason, ['storage_field_indexed_type_unsupported', 'storage_field_index_limit_exceeded'], true) => 'indexed',

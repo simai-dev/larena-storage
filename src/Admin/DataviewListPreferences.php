@@ -418,6 +418,17 @@ final readonly class DataviewListPreferences
      */
     public function saveView(string $actor, string $scope, array $payload, bool $stored = false): string
     {
+        return $this->storeView($actor, $scope, $payload, $stored)['saved_view_id'];
+    }
+
+    /**
+     * {@see self::saveView()} with the revision the write left on the view.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{saved_view_id: string, revision: int}
+     */
+    public function storeView(string $actor, string $scope, array $payload, bool $stored = false): array
+    {
         $level = $payload['level'] ?? 'personal';
         if (! in_array($level, ['personal', 'shared'], true)) {
             throw new InvalidArgumentException('dataview_list_saved_view_level_invalid');
@@ -493,7 +504,7 @@ final readonly class DataviewListPreferences
             || strlen(json_encode($settings, JSON_THROW_ON_ERROR)) > 8192) {
             throw new InvalidArgumentException('dataview_list_saved_view_settings_invalid');
         }
-        $this->writeView($level, $actor, $scope, [
+        $revision = $this->writeView($level, $actor, $scope, [
             'saved_view_id' => $savedViewId,
             'structure_id' => $structureId,
             'name' => $name,
@@ -505,7 +516,7 @@ final readonly class DataviewListPreferences
             // A board view's own options (lane field, limits, moves) are not the page's to send: they stay.
         ] + (isset($existing['board']) ? ['board' => $existing['board']] : []), $existing['revision'] ?? 0);
 
-        return $savedViewId;
+        return ['saved_view_id' => $savedViewId, 'revision' => $revision];
     }
 
     /**
@@ -853,19 +864,20 @@ final readonly class DataviewListPreferences
 
     /**
      * Writes one saved view as a simai.view-config/1 document against its revision (0: a new one). The store
-     * refuses a view over the limits (20 per list per level, 8 KB) with the limit's name.
+     * refuses a view over the limits (20 per list per level, 8 KB) with the limit's name. Answers the revision written.
      *
      * @param  array<string, mixed>  $view
      */
-    private function writeView(string $level, string $actor, string $scope, array $view, int $baseRevision): void
+    private function writeView(string $level, string $actor, string $scope, array $view, int $baseRevision): int
     {
         unset($view['level']);
         // A view the list could not read back would make the list unreadable.
         if (! $this->validSavedViewObject($view)) {
             throw new InvalidArgumentException('dataview_list_saved_view_invalid');
         }
-        $this->views->save(self::listOf($scope, (string) $view['structure_id']), ViewConfigLevel::named($level),
-            StorageViewConfigCodec::document($view), $baseRevision, $level === 'personal' ? $actor : null, $actor);
+
+        return $this->views->save(self::listOf($scope, (string) $view['structure_id']), ViewConfigLevel::named($level),
+            StorageViewConfigCodec::document($view), $baseRevision, $level === 'personal' ? $actor : null, $actor)['revision'];
     }
 
     private function validSavedViewObject(mixed $view): bool

@@ -414,6 +414,25 @@ try {
     $adminDone = $updateOp(SPACE_AUTHOR_ADMIN, $noteB, 'E1 b note by operation');
     storageViewExpect(($stored($noteB)['title'] ?? null) === 'E1 b note by operation' && $adminDone['record']['revision'] > 1, 'the administrator cannot change a page of B by the record operation');
 
+    // ===== The history of a record (storage.record.history): a person limited to spaces reads the history of the pages
+    // of their area only; where only the reading is limited, a page outside it is told by the names of its fields. =====
+    $historyRights = new SitePackImportAccess([SPACE_AUTHOR_ADMIN => [], SPACE_AUTHOR_ACTOR => []]);
+    $historyOf = static fn (SpaceRecordArea $within, string $actor, string $record): array => (new RecordOperationHandlers($runtime['storage'], null, $within, $connection, authorizer: $historyRights))
+        ->handle($recordOperations['storage.record.history'], new OperationContext(actorId: $actor, correlationId: 'corr-record-history', metadata: ['schema_id' => $schema, 'record_id' => $record]))['versions'];
+    $inA = new SpaceRecordArea(static fn (string $actor, ?string $operation = null): AdminArea => AdminArea::nodes($actor, [$root($spaceOf['A'], 'space_author')]), $tree, $scopes);
+    $ownHistory = $historyOf($inA, SPACE_AUTHOR_ACTOR, $noteA);
+    storageViewExpect(($ownHistory[0]['values']['title'] ?? null) === 'E1 a note by operation' && $ownHistory[0]['changed'] === ['title'],
+        'the author is not given the values of their page\'s history: ' . json_encode($ownHistory[0]));
+    spaceAuthorRefused(static fn () => $historyOf($inA, SPACE_AUTHOR_ACTOR, $noteB), 'the author read the history of a page of another space');
+    spaceAuthorRefused(static fn () => $historyOf($inA, SPACE_AUTHOR_ACTOR, $sitePage), 'the author read the history of the site\'s page');
+    $readingInA = new SpaceRecordArea(static fn (string $actor, ?string $operation = null): AdminArea => $operation === 'storage.workbench.record.read'
+        ? AdminArea::nodes($actor, [$root($spaceOf['A'], 'space_author')])
+        : AdminArea::whole($actor), $tree, $scopes);
+    $outside = $historyOf($readingInA, SPACE_AUTHOR_ACTOR, $noteB);
+    storageViewExpect($outside[0]['changed'] === ['title'] && array_filter(array_column($outside, 'values')) === [] && array_filter(array_column($outside, 'reason')) === [],
+        'a page the person does not read gave more than the names of its fields: ' . json_encode($outside[0]));
+    storageViewExpect(($historyOf($readingInA, SPACE_AUTHOR_ACTOR, $noteA)[0]['values']['title'] ?? null) === 'E1 a note by operation', 'a page the person reads gave no values');
+
     try {
         (new DatabaseAdminRecordTreeReader($connection, $rights))->tree($schema, SitePagePath::RELATION, SPACE_AUTHOR_ACTOR);
         storageViewExpect(false, 'without the area the author read the whole tree');

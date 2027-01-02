@@ -481,8 +481,14 @@ final readonly class DataviewListIntents
         if ($existing === null && array_key_exists('revision', $payload)) {
             return ['answer' => 'refused', 'reason' => 'view_unknown'];
         }
+        // A view for everyone is written over only by its own key and the revision it was read at. Found without one, or
+        // by its name alone, it is another person's view: the save is refused and asks for another name, never a
+        // conflict, after which the next press would write over it. A person's own views keep the rule above.
+        if ($existing !== null && $target === 'shared' && (!$renamed || !array_key_exists('revision', $payload))) {
+            return $this->nameTaken();
+        }
         if ($existing !== null && array_key_exists('revision', $payload) && $existing['revision'] !== $payload['revision']) {
-            return ['answer' => 'conflict', 'current_revision' => $existing['revision']];
+            return $this->viewMoved($existing['revision']);
         }
         $query = $this->savedQuery(is_array($payload['query'] ?? null) ? $payload['query'] : []);
         // The page's query names no view type: a board (or any view of a type of its own) stays what it is, and so do
@@ -525,12 +531,37 @@ final readonly class DataviewListIntents
             $write['base_revision'] = $existing['revision'];
             $write['loaded_saved_view_id'] = $existing['saved_view_id'];
         }
-        $savedViewId = null;
-        $outcome = $this->write(function () use ($actor, $scopeRef, $write, $existing, &$savedViewId): void {
-            $savedViewId = $this->lists->saveView($actor, $scopeRef, $write, $existing !== null);
+        $saved = null;
+        $outcome = $this->write(function () use ($actor, $scopeRef, $write, $existing, &$saved): void {
+            $saved = $this->lists->storeView($actor, $scopeRef, $write, $existing !== null);
         }, true);
+        if ($outcome === null) {
+            // The revision the write itself left: the next save goes over it without reading the list again.
+            return ['answer' => 'applied', 'key' => $saved['saved_view_id'] ?? null, 'revision' => $saved['revision'] ?? null];
+        }
+        // The name was free when the list was read and taken by the time of the write.
+        if ($existing === null && $target === 'shared' && ($outcome['reason'] ?? null) === 'dataview_list_saved_view_revision_invalid') {
+            return $this->nameTaken();
+        }
 
-        return $outcome ?? ['answer' => 'applied', 'key' => $savedViewId];
+        // A rename that takes another view's name keeps its reason and says the same words.
+        if (($outcome['reason'] ?? null) === 'dataview_list_saved_view_name_taken') {
+            return $outcome + ['message' => $this->nameTaken()['message']];
+        }
+
+        return $outcome['answer'] === 'conflict' ? $this->viewMoved((int) $outcome['current_revision']) : $outcome;
+    }
+
+    /** @return array<string,mixed> */
+    private function nameTaken(): array
+    {
+        return ['answer' => 'refused', 'reason' => 'view_name_taken', 'message' => $this->translator->get('larena-storage::admin.section.view_name_taken')];
+    }
+
+    /** @return array<string,mixed> */
+    private function viewMoved(int $revision): array
+    {
+        return ['answer' => 'conflict', 'current_revision' => $revision, 'message' => $this->translator->get('larena-storage::admin.section.view_moved')];
     }
 
     /**

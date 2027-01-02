@@ -35,6 +35,7 @@ use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\Exceptions\StorageValuesRejected;
 use Larena\Storage\Licensing\StorageDataWrites;
 use Larena\Storage\Presets\StoragePresets;
+use Larena\Storage\Runtime\PublicationFileWords;
 use Larena\Storage\Runtime\RecordWriteRules;
 use Larena\Storage\Runtime\StorageTransaction;
 use Larena\Storage\SchemaEvolution\SchemaDefinitionNormalizer;
@@ -159,7 +160,10 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         // A field's settings that Property refuses together (a minimum above the maximum) or a locked one changed.
         'storage_workbench_field_settings_invalid',
         'storage_field_setting_locked',
+        self::MASK_WITHOUT_INPUT,
     ];
+    /** An input mask with no place to type in, set by this change. */
+    public const MASK_WITHOUT_INPUT = 'storage_field_mask_without_input';
     /** A change of the fields that touches the stored records and was not confirmed (`confirm_migration`). */
     public const MIGRATION_UNCONFIRMED = 'storage_workbench_migration_unconfirmed';
     /** The longest string a field may be limited to (Storage keeps a value of at most 64 KiB). */
@@ -722,7 +726,9 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
     /** @param array<string, mixed> $payload @return array<string, string> */
     private function createStructure(string $actor, string $scopeRef, array $payload): array
     {
-        $structure = $this->workbench->createStructure($scopeRef, $this->structureDescriptor($payload, $scopeRef, $actor), $actor);
+        $descriptor = $this->structureDescriptor($payload, $scopeRef, $actor);
+        self::assertMasks([], $descriptor['fields']);
+        $structure = $this->workbench->createStructure($scopeRef, $descriptor, $actor);
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structure->structureId];
     }
@@ -783,6 +789,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $structureId = $this->identity($payload['structure_id'] ?? null, '/\Aworkbench\.[a-z][a-z0-9_.:-]{0,109}\z/D');
         $current = $this->workbench->readStructure($scopeRef, $structureId, $actor);
         $descriptor = $this->structureDescriptor($payload, $scopeRef, $actor, $current);
+        self::assertMasks($current->fields, $descriptor['fields']);
         $expected = $this->integer($payload['expected_version'] ?? null, 1, PHP_INT_MAX);
         $next = [];
         foreach ($descriptor['fields'] as $field) {
@@ -831,7 +838,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         $done = $saver->create($actor, $structure->schema->schemaId, $site, $create, [], $this->publishAt($payload));
 
         return ['scope_ref' => $scopeRef, 'structure_id' => $structureId, 'record_id' => $done['record_id'], 'publication' => $done['outcome']]
-            + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : []);
+            + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : [])
+            + (isset($done['files']) ? ['publication_files' => $done['files']] : []);
     }
 
     /**
@@ -853,7 +861,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      * What the page says after «Сохранить» of a record of a storage the site publishes (a receipt's `redirect`): out at
      * once, scheduled, sent to be checked, or saved and not put out, with why where the refusal has words of its own (a
      * page's or a record's address), or because it could not be read whether the person may publish. A new record has its own words; SAVED of a new record, a site without languages,
-     * has none. Null where the write says nothing of a publication, so the page keeps its plain notice.
+     * has none. After them what there is to say of the files that went out (`publication_files`). Null where the write says
+     * nothing of a publication, so the page keeps its plain notice.
      *
      * @param array<string, mixed> $redirect
      */
@@ -883,7 +892,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             }
         }
 
-        return $text;
+        return PublicationFileWords::after($text, is_string($redirect['publication_files'] ?? null) ? $redirect['publication_files'] : null);
     }
 
     /**
@@ -954,7 +963,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
      *
      * @param array<string, mixed> $payload
      * @param \Closure(): int $write
-     * @return array{publication?: string, publication_reason?: string}
+     * @return array{publication?: string, publication_reason?: string, publication_files?: string}
      */
     private function published(string $actor, StorageWorkbenchStructure $structure, string $recordId, array $payload, \Closure $write): array
     {
@@ -968,7 +977,8 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
 
         $done = $saver->save($actor, $structure->schema->schemaId, $recordId, $site, $write, [], $this->publishAt($payload));
 
-        return ['publication' => $done['outcome']] + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : []);
+        return ['publication' => $done['outcome']] + (isset($done['reason']) ? ['publication_reason' => $done['reason']] : [])
+            + (isset($done['files']) ? ['publication_files' => $done['files']] : []);
     }
 
     /**
@@ -1381,6 +1391,7 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
         if ($fields === []) {
             throw new InvalidArgumentException('storage_workbench_fields_invalid');
         }
+        self::assertMasks($current->fields, $fields);
         $descriptor = [
             'structure_id' => $structureId,
             'label' => $this->text($payload['label'] ?? null, 1, 120),
@@ -1523,6 +1534,26 @@ final readonly class StorageSectionGateway implements StorageWorkbenchGateway, S
             'property_choice_options_invalid' => 'storage_workbench_field_options_invalid',
             default => 'storage_workbench_field_settings_invalid',
         });
+    }
+
+    /**
+     * A mask this change sets has a place to type in. One stored before stays until somebody changes the mask itself, so
+     * the field's other settings are saved.
+     *
+     * @param list<array<string, mixed>> $before @param list<array<string, mixed>> $after
+     */
+    private static function assertMasks(array $before, array $after): void
+    {
+        $stored = [];
+        foreach ($before as $field) {
+            $stored[(string) ($field['key'] ?? '')] = $field['constraints']['mask'] ?? null;
+        }
+        foreach ($after as $field) {
+            $mask = $field['constraints']['mask'] ?? null;
+            if (is_string($mask) && $mask !== ($stored[(string) ($field['key'] ?? '')] ?? null) && !PropertyTypeSettingsCatalog::maskTakesInput($mask)) {
+                throw new InvalidArgumentException(self::MASK_WITHOUT_INPUT);
+            }
+        }
     }
 
     /**

@@ -112,12 +112,13 @@ try {
     $handlers = new MutableOperationHandlerRegistry();
     RecordApiHandlers::register(
         $handlers,
-        static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, static fn (): StorageRecordSearch => $search),
+        static fn (): RecordOperationHandlers => new RecordOperationHandlers($storage, null, null, $connection, static fn (): StorageRecordSearch => $search, authorizer: $authorizer),
         static fn (): \Larena\Storage\Contracts\VersionedStorage => $storage,
     );
     $validator = new RequestSchemaValidator();
     $service = 'service:registration';
-    $call = static function (string $key, array $input) use ($operations, $handlers, $validator, $expect, $service): array {
+    $caller = $service;
+    $call = static function (string $key, array $input) use ($operations, $handlers, $validator, $expect, &$caller): array {
         $operation = $operations[$key];
         $request = $validator->validate($operation, $input, $operation->idempotencyRequired ? 'records-screen-test-0001' : null);
         if (!$request->isValid()) {
@@ -126,7 +127,7 @@ try {
         $handler = $handlers->get($operation->handlerReference);
         $expect(is_callable($handler), $key . ' has a registered handler');
         $descriptor = new OperationDescriptor(name: $operation->operationKey, executionMode: OperationExecutionMode::Sync, accessScope: $operation->accessOperations[0]);
-        $context = new OperationContext($service, bin2hex(random_bytes(16)), metadata: ['rest.input' => $request->input]);
+        $context = new OperationContext($caller, bin2hex(random_bytes(16)), metadata: ['rest.input' => $request->input]);
         try {
             $payload = $handler($request->input, $descriptor, $context);
         } catch (ApiOperationException $refusal) {
@@ -241,6 +242,8 @@ try {
     $call(RecordApiHandlers::UPDATE, ['path' => ['record_id' => $ids['Bolt']], 'body' => ['schema_id' => $schemaId, 'expected_revision' => 4,
         'values' => $pairs(['name' => 'Bolt Ltd'])]]);
     $history = static fn (array $query = [], ?string $record = null): array => $call(RecordApiHandlers::HISTORY, ['path' => ['record_id' => $record ?? $ids['Bolt']], 'query' => $query + ['schema_id' => $schemaId]]);
+    // A person who reads the records is given the values of the versions.
+    $caller = 'user:admin_identity:7';
     $connection->enableQueryLog();
     $whole = $history();
     $auditReads = count(array_filter($connection->getQueryLog(), static fn (array $q): bool => str_contains($q['query'], 'from "larena_audit_events"')));
@@ -252,6 +255,8 @@ try {
         'each version says what wrote it and whether it archived the record');
     $expect(array_unique(array_column($whole['versions'], 'created_by')) === [$service] && $whole['versions'][0]['values'] === $pairs(['name' => 'Bolt Ltd'])
         && $whole['versions'][4]['values'] === $pairs(['email' => 'bolt@bolt.test', 'name' => 'Bolt', 'note' => 'Client Bolt']), 'each version names its author and its values');
+    $expect(array_column($whole['versions'], 'changed') === [['email'], ['name', 'note'], [], [], ['email', 'name', 'note']],
+        'each version names the fields it changed: ' . json_encode(array_column($whole['versions'], 'changed')));
     $expect($auditReads === 1, 'the reasons of a page are read in one query, got ' . $auditReads);
     $first = $history(['limit' => '2']);
     $next = $history(['limit' => '2', 'before' => (string) $first['before']]);
@@ -273,7 +278,15 @@ try {
     $authorizer->allowed = ['storage.record.read', 'storage.record.list'];
     $refused($history(), 403, 'access_denied', 'a history without storage.record.history.read');
     $authorizer->allowed = ['storage.record.history.read'];
-    $expect(count($history()['versions'] ?? []) === 5, 'the history needs its own right alone');
+    $names = $history()['versions'] ?? [];
+    $expect(count($names) === 5 && array_column($names, 'changed') === array_column($whole['versions'], 'changed'), 'the history needs its own right alone');
+    $expect(array_column($names, 'values') === [[], [], [], [], []] && array_unique(array_column($names, 'reason')) === [null],
+        'without storage.record.read it holds no values and no reasons');
+    $authorizer->allowed = ['storage.record.history.read', 'storage.record.read'];
+    $caller = $service;
+    $machine = $history()['versions'] ?? [];
+    $expect(array_column($machine, 'values') === [[], [], [], [], []] && array_column($machine, 'reason') === array_column($whole['versions'], 'reason'),
+        'a service subject that reads the record is given the reasons, not the values');
     $authorizer->allowed = ['storage.record.read', 'storage.record.update', 'storage.record.restore'];
     $before = $versions();
     $refused($archive('Acme', 1), 403, 'access_denied', 'an archive without storage.record.delete');

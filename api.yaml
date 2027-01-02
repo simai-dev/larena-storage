@@ -26,7 +26,9 @@
 # a set of ids joining the search's matches (`also_record_ids`)
 # (`storage.record.list` and `storage.record.read`), by GET or, with the conditions in the body and so out of web
 # server logs, by POST /records/query; the history of a record with
-# the reason of each version (`storage.record.history.read` alone); archive and
+# the names of the fields each version changed (`storage.record.history.read`),
+# its reason for a caller who reads the record and its values for a person who
+# does (`storage.record.read`); archive and
 # restore at the revision read, for a reason that is required
 # (`storage.record.delete`, `storage.record.restore`, both critical). A list and a
 # history answer an encrypted field as its sign, as a read without `reveal` does.
@@ -735,10 +737,17 @@ operations:
                 archived: {type: boolean}
                 created_at: *updated_at
                 created_by: {type: string, minLength: 1, maxLength: 191}
-                # Why the version was written, as the caller gave it; null when no reason was given.
+                # Why the version was written, as the caller gave it; null when no reason was given, or the caller
+                # does not read the record.
                 reason: {type: [string, 'null'], maxLength: 500}
+                # The keys of the fields the version changed against the one before it; of the oldest version, every
+                # field with a value. Names only.
+                changed:
+                  type: array
+                  items: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$', maxLength: 64}
+                # The version's values for a person who reads the record; an empty list otherwise.
                 values: *values
-              required: [revision, schema_version, operation, archived, created_at, created_by, reason, values]
+              required: [revision, schema_version, operation, archived, created_at, created_by, reason, changed, values]
           # The next page: send it as `before`; null after the oldest version.
           before: {type: [integer, 'null'], minimum: 1}
         required: [versions, before]
@@ -761,7 +770,7 @@ operations:
       version: v1
     docs:
       summary: Read the history of a record
-      description: Returns the saved versions of a record newest first, a page at a time - each with its revision, operation, author, time, values (an encrypted field as its sign) and the reason it was written with (null when none was given). Needs storage.record.history.read only. 404 storage_schema_unknown or storage_record_unknown; 422 storage_record_history_invalid (query.before).
+      description: Returns the saved versions of a record newest first, a page at a time - each with its revision, operation, author, time and the keys of the fields it changed. A person who also holds storage.record.read for the record gets the values of each version (an encrypted field as its sign); otherwise values is an empty list. The reason a version was written with is given to a caller who reads the record (null otherwise, or when none was given). Needs storage.record.history.read. 404 storage_schema_unknown or storage_record_unknown; 422 storage_record_history_invalid (query.before).
       tags: [Storage, Records]
 
   - key: storage.record.archive

@@ -236,6 +236,8 @@ interface VersionedStorage
      * change the record nor `storage.record.read`, so a role may be given the history without changes.
      * $before is the revision the page starts below (null: from the current one), $limit 1–100; the page's `before`
      * continues it. Values are as stored: an encrypted field stays its envelope. Each version's hash is checked.
+     * This is a read for code on the server: whoever gives the values on checks first that the person reads the record
+     * (`storage.record.read`, in their area); the operation `storage.record.history` does.
      * Refused with storage_record_history_invalid (a bad id, limit or before) or storage_record_unknown.
      */
     public function readRecordHistory(

@@ -8,6 +8,7 @@ use Closure;
 use Larena\Admin\Runtime\StructureEditorOperations;
 use Larena\Storage\Contracts\PublicationReview;
 use Larena\Storage\Exceptions\StorageRejected;
+use Larena\Storage\Runtime\PublicationFileWords;
 use Larena\Storage\SitePage\SitePageRules;
 
 /**
@@ -70,11 +71,12 @@ final readonly class StoragePublishOnSave
         private ?SitePageRules $pages = null,
         /** @var (Closure(): bool)|null whether the rights asked about could not be read: a «no» of $allowed then says nothing of the person */
         private ?Closure $unreadable = null,
+        private ?PublicationFileWords $files = null,
     ) {
     }
 
     public static function over(StorageSectionPublication $publication, StructureEditorOperations $operations,
-        ?PublicationReview $review = null, ?SitePageRules $pages = null): self
+        ?PublicationReview $review = null, ?SitePageRules $pages = null, ?PublicationFileWords $files = null): self
     {
         return new self($publication,
             static fn (string $actor, string $operation): bool => $operations->allowed($actor, $operation),
@@ -82,7 +84,7 @@ final readonly class StoragePublishOnSave
                 $result = $operations->execute($actor, $operation, $input);
 
                 return $result->successful() ? null : $result->decision->reasonCode;
-            }, $review, $pages, static fn (): bool => $operations->unreadable());
+            }, $review, $pages, static fn (): bool => $operations->unreadable(), $files);
     }
 
     public function publication(): StorageSectionPublication
@@ -156,10 +158,12 @@ final readonly class StoragePublishOnSave
      * refused publication keeps the save: HELD, with the reason (a page's own refusal, its address, keeps its words;
      * any other is REFUSED). When it could not be read whether the person may publish, the save is kept a draft too:
      * HELD, UNREADABLE (UNSCHEDULED for $later). Whoever may not schedule is refused before anything is written.
+     * `files`: what the person is told of the files in what went out or was given a time (PublicationFileWords), when
+     * there is something to say.
      *
      * @param Closure(): int $write the save; answers the record's new revision
      * @param list<string> $written the languages the save wrote
-     * @return array{revision: int, outcome: string, locales: list<string>, reason?: string}
+     * @return array{revision: int, outcome: string, locales: list<string>, reason?: string, files?: string}
      *
      * @throws StorageRejected
      */
@@ -178,7 +182,7 @@ final readonly class StoragePublishOnSave
      *
      * @param Closure(): array{0: string, 1: int} $write creates the record; answers its id and revision
      * @param list<string> $written the languages the write wrote
-     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string}
+     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string, files?: string}
      *
      * @throws StorageRejected
      */
@@ -190,7 +194,7 @@ final readonly class StoragePublishOnSave
     /**
      * @param Closure(): array{0: string, 1: int} $write answers the record's id and its new revision
      * @param list<string> $written
-     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string}
+     * @return array{record_id: string, revision: int, outcome: string, locales: list<string>, reason?: string, files?: string}
      *
      * @throws StorageRejected
      */
@@ -225,9 +229,13 @@ final readonly class StoragePublishOnSave
             $out[] = $locale;
         }
 
+        $files = $this->files?->of($actor, array_map(static fn (string $locale): array => ['schema_id' => $schemaId, 'record_id' => $recordId,
+            'site' => $site, 'locale' => $locale, 'revision' => $revision], $locales)) ?? '';
+
         // A record taken back from the site in every language is only saved: it stays back.
         return ['record_id' => $recordId, 'revision' => $revision,
-            'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales];
+            'outcome' => $locales === [] ? self::SAVED : ($later === null ? self::PUBLISHED : self::SCHEDULED), 'locales' => $locales]
+            + ($files === '' ? [] : ['files' => $files]);
     }
 
     /**

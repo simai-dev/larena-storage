@@ -15,6 +15,7 @@ use Larena\Storage\Contracts\StorageWorkbenchStructure;
 use Larena\Storage\Exceptions\StorageConflict;
 use Larena\Storage\Exceptions\StorageRejected;
 use Larena\Storage\FirstRun\SitePagesStorage;
+use Larena\Storage\Runtime\PublicationFileWords;
 use Larena\Storage\SitePage\SitePageBlocksGuard;
 use Larena\Storage\SitePage\SitePageBlocksTranslation;
 use Psr\Log\LoggerInterface;
@@ -50,6 +51,7 @@ final readonly class DatabaseDocumentPorts
         private ?SitePageBlocksGuard $blocks = null,
         private ?\Illuminate\Contracts\Translation\Translator $translator = null,
         private ?LoggerInterface $log = null,
+        private ?PublicationFileWords $files = null,
     ) {
     }
 
@@ -316,10 +318,14 @@ final readonly class DatabaseDocumentPorts
                 ? $refusal($language) : ($saving === null ? [] : $saving->refusals($binding, $actor, $language, $document, $current));
         }
 
-        return DocumentPort::bound($element, new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations, $this->blocks),
+        $store = new DatabaseDocumentPortStore($this->database, $this->workbench, $this->publications, $binding, $actor, $this->translations, $this->blocks);
+        $files = $this->files;
+
+        return DocumentPort::bound($element, $store,
             $publishing, $keeping,
             $saving instanceof DocumentSaveCanonical ? static fn (string $language, array $document): array => $saving->canonical($binding, $actor, $language, $document) : null,
-            $nothing);
+            $nothing,
+            $files === null ? null : static fn (string $revision, array $languages): string => $files->of($actor, static fn (): array => $store->outgoing($revision, $languages)));
     }
 
     /** The words a person is told, in the reader's language; the key itself where no translator answers. */

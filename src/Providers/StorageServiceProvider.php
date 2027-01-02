@@ -546,6 +546,8 @@ final class StorageServiceProvider extends ServiceProvider
             static fn (string $schemaId): bool => $app->bound(\Larena\Storage\Admin\StorageSchemaScreens::class)
                 && $app->make(\Larena\Storage\Admin\StorageSchemaScreens::class)->readonly($schemaId),
             $app->make(OperationSites::class),
+            $app->make(ActorOperationAuthorizer::class),
+            static fn (): StorageFieldSealer => $app->make(StorageFieldSealer::class),
         ));
 
         // Storage serves its own handler references when an operation runs
@@ -1227,6 +1229,18 @@ final class StorageServiceProvider extends ServiceProvider
             $app->make(SitePageAddresses::class),
             $app->bound('cache.store') ? $app->make('cache.store') : null,
         ));
+        // What is said beside a publication of the files fewer people get than read the page; the application knows who does.
+        $this->app->singleton(\Larena\Storage\Runtime\PublicationFileWords::class, static fn (Application $app): \Larena\Storage\Runtime\PublicationFileWords
+            => new \Larena\Storage\Runtime\PublicationFileWords(
+                static fn (): ?\Larena\Storage\Contracts\PublicationFileReach => $app->bound(\Larena\Storage\Contracts\PublicationFileReach::class)
+                    ? $app->make(\Larena\Storage\Contracts\PublicationFileReach::class) : null,
+                $app->make('translator'),
+                static function (\Throwable $failure) use ($app): void {
+                    if ($app->bound(ExceptionHandler::class)) {
+                        $app->make(ExceptionHandler::class)->report($failure);
+                    }
+                },
+            ));
         // Bound, so that the page editor's port gets it too (DatabaseDocumentPorts): a class left unbound is not given to
         // an optional argument.
         $this->app->singleton(\Larena\Storage\SitePage\SitePageBlocksGuard::class, static fn (Application $app): \Larena\Storage\SitePage\SitePageBlocksGuard
